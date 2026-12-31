@@ -11,6 +11,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import TicketOrderDetailScreen from "@/features/events/screens/ticket-order-detail-screen";
 import TicketWalletScreen from "@/features/events/screens/ticket-wallet-screen";
 import { ApiError } from "@/core/api/api-error";
+import { handedOffServerData } from "@/shared/payments/payment-page-handoff";
 import { walletKey } from "@/features/events/utils/ticket-wallet-cache";
 import type { IssuedTicket, TicketOrder } from "@/features/events/types/ticket-types";
 
@@ -152,9 +153,9 @@ describe("Order screen", () => {
     await fireEvent.press(await screen.findByLabelText("Continue to payment"));
 
     await waitFor(() => expect(mockRouter.push).toHaveBeenCalled());
-    const target = String(mockRouter.push.mock.calls.at(-1)?.[0]);
-    expect(target.startsWith("/(app)/events/checkout/res-9?")).toBe(true);
-    expect(target).toContain("orderId=order-1");
+    // Ids only in the route; the server's hold goes to checkout in memory.
+    expect(mockRouter.push.mock.calls.at(-1)?.[0]).toBe("/(app)/events/checkout/res-9?eventId=event-1&orderId=order-1");
+    expect(handedOffServerData("ticketHold", "res-9")).toEqual(expect.objectContaining({ id: "res-9", quantity: 2 }));
   });
 
   it("says plainly when the hold behind an unpaid order is gone", async () => {

@@ -34,6 +34,8 @@ const CASE_ERROR_MESSAGES: Record<string, string> = {
   CASE_ALREADY_OPEN: "You already have an open case for this order.",
   CASE_WINDOW_CLOSED: "It's too late to open a case for this order — cases can be opened for 30 days after delivery.",
   CASE_NOT_ALLOWED_FOR_ORDER: "A case can't be opened for this order (it may be cancelled or already refunded).",
+  CASE_ALREADY_DECIDED: "A case for this order has already been reviewed and closed, so another one can't be opened.",
+  CASE_LIMIT_REACHED: "You've withdrawn two cases for this order, so another one can't be opened.",
   ORDER_NOT_PAID: "This order hasn't been paid, so there's nothing to open a case about.",
   CASE_NOT_OPEN: "This case is already closed.",
   CASE_NOT_AWAITING_RESPONSE: "This case is no longer waiting for a response from you.",

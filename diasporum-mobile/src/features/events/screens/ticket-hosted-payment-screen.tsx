@@ -1,27 +1,28 @@
 /**
  * TicketHostedPaymentScreen — pays a ticket order on the provider's hosted page (ArifPay).
- * Route: /(app)/events/pay/[orderId]?url&returnUrlPrefix&eventId
+ * Route: /(app)/events/pay/[orderId]
+ *
+ * The route carries only the order id: the page comes from the server (handed off by checkout,
+ * else GET /ticket-orders/{id}), never from a link. Inside it, only https pages load (any host:
+ * providers and banks' 3-D Secure pages redirect across hosts).
  *
  * When the provider sends the buyer back to our return page the WebView closes and the order is
  * re-opened through POST /ticket-orders/{id}/resume, which asks the provider and confirms the
  * order server-side. Tickets are shown only once the SERVER reports the order PAID.
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, BackHandler, Linking, Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, BackHandler, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewNavigation } from "react-native-webview";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import {
-  isPaymentReturnUrl,
-  opensOutsidePaymentWebView,
-  paymentReturnHint,
-  safePaymentUrl,
-} from "@/shared/payments/hosted-payment";
+import { allowPaymentNavigation, paymentOriginWhitelist } from "@/shared/payments/hosted-payment";
+import { usePaymentPage } from "@/shared/payments/payment-page-handoff";
 import { Spacing } from "@/shared/theme/spacing";
 import { useTicketApi } from "../hooks/use-ticket-api";
 import type { TicketOrder } from "../types/ticket-types";
@@ -40,19 +41,15 @@ type Phase =
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export default function TicketHostedPaymentScreen() {
-  const params = useLocalSearchParams<{
-    orderId: string;
-    url: string;
-    returnUrlPrefix?: string;
-    eventId?: string;
-  }>();
+  const params = useLocalSearchParams<{ orderId: string }>();
   const ticketApi = useTicketApi();
   const router = useRouter();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [phase, setPhase] = useState<Phase>({ kind: "paying" });
   const finishing = useRef(false);
-  const url = safePaymentUrl(params.url);
+  const page = usePaymentPage("ticket", params.orderId, ticketApi.order);
+  const returnUrlPrefix = page.kind === "ready" ? page.returnUrlPrefix : null;
 
   const finish = useCallback(
     async (hint: "success" | "cancelled" | "error") => {
@@ -74,28 +71,22 @@ export default function TicketHostedPaymentScreen() {
     [ticketApi, params.orderId],
   );
 
+  // Wallet apps open outside the page; plain http never loads.
   const onNavigate = useCallback(
-    (request: WebViewNavigation) => {
-      if (isPaymentReturnUrl(request.url, params.returnUrlPrefix)) {
-        void finish(paymentReturnHint(request.url));
-        return false;
-      }
-      if (opensOutsidePaymentWebView(request.url)) {
-        Linking.openURL(request.url).catch(() => undefined);
-        return false;
-      }
-      return true;
-    },
-    [finish, params.returnUrlPrefix],
+    (request: WebViewNavigation) =>
+      allowPaymentNavigation(request.url, returnUrlPrefix, (hint) => void finish(hint)),
+    [finish, returnUrlPrefix],
   );
 
-  const toOrder = () => router.replace(`/(app)/events/orders/${params.orderId}` as never);
+  const toOrder = () => router.replace(`/(app)/events/orders/${encodeURIComponent(params.orderId ?? "")}` as never);
+  // The event the server names for the order, never one from the link.
+  const eventId = phase.kind === "done" ? phase.order.eventId : null;
   const toEvent = () =>
-    router.replace((params.eventId ? `/(app)/events/${params.eventId}` : "/(app)/events") as never);
+    router.replace((eventId ? `/(app)/events/${encodeURIComponent(eventId)}` : "/(app)/events") as never);
 
   const close = () => {
     // The buyer may have paid before closing: always ask before leaving.
-    if (phase.kind === "paying" && url) void finish("cancelled");
+    if (phase.kind === "paying" && page.kind === "ready") void finish("cancelled");
     else toOrder();
   };
 
@@ -127,11 +118,17 @@ export default function TicketHostedPaymentScreen() {
         <View style={styles.headerSpacer} />
       </View>
 
-      {phase.kind === "paying" && url ? (
+      {phase.kind === "paying" && page.kind === "loading" ? (
+        <View style={styles.center}>
+          <ActivityIndicator color={theme.brand} accessibilityLabel={t("paymentPage.opening")} />
+        </View>
+      ) : null}
+
+      {phase.kind === "paying" && page.kind === "ready" ? (
         <WebView
-          source={{ uri: url }}
+          source={{ uri: page.url }}
           onShouldStartLoadWithRequest={onNavigate}
-          originWhitelist={["https://*", "http://*"]}
+          originWhitelist={paymentOriginWhitelist(returnUrlPrefix)}
           startInLoadingState
           renderLoading={() => (
             <View style={styles.center}>
@@ -146,10 +143,10 @@ export default function TicketHostedPaymentScreen() {
         />
       ) : null}
 
-      {phase.kind === "paying" && !url ? (
+      {phase.kind === "paying" && page.kind === "unavailable" ? (
         <Outcome
           title="Checkout unavailable"
-          body="This payment link is not valid. Open the order again to pay."
+          body={t(page.reason === "failed" ? "paymentPage.loadFailed" : "paymentPage.nothingToPay")}
           action="View order"
           onPress={toOrder}
         />

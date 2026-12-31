@@ -161,11 +161,32 @@ seller order DELIVERED (or dispatched + auto_confirm_delivery_days) + payout_hol
              ├─ connected account on same provider → seller_transfers PENDING + PAYOUT_RESERVATION (PAYABLE → RESERVED)
              └─ otherwise → marketplace_payouts BLOCKED (reason), retried hourly when configuration changes
 processPendingTransfers job (SKIP LOCKED)
-        ├─ re-validate seller order (cancelled / refunded → CANCELLED, reservation released)
+        ├─ not attempted yet: re-validate seller order (cancelled / refunded → CANCELLED, reservation
+        │    released; refunds since queueing reduce it)
         ├─ success → SELLER_TRANSFER (RESERVED → out of CASH)
-        ├─ uncertain (timeout, 5xx) → retry with the same idempotency key inside the 20h window
+        ├─ uncertain (timeout, 409/429/5xx, Stripe idempotency_error) → resent unchanged with the same
+        │    idempotency key inside the 20h window; never re-amounted, cancelled or re-queued
         └─ definite rejection → FAILED, reservation released; admin re-queue uses a new key generation
 ```
+
+An attempted transfer whose outcome is unknown may already have been paid. Changing its amount would
+make the provider refuse the key (`idempotency_error`), and a new key could pay a second time, so
+only the same request is ever resent. The admin re-queue refuses any transfer whose money is still
+reserved or whose failure is uncertain (`TRANSFER_NOT_REQUEUEABLE`).
+
+**Returns** can be requested only on a DELIVERED or PARTIALLY_RETURNED seller order (otherwise
+`RETURN_NOT_ELIGIBLE`; a buyer holding a dispatched order confirms delivery first). A rejected return
+puts the seller order back in the status it had before the request (DELIVERED or PARTIALLY_RETURNED;
+DISPATCHED for an older request made before delivery), with a status-history row.
+
+**Placement races:**
+- Placement locks the usage-limited discount codes it carries (`FOR NO KEY UPDATE`), then the stock
+  rows it may draw from (`FOR UPDATE`), each in id order.
+- Code usage and stock are read only after the locks are held, in new statements. Under READ
+  COMMITTED, a row that another transaction only locked comes back with the locking statement's
+  older snapshot, which would miss that transaction's reservations or order.
+- A code's limits count settled redemptions plus `PAYMENT_PENDING` orders that carry it. An order
+  stops counting when it is cancelled, fails or expires.
 
 **Refunds** are idempotent per logical key: `so-cancel:{id}`, `return:{id}`, `allocation:{id}`,
 `late-payment:{id}`, `case:{id}`. The provider idempotency key is derived from the logical key. Commission is
@@ -176,7 +197,11 @@ three ways:
 |---|---|
 | Earnings not yet released | `SELLER.PENDING` |
 | Released, transfer not yet sent | The transfer is reduced or cancelled, and the reservation released |
+| Released, waiting for finance on the manual rail | The `AWAITING_MANUAL_PAYMENT` payout is reduced or cancelled, and the reservation released |
+| Released, transfer attempted but its outcome unknown | The transfer is left alone (it is resent unchanged). The share stays a negative `SELLER.PAYABLE` (a receivable), netted from later payouts; the reversal is recorded as FAILED so admins see it |
 | Transfer already sent | Reversed from the transfer. A failed reversal leaves a negative `SELLER.PAYABLE` (a receivable) for admins to handle |
+
+The same applies to the seller share of a lost chargeback.
 
 **Webhooks:**
 - Signature is verified before anything is stored.
@@ -190,13 +215,23 @@ three ways:
   - `refund.updated` / `refund.failed` (a failed refund is reversed in the ledger);
   - `transfer.reversed`, which posts only the delta;
   - `charge.dispute.created` / `closed`.
+- Each `charge.dispute.*` event is applied in one transaction, and each step is idempotent by its
+  own key (provider dispute id, ledger key, the dispute's allocations). A retried event completes
+  whatever an earlier attempt left undone: DISPUTE_OPENED and the hold while open; on close, the
+  settlement of the holds and DISPUTE_WON. A `closed` event that arrives before its `created`
+  event records and holds the dispute first.
 
 **Buyer cases** (`marketplace_disputes.dispute_type='BUYER_SELLER_CASE'`, V53):
 - **Opening:** the buyer opens a case on one seller order, giving a reason (NOT_RECEIVED,
   NOT_AS_DESCRIBED, DAMAGED, RETURN_REFUSED or OTHER) and a statement.
-  - Allowed only while that order's earnings are still held (`funds_released_at IS NULL`) and
-    something is still refundable.
+  - Allowed until the order is delivered and then for the case window after delivery
+    (`diasporum.shop.fulfilment.case-window`, 30 days), whether or not the earnings were released
+    meanwhile (decided 2026-12-15, V85), while something is still refundable. A case refund after
+    release is taken back from the seller (transfer reversal, or a receivable netted from later payouts).
   - At most one case per seller order can be open.
+  - None can be opened once a moderator has decided a case on that seller order, declined or
+    refunded (`CASE_ALREADY_DECIDED`). After withdrawing a case the buyer can open one more; after
+    two withdrawn cases, none (`CASE_LIMIT_REACHED`).
 - **Statuses:** NEEDS_RESPONSE → UNDER_REVIEW → CLOSED.
   - The seller can answer once. The answer is due within `BuyerCaseService.SELLER_RESPONSE_DAYS`
     (3 days, stored in `evidence_due_at`), the deadline shown to the seller.
@@ -230,7 +265,9 @@ chargeback on a platform-liable seller order, is filed with the tax provider as 
 ## 5. Ledger
 
 Double-entry, in minor units. Every transaction balances (a deferred trigger), and posted rows are
-immutable. Each transaction is atomic even when its caller is not transactional.
+immutable. Each transaction is atomic even when its caller is not transactional. Posting is
+idempotent per key (`ON CONFLICT DO NOTHING`): a repeated key returns the original transaction, also
+when a concurrent transaction posted it first, without aborting the caller's transaction.
 
 | Event | Debit | Credit |
 |---|---|---|
@@ -320,7 +357,7 @@ one run per provider, listed under `providerStatements` in the response):
   - `POST /api/v1/shop/me/seller-orders/{id}/cases` with `{reasonCode, statement}` → 201
     `BuyerCaseView`. `SellerOrderView.canOpenCase` and `openCaseId` drive the UI.
   - Errors: `CASE_ALREADY_OPEN`, `CASE_WINDOW_CLOSED`, `CASE_NOT_ALLOWED_FOR_ORDER`,
-    `INVALID_CASE_REASON`.
+    `CASE_ALREADY_DECIDED`, `CASE_LIMIT_REACHED`, `INVALID_CASE_REASON`.
   - `GET /api/v1/shop/me/cases`, `GET /api/v1/shop/me/cases/{id}` and
     `POST /api/v1/shop/me/cases/{id}/withdraw`.
 - `GET /api/v1/shop/products?communityId=` filters discovery to shops that market to a community.

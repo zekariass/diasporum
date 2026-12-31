@@ -1,12 +1,11 @@
 import { createBillingApi } from "@/features/billing/services/billing-api";
 import type { BillingOption, CheckoutResult } from "@/features/billing/types/billing-types";
+import * as hostedCheckout from "@/features/billing/utils/hosted-checkout";
+import { handedOffPaymentPage, resetPaymentPagesForTests } from "@/shared/payments/payment-page-handoff";
 import {
   externalCheckoutPlatforms,
   hostedCheckoutUrl,
-  isReturnUrl,
-  opensOutsideWebView,
   pollPaymentState,
-  returnHint,
   visibleOptions,
 } from "@/features/billing/utils/hosted-checkout";
 
@@ -45,24 +44,6 @@ describe("hosted checkout", () => {
     expect(hostedCheckoutUrl(result({ details: null }))).toBeNull();
   });
 
-  it("recognises our return page by prefix or path, whatever the result says", () => {
-    const prefix = "https://api.diasporum.com/api/v1/billing/checkout/return";
-    expect(isReturnUrl(`${prefix}?paymentId=pay-1&result=success`, prefix)).toBe(true);
-    expect(isReturnUrl("https://other.host/api/v1/billing/checkout/return?result=error")).toBe(true);
-    expect(isReturnUrl("https://checkout.arifpay.net/S-1")).toBe(false);
-    expect(returnHint(`${prefix}?result=cancelled`)).toBe("cancelled");
-    expect(returnHint(`${prefix}?result=error`)).toBe("error");
-    expect(returnHint(`${prefix}?result=whatever`)).toBe("success");
-  });
-
-  it("sends wallet and bank app links to the OS", () => {
-    expect(opensOutsideWebView("telebirr://pay?x=1")).toBe(true);
-    expect(opensOutsideWebView("intent://pay#Intent;scheme=cbebirr;end")).toBe(true);
-    expect(opensOutsideWebView("tel:+251911223344")).toBe(true);
-    expect(opensOutsideWebView("https://checkout.arifpay.net/S-1")).toBe(false);
-    expect(opensOutsideWebView("about:blank")).toBe(false);
-  });
-
   it("hides hosted checkout on platforms the build does not allow", () => {
     const options = [option("ARIFPAY"), option("BANK_TRANSFER")];
     expect(visibleOptions(options, "ios", ["android", "ios"])).toHaveLength(2);
@@ -91,6 +72,19 @@ describe("hosted checkout", () => {
       status: "PENDING",
     });
     expect(stillPending).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens the hosted page screen by payment id only, the page handed off in memory", () => {
+    resetPaymentPagesForTests();
+    const route = hostedCheckout.handOffHostedCheckout(result({
+      details: { paymentUrl: "https://checkout.arifpay.net/S-1", returnUrlPrefix: "https://api.test/api/v1/billing/checkout/return" },
+    }));
+    expect(route).toEqual({ pathname: "/(app)/billing/hosted/[paymentId]", params: { paymentId: "pay-1" } });
+    expect(handedOffPaymentPage("billing", "pay-1")).toEqual({
+      url: "https://checkout.arifpay.net/S-1",
+      returnUrlPrefix: "https://api.test/api/v1/billing/checkout/return",
+    });
+    expect(hostedCheckout.handOffHostedCheckout(result({ status: "PENDING" }))).toBeNull();
   });
 
   it("asks the backend, not the provider, to confirm", async () => {

@@ -230,15 +230,18 @@ public class CheckoutService {
                 if (trim(raw) == null) {
                     continue;
                 }
+                // Kept as stored (upper case): the payment step records the redemption, and the usage
+                // limits count unpaid orders, by matching the code in the checkout snapshot exactly.
+                String code = raw.trim().toUpperCase(java.util.Locale.ROOT);
                 // Codes are unique per shop only: resolve against the shops actually in this cart.
                 UUID codeShop = jdbc.query("SELECT shop_id FROM discount_codes WHERE code=? AND status='ACTIVE' "
                         + "AND starts_at<=now() AND ends_at>now() AND shop_id::text = ANY(string_to_array(?, ',')) LIMIT 1",
-                        rs -> rs.next() ? rs.getObject(1, UUID.class) : null, raw.trim().toUpperCase(),
+                        rs -> rs.next() ? rs.getObject(1, UUID.class) : null, code,
                         byShop.keySet().stream().map(UUID::toString).collect(Collectors.joining(",")));
                 if (codeShop == null || !byShop.containsKey(codeShop)) {
                     throw badRequest("DISCOUNT_CODE_INVALID");
                 }
-                if (codeByShop.put(codeShop, raw) != null) {
+                if (codeByShop.put(codeShop, code) != null) {
                     throw badRequest("ONE_DISCOUNT_CODE_PER_SHOP");
                 }
             }
@@ -626,6 +629,9 @@ public class CheckoutService {
         CollectionEligibility eligibility = eligibility(marketCountryId, payerCountryId, currency, (Long) session[10],
                 items.stream().map(ItemSnapshot::sellerId).toList());
         CollectionOption option = selectOption(eligibility, paymentOptionKey);
+        // Code limits count orders still awaiting payment, so they are re-checked here, under each
+        // code's lock. Codes are locked before stock, the order every placement takes them in.
+        discounts.lockAndCheckLimits(actor, sessionId);
         reserve(items, sessionId);
         UUID orderId = createOrder(actor, sessionId, session, items, marketCountryId, currency, option);
         jdbc.update("UPDATE checkout_sessions SET status='PAYMENT_PENDING',updated_at=now() WHERE id=?", sessionId);
@@ -778,14 +784,26 @@ public class CheckoutService {
         }
     }
 
-    /** Reserves stock per checkout item across the shop's active locations, most-available first. */
+    /**
+     * Reserves stock per checkout item across the shop's active locations, most-available first.
+     * Every stock row the checkout may draw from is locked first, in one statement and in id order
+     * (so two checkouts never deadlock), and availability is read afterwards, in new statements.
+     * Read by the locking statement itself it can be stale: under READ COMMITTED, a row that
+     * another checkout locked (it inserts reservations but never updates the row) comes back,
+     * once that checkout commits, with the values of this statement's earlier snapshot. That
+     * misses the reservations just committed, and two buyers would both reserve the last unit.
+     */
     private void reserve(List<ItemSnapshot> items, UUID sessionId) {
+        UUID[] locked = jdbc.queryForList("SELECT ii.id FROM inventory_items ii JOIN inventory_locations l "
+                + "ON l.id=ii.inventory_location_id WHERE ii.variant_id=ANY(?) AND l.status='ACTIVE' "
+                + "ORDER BY ii.id FOR UPDATE OF ii", UUID.class,
+                (Object) items.stream().map(ItemSnapshot::variantId).distinct().toArray(UUID[]::new))
+                .toArray(UUID[]::new);
         for (ItemSnapshot item : items) {
             int remaining = item.quantity();
             List<Object[]> buckets = jdbc.query("SELECT ii.id,ii.quantity_on_hand-" + InventoryService.RESERVED + " AS available "
-                    + "FROM inventory_items ii JOIN inventory_locations l ON l.id=ii.inventory_location_id "
-                    + "WHERE ii.variant_id=? AND l.status='ACTIVE' ORDER BY available DESC,ii.id FOR UPDATE OF ii",
-                    (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getInt(2)}, item.variantId());
+                    + "FROM inventory_items ii WHERE ii.id=ANY(?) AND ii.variant_id=? ORDER BY available DESC,ii.id",
+                    (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getInt(2)}, locked, item.variantId());
             List<Object[]> taken = new ArrayList<>();
             for (Object[] bucket : buckets) {
                 if (remaining <= 0) {

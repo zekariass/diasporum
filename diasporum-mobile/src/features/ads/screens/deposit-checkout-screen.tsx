@@ -2,10 +2,14 @@
  * Hosted checkout (ArifPay) for an ad deposit. The provider's page runs in a WebView; when it
  * sends the advertiser back to our return page the app asks the backend to confirm the payment
  * with the provider. Only that confirmation adds the deposit to the campaign ledger.
+ *
+ * Route: /(app)/ads/funds/checkout?paymentId — the payment id only. The page is the one "Add
+ * funds" just received from the server and handed off in memory, never one from a link; no
+ * endpoint returns it again, so without it checkout is unavailable. Only https loads in it.
  */
 
 import React, { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,9 +17,10 @@ import { WebView, type WebViewNavigation } from "react-native-webview";
 
 import { ThemedText } from "@/components/themed-text";
 import { t } from "@/core/i18n";
-import { isReturnUrl, opensOutsideWebView, returnHint } from "@/features/billing/utils/hosted-checkout";
 import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import { allowPaymentNavigation, paymentOriginWhitelist } from "@/shared/payments/hosted-payment";
+import { usePaymentPage } from "@/shared/payments/payment-page-handoff";
 import { Spacing } from "@/shared/theme/spacing";
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
 import type { DepositPaymentState } from "../types/advertiser-types";
@@ -31,13 +36,15 @@ type Phase =
 const BILLING = "/(app)/ads/billing";
 
 export default function DepositCheckoutScreen() {
-  const params = useLocalSearchParams<{ paymentId: string; url: string; returnUrlPrefix?: string }>();
+  const params = useLocalSearchParams<{ paymentId: string }>();
   const api = useAdvertiserApi();
   const router = useRouter();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [phase, setPhase] = useState<Phase>({ kind: "paying" });
   const finishing = useRef(false);
+  const page = usePaymentPage("adDeposit", params.paymentId);
+  const returnUrlPrefix = page.kind === "ready" ? page.returnUrlPrefix : null;
 
   const finish = useCallback(
     async (hint: Hint) => {
@@ -56,26 +63,16 @@ export default function DepositCheckoutScreen() {
     [api, params.paymentId],
   );
 
+  // Wallet and banking apps open outside; the advertiser comes back here. Plain http never loads.
   const onNavigate = useCallback(
-    (request: WebViewNavigation) => {
-      if (isReturnUrl(request.url, params.returnUrlPrefix)) {
-        void finish(returnHint(request.url));
-        return false;
-      }
-      if (opensOutsideWebView(request.url)) {
-        // Wallet and banking apps open outside; the advertiser comes back here.
-        Linking.openURL(request.url).catch(() => undefined);
-        return false;
-      }
-      return true;
-    },
-    [finish, params.returnUrlPrefix],
+    (request: WebViewNavigation) =>
+      allowPaymentNavigation(request.url, returnUrlPrefix, (hint) => void finish(hint)),
+    [finish, returnUrlPrefix],
   );
 
   const toBilling = () => router.replace(BILLING as never);
   // The advertiser may have paid before closing: always ask before leaving.
-  const close = () => (phase.kind === "paying" ? void finish("cancelled") : toBilling());
-  const validUrl = typeof params.url === "string" && params.url.startsWith("https://");
+  const close = () => (phase.kind === "paying" && page.kind === "ready" ? void finish("cancelled") : toBilling());
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background, paddingTop: insets.top }]}>
@@ -90,11 +87,11 @@ export default function DepositCheckoutScreen() {
         <View style={styles.headerSpacer} />
       </View>
 
-      {phase.kind === "paying" && validUrl ? (
+      {phase.kind === "paying" && page.kind === "ready" ? (
         <WebView
-          source={{ uri: params.url }}
+          source={{ uri: page.url }}
           onShouldStartLoadWithRequest={onNavigate}
-          originWhitelist={["https://*", "http://*"]}
+          originWhitelist={paymentOriginWhitelist(returnUrlPrefix)}
           startInLoadingState
           renderLoading={() => (
             <View style={styles.center}>
@@ -109,7 +106,7 @@ export default function DepositCheckoutScreen() {
         />
       ) : null}
 
-      {phase.kind === "paying" && !validUrl ? (
+      {phase.kind === "paying" && page.kind !== "ready" ? (
         <Outcome title={t("adFunds.checkoutInvalidTitle")} body={t("adFunds.checkoutInvalidBody")} onPress={toBilling} />
       ) : null}
 

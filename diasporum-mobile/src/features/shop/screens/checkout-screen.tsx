@@ -4,8 +4,13 @@
  * Cards for the delivery address and recipient, the paying-from country, each
  * shop's items and shipping, a discount code, the totals and the payment
  * method, with "Pay" pinned at the bottom.
+ *
+ * "Pay" places only the quote built from what is on screen: it is held while the order is
+ * priced again and while an edit hasn't been priced yet. Taps price at once; typing (recipient,
+ * phone) after a short pause or when the field is left, so Pay never depends on the keyboard
+ * closing. An answer to a quote request that a newer one replaced is dropped.
  */
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -33,6 +38,7 @@ import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { openOrderPayment } from "../services/payment-session";
 import { opensInAppPaymentPage, shopPaymentRoute } from "../utils/hosted-checkout";
+import { handOffPaymentPage } from "@/shared/payments/payment-page-handoff";
 import { formatMoney, ShopEmpty } from "../components/shop-ui";
 import { ChoiceRow, LineThumb, SecureNote, SummaryRow } from "../components/checkout-parts";
 import type { AddressView, CheckoutQuote } from "../types/shop-types";
@@ -40,6 +46,28 @@ import { checkoutErrorMessage, checkoutIssueMessage, paymentMethodLabel } from "
 import { useResolvedMarketId } from "../services/use-market";
 import { parsePhone } from "../utils/phone";
 import { appAlert } from "@/shared/components/alert-host";
+
+/** Pause in typing the recipient or phone after which the order is priced again. */
+const REQUOTE_DELAY_MS = 600;
+
+/**
+ * Everything a quote is built from, as one comparable value. `phone` is the E.164 number sent,
+ * "" for none, or "!" while what is typed isn't a valid number (nothing can be priced then).
+ */
+function quoteInputs(inputs: {
+  market: string | null;
+  addressId: string | null;
+  recipient: string;
+  phone: string;
+  selections: Record<string, string>;
+  codes: string[];
+  payerCountry: string | null;
+}): string {
+  return JSON.stringify([
+    inputs.market, inputs.addressId, inputs.recipient.trim(), inputs.phone,
+    Object.entries(inputs.selections).sort(([a], [b]) => a.localeCompare(b)), inputs.codes, inputs.payerCountry,
+  ]);
+}
 
 export default function CheckoutScreen() {
   const { market: marketParam, code: cartCode } = useLocalSearchParams<{ market?: string; code?: string }>();
@@ -62,7 +90,10 @@ export default function CheckoutScreen() {
   const parsedPhone = parsePhone(phone);
   const phoneError = "error" in parsedPhone ? parsedPhone.error : null;
   const phoneValue = "phone" in parsedPhone ? parsedPhone.phone : null;
-  const [quote, setQuote] = useState<CheckoutQuote | null>(null);
+  const phoneInput = phoneError ? "!" : phoneValue ?? "";
+  // The quote on screen and the inputs it was built from.
+  const [priced, setPriced] = useState<{ quote: CheckoutQuote; inputs: string } | null>(null);
+  const quote = priced?.quote ?? null;
   const [selections, setSelections] = useState<Record<string, string>>({});
   const [discountCode, setDiscountCode] = useState("");
   // A code typed in the cart is applied with the first quote.
@@ -85,6 +116,15 @@ export default function CheckoutScreen() {
   // Only methods the backend returned for this quote can be selected; a stale choice falls back to the first.
   const selectedPayment = quote?.paymentMethods.find((m) => m.optionKey === paymentOptionKey)
     ?? quote?.paymentMethods[0] ?? null;
+
+  const inputs = useMemo(() => quoteInputs({
+    market, addressId, recipient, phone: phoneInput, selections, codes: appliedCodes, payerCountry,
+  }), [market, addressId, recipient, phoneInput, selections, appliedCodes, payerCountry]);
+  // Pay acts only on a quote built from exactly what is on screen now.
+  const quoteCurrent = !quoting && priced != null && priced.inputs === inputs;
+  // Id of the latest quote request (answers to older ones are dropped) and the inputs it priced.
+  const quoteRequest = useRef(0);
+  const requestedInputs = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -122,46 +162,76 @@ export default function CheckoutScreen() {
     nextPayerCountry?: string | null,
   ) => {
     if (!market || !nextAddressId) return;
+    const request = ++quoteRequest.current;
+    const latest = () => request === quoteRequest.current;
+    const used = codes ?? appliedCodes;
+    const payer = nextPayerCountry === undefined ? payerCountry : nextPayerCountry;
+    const shipping = nextSelections ?? selections;
+    const inputsFor = (discountCodes: string[]) => quoteInputs({
+      market, addressId: nextAddressId, recipient, phone: phoneInput, selections: shipping,
+      codes: discountCodes, payerCountry: payer,
+    });
+    requestedInputs.current = inputsFor(used);
     if (!recipient.trim() || phoneError) {
-      setQuote(null);
+      setPriced(null);
       setError(null);
+      setQuoting(false);
       return;
     }
     setQuoting(true);
-    const used = codes ?? appliedCodes;
-    const payer = nextPayerCountry === undefined ? payerCountry : nextPayerCountry;
     const price = (discountCodes: string[]) => api.quote({
       marketCountryId: market, shippingAddressId: nextAddressId,
       recipientName: recipient.trim(),
       ...(phoneValue ? { phone: phoneValue } : {}),
-      shippingSelections: nextSelections ?? selections,
+      shippingSelections: shipping,
       discountCodes,
       ...(payer ? { payerCountry: payer } : {}),
     });
     try {
+      let pricedWith = used;
+      let next: CheckoutQuote;
       try {
-        setQuote(await price(used));
+        next = await price(used);
       } catch (cause) {
+        if (!latest()) return;
         const rejected = ApiError.isApiError(cause)
           && /DISCOUNT/.test(cause.backendCode ?? "") && used.length > 0;
         if (!rejected) throw cause;
         // Drop the code just added rather than leaving the order unpriced.
-        const kept = used.slice(0, -1);
-        setAppliedCodes(kept);
+        pricedWith = used.slice(0, -1);
+        requestedInputs.current = inputsFor(pricedWith);
+        setAppliedCodes(pricedWith);
         appAlert("Discount code not applied", `“${used[used.length - 1]}” isn't valid for these items.`);
-        setQuote(await price(kept));
+        next = await price(pricedWith);
       }
+      if (!latest()) return;
+      setPriced({ quote: next, inputs: inputsFor(pricedWith) });
       setError(null);
     } catch (cause) {
-      setQuote(null);
+      if (!latest()) return;
+      setPriced(null);
       const fallback = ApiError.isApiError(cause) ? cause.userMessage : "Could not price your order.";
       setError(checkoutErrorMessage(ApiError.isApiError(cause) ? cause.backendCode : null, fallback));
     } finally {
-      setQuoting(false);
+      if (latest()) setQuoting(false);
     }
-  }, [api, market, recipient, phoneValue, phoneError, selections, appliedCodes, payerCountry]);
+  }, [api, market, recipient, phoneValue, phoneError, phoneInput, selections, appliedCodes, payerCountry]);
 
   useEffect(() => { queueMicrotask(() => { if (addressId) void requote(addressId); }); }, [addressId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Anything not priced yet (typing the recipient or phone) is priced after a short pause.
+  useEffect(() => {
+    if (!addressId || inputs === requestedInputs.current) return;
+    const timer = setTimeout(() => {
+      if (inputs !== requestedInputs.current) void requote(addressId);
+    }, REQUOTE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [inputs]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Leaving a field prices it at once, unless that was already asked for.
+  const priceTyped = () => {
+    if (addressId && inputs !== requestedInputs.current) void requote(addressId);
+  };
 
   const saveAddress = useCallback(async () => {
     // Street and city are required; many countries have no postcode, so it is optional.
@@ -202,7 +272,7 @@ export default function CheckoutScreen() {
   }, [countries, payerIso2, addressId, requote]);
 
   const placeOrder = useCallback(async () => {
-    if (!market || !addressId || !quote || !selectedPayment) return;
+    if (!market || !addressId || !quote || !selectedPayment || !quoteCurrent) return;
     setPlacing(true);
     try {
       // Pay from the same country the quote used; a different one is refused (CHECKOUT_PAYER_COUNTRY_CHANGED).
@@ -210,7 +280,8 @@ export default function CheckoutScreen() {
         quote.payerCountry ?? undefined);
       if (placed.paymentUrl && opensInAppPaymentPage(placed.paymentProvider)) {
         // ArifPay: its page opens inside the app and closes on our return page.
-        router.replace(shopPaymentRoute(placed.orderId, placed.paymentUrl, placed.paymentReturnUrlPrefix) as never);
+        handOffPaymentPage("shop", placed.orderId, placed);
+        router.replace(shopPaymentRoute(placed.orderId) as never);
         return;
       }
       let outcome: "success" | "cancelled" | null = null;
@@ -236,7 +307,7 @@ export default function CheckoutScreen() {
     } finally {
       setPlacing(false);
     }
-  }, [api, market, addressId, quote, selectedPayment, router, requote]);
+  }, [api, market, addressId, quote, selectedPayment, quoteCurrent, router, requote]);
 
   if (loading) return <LoadingScreen />;
 
@@ -307,7 +378,7 @@ export default function CheckoutScreen() {
             <View style={[styles.fields, styles.divided, { borderTopColor: theme.borderSubtle }]}>
               <ThemedText style={TextStyles.labelSmall}>Recipient name</ThemedText>
               <TextInput value={recipient} onChangeText={setRecipient}
-                onEndEditing={() => { if (addressId) void requote(addressId); }}
+                onEndEditing={priceTyped}
                 placeholder="Who is receiving it?" placeholderTextColor={theme.textMuted}
                 maxLength={180} accessibilityLabel="Recipient name" style={inputStyle} />
               {!recipient.trim() ? (
@@ -320,7 +391,7 @@ export default function CheckoutScreen() {
             <View style={styles.fields}>
               <ThemedText style={TextStyles.labelSmall}>Phone number (optional)</ThemedText>
               <TextInput value={phone} onChangeText={setPhone}
-                onEndEditing={() => { if (addressId) void requote(addressId); }}
+                onEndEditing={priceTyped}
                 placeholder="+44 7700 900123" placeholderTextColor={theme.textMuted}
                 keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel"
                 maxLength={24} accessibilityLabel="Phone number" style={inputStyle} />
@@ -471,7 +542,7 @@ export default function CheckoutScreen() {
             paddingBottom: Math.max(insets.bottom, Spacing.three),
           }]}>
             <PrimaryButton label={`Pay ${formatMoney(quote.totals.total)}`}
-              onPress={() => void placeOrder()} loading={placing} />
+              onPress={() => void placeOrder()} loading={placing} disabled={!quoteCurrent} />
             <SecureNote>Secure checkout</SecureNote>
           </View>
         ) : null}

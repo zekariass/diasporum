@@ -29,8 +29,9 @@ function apiError(backendCode: string, httpStatus = 409) {
 
 describe("caseErrorMessage", () => {
   it.each([
-    "CASE_ALREADY_OPEN", "CASE_WINDOW_CLOSED", "CASE_NOT_ALLOWED_FOR_ORDER", "CASE_NOT_OPEN",
-    "CASE_NOT_AWAITING_RESPONSE", "INVALID_CASE_REASON", "INVALID_CASE_STATEMENT",
+    "CASE_ALREADY_OPEN", "CASE_WINDOW_CLOSED", "CASE_NOT_ALLOWED_FOR_ORDER", "CASE_ALREADY_DECIDED",
+    "CASE_LIMIT_REACHED", "CASE_NOT_OPEN", "CASE_NOT_AWAITING_RESPONSE", "INVALID_CASE_REASON",
+    "INVALID_CASE_STATEMENT",
   ])("maps %s to friendly copy, never the raw code", (code) => {
     const message = caseErrorMessage(apiError(code));
     expect(message).not.toContain(code);

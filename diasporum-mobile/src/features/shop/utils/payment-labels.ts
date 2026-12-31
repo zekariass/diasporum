@@ -73,6 +73,9 @@ const REQUEST_MESSAGES: Record<string, string> = {
   CANNOT_BUY_OWN_PRODUCT: "You can't buy from your own shop.",
   INVALID_PAYER_COUNTRY: "That country isn't valid. Choose where you're paying from again.",
   CHECKOUT_PAYER_COUNTRY_CHANGED: "The country you're paying from changed, so your payment options were refreshed. Check them and pay again.",
+  // Place-order refusals: the code's limit was reached since the quote (unpaid orders count too).
+  DISCOUNT_EXHAUSTED: "This discount code has run out. Go back and check out without it.",
+  DISCOUNT_ALREADY_USED: "You've already used this discount code on another order, paid or awaiting payment. Go back and check out without it.",
 };
 
 /**

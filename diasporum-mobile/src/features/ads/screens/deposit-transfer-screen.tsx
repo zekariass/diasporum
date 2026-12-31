@@ -2,6 +2,11 @@
  * Manual bank transfer for an ad deposit: shows the transfer instructions (when the deposit
  * was just started) and takes the proof of transfer. A Diasporum admin verifies the proof;
  * only then does the deposit reach the campaign ledger.
+ *
+ * The instructions (account, amount, payment reference) are the ones the server returned when
+ * the deposit started, handed over in memory by Add funds. No endpoint returns them again, and
+ * the route carries only the payment id, so a link can never put its own details here; without a
+ * hand-off (for example "Send proof" on the billing screen) the screen says so and takes the proof.
  */
 
 import React, { useMemo, useState } from "react";
@@ -17,6 +22,7 @@ import { humanizeKey } from "@/features/billing/utils/billing-format";
 import { PROOF_NOTES_MAX, PROOF_REFERENCE_MAX } from "@/features/billing/utils/proof-validation";
 import { FormInput } from "@/shared/components/form-input";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import { useHandedOffServerData } from "@/shared/payments/payment-page-handoff";
 import { uploadMedia } from "@/shared/services/media-upload";
 import { Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
@@ -30,15 +36,6 @@ import { formatMinor } from "../utils/ad-money";
 const RECEIPT_PURPOSE = "OTHER";
 const BILLING = "/(app)/ads/billing";
 
-function parseCheckout(raw: string | undefined): DepositCheckoutView | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as DepositCheckoutView;
-  } catch {
-    return null;
-  }
-}
-
 function displayValue(v: unknown): string {
   if (v === null || v === undefined) return "";
   return typeof v === "object" ? JSON.stringify(v) : String(v);
@@ -47,8 +44,8 @@ function displayValue(v: unknown): string {
 type Errors = { reference?: string; notes?: string; form?: string };
 
 export default function DepositTransferScreen() {
-  const params = useLocalSearchParams<{ paymentId: string; result?: string }>();
-  const checkout = useMemo(() => parseCheckout(params.result), [params.result]);
+  const params = useLocalSearchParams<{ paymentId: string }>();
+  const checkout = useHandedOffServerData<DepositCheckoutView>("adTransfer", params.paymentId);
   const api = useAdvertiserApi();
   const { apiClient } = useSession();
   const router = useRouter();
@@ -139,7 +136,18 @@ export default function DepositTransferScreen() {
             <InfoRow key={key} label={humanizeKey(key)} value={displayValue(value)} />
           ))}
         </Section>
-      ) : null}
+      ) : (
+        <Section title={t("paymentPage.transferUnavailableTitle")} icon="information-circle-outline">
+          <ThemedText style={TextStyles.body} themeColor="textSecondary">
+            {t("paymentPage.transferUnavailableBody")}
+          </ThemedText>
+          <PrimaryButton
+            label={t("adFunds.backToBilling")}
+            variant="secondary"
+            onPress={() => router.replace(BILLING as never)}
+          />
+        </Section>
+      )}
 
       <Section title={t("adFunds.proofTitle")} icon="document-text-outline" error={errors.form ?? serverError}>
         <FormInput

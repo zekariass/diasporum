@@ -1,6 +1,8 @@
 package com.diasporum.backend.shopmarketplace;
 
 import com.diasporum.backend.shopmarketplace.internal.application.PaymentProvider;
+import com.diasporum.backend.shopmarketplace.internal.infrastructure.ProviderHttp;
+import com.diasporum.backend.shopmarketplace.internal.infrastructure.stripe.StripePaymentProvider;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -160,11 +162,22 @@ public class RecordingPaymentProvider implements PaymentProvider {
         return new ConnectedAccountStatus(connectedAccountId, "GB", true, true, true, List.of(), false, null);
     }
 
+    /** Stripe's answer to a key reused with other parameters: HTTP 400, error type idempotency_error, no code. */
+    static final ProviderHttp.ProviderException IDEMPOTENCY_ERROR = new ProviderHttp.ProviderException(400,
+            Map.of("error", Map.of("type", "idempotency_error", "message", "Keys for idempotent requests can only "
+                    + "be used with the same parameters they were first used with.")));
+
     @Override
     public TransferResult transfer(String idempotencyKey, long amountMinor, String currency, String destination,
             String transferGroup, String sourceChargeId) {
         transferCalls.incrementAndGet();
         transferSourceByKey.putIfAbsent(idempotencyKey, sourceChargeId == null ? "none" : sourceChargeId);
+        Long earlier = transferAmountByKey.get(idempotencyKey);
+        if (earlier != null && earlier != amountMinor) {
+            // Like Stripe: the key was already used for another amount, so nothing moves now; the answer is
+            // classified exactly as the Stripe adapter classifies it.
+            return new TransferResult(null, "FAILED", StripePaymentProvider.transferFailureCode(IDEMPOTENCY_ERROR));
+        }
         if (transferRejections.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
             return new TransferResult(null, "FAILED", "account_invalid");
         }

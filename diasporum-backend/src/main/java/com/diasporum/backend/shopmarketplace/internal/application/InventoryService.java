@@ -126,7 +126,12 @@ public class InventoryService {
             throw badRequest("INVENTORY_LOCATION_REQUIRED");
         }
         UUID item = ensureItem(location, variantId);
-        Integer[] stock = jdbc.query("SELECT ii.quantity_on_hand," + RESERVED + " FROM inventory_items ii WHERE ii.id=? FOR UPDATE",
+        // Lock first, then read in a new statement. Under READ COMMITTED a row that a checkout only
+        // locked (it inserts reservations, it never updates the row) comes back with the locking
+        // statement's own snapshot, which misses the reservations committed while it waited. The
+        // upsert above happens to lock an existing row already; this does not depend on it.
+        jdbc.queryForList("SELECT id FROM inventory_items WHERE id=? FOR UPDATE", UUID.class, item);
+        Integer[] stock = jdbc.query("SELECT ii.quantity_on_hand," + RESERVED + " FROM inventory_items ii WHERE ii.id=?",
                 rs -> {
                     rs.next();
                     return new Integer[] {rs.getInt(1), rs.getInt(2)};

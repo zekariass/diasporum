@@ -1,6 +1,10 @@
 /**
  * TicketCheckoutScreen — reservation → order → payment.
- * Route: /(app)/events/checkout/[reservationId]?eventId&expiresAt&ticketTypeId&quantity&promo&orderId
+ * Route: /(app)/events/checkout/[reservationId]?eventId&promo&orderId
+ *
+ * The hold itself (ticket type, quantity, expiry) never comes from the route: any route can be
+ * opened by a link. It is the one the event page handed over in memory, or the buyer's open hold
+ * as the server reports it (see use-ticket-hold); without one the hold is shown as expired.
  *
  * `orderId` is set when the event page found an order already in flight for
  * this hold (the buyer left checkout and came back): the screen then skips
@@ -41,6 +45,7 @@ import * as Crypto from "expo-crypto";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
+import { t } from "@/core/i18n";
 import { useSession } from "@/core/session/session-provider";
 import { safeBack } from "@/core/navigation/safe-back";
 import { useTheme } from "@/hooks/use-theme";
@@ -50,6 +55,7 @@ import { TextStyles } from "@/shared/theme/text-styles";
 import { createEventApi } from "../services/event-api";
 import { useTicketApi } from "../hooks/use-ticket-api";
 import { useTicketQuote } from "../hooks/use-ticket-quote";
+import { useTicketHold } from "../hooks/use-ticket-hold";
 import { useCountdown } from "../hooks/use-countdown";
 import { EventsHeader } from "../components/events-header";
 import { CountdownPill, NoticeBanner, SummaryRow, TicketCard } from "../components/ticket-ui";
@@ -60,6 +66,7 @@ import { closedOrderMessage, feeNote, formatPrice } from "../utils/ticket-order-
 import { payWithPaymentSheet, stripeAvailability } from "../utils/stripe-payment";
 import { formatAmount } from "@/features/billing/utils/billing-format";
 import { safePaymentUrl } from "@/shared/payments/hosted-payment";
+import { handOffPaymentPage } from "@/shared/payments/payment-page-handoff";
 
 const POLL_INTERVAL_MS = 2000;
 const POLL_ATTEMPTS = 15;
@@ -78,9 +85,6 @@ export default function TicketCheckoutScreen() {
   const params = useLocalSearchParams<{
     reservationId: string;
     eventId: string;
-    expiresAt: string;
-    ticketTypeId: string;
-    quantity: string;
     promo?: string;
     orderId?: string;
   }>();
@@ -94,7 +98,7 @@ export default function TicketCheckoutScreen() {
 
   const [eventTitle, setEventTitle] = useState<string | null>(null);
   const [eventWhen, setEventWhen] = useState<string | null>(null);
-  const [ticketType, setTicketType] = useState<TicketType | null>(null);
+  const [ticketTypes, setTicketTypes] = useState<TicketType[] | null>(null);
   const [promo, setPromo] = useState(params.promo ?? "");
   const [order, setOrder] = useState<TicketOrder | null>(null);
   const [phase, setPhase] = useState<Phase>("review");
@@ -150,10 +154,15 @@ export default function TicketCheckoutScreen() {
         setEventTitle(detail.event.title);
         setEventWhen(formatEventDate(detail.event.startsAt, detail.event.timezone));
       }
-      const wanted = params.ticketTypeId ?? orderRef.current?.ticketTypeId;
-      setTicketType(types?.items.find((t) => t.id === wanted) ?? null);
+      setTicketTypes(types?.items ?? null);
     });
-  }, [eventApi, ticketApi, eventId, params.ticketTypeId]);
+  }, [eventApi, ticketApi, eventId]);
+
+  // What is held: the server's order once there is one, else the server's hold.
+  const holdState = useTicketHold(ticketApi, reservationId, eventId);
+  const hold = holdState.kind === "ready" ? holdState.hold : null;
+  const ticketTypeId = order?.ticketTypeId ?? hold?.ticketTypeId ?? null;
+  const ticketType = ticketTypes?.find((type) => type.id === ticketTypeId) ?? null;
 
   // Reopened checkout: the hold already has an order — skip review and load
   // it (the resume call also returns a fresh clientSecret for paying).
@@ -183,7 +192,7 @@ export default function TicketCheckoutScreen() {
   // arrow on an open order only leaves: the buyer can resume from the event
   // page, and the server expires the hold on its own (reservation TTL).
 
-  const expiresAt = order?.expiresAt ?? params.expiresAt;
+  const expiresAt = order?.expiresAt ?? hold?.expiresAt;
   const secondsLeft = useCountdown(phase === "review" || phase === "order" ? expiresAt : null);
   const holdExpired =
     (phase === "review" || phase === "order") && expiresAt != null && secondsLeft <= 0;
@@ -205,7 +214,7 @@ export default function TicketCheckoutScreen() {
     };
   }, [phase, holdExpired, ticketApi, applyOrder]);
 
-  const quantity = Number(params.quantity) || order?.quantity || 1;
+  const quantity = order?.quantity ?? hold?.quantity ?? 1;
   const quoted = useTicketQuote(
     ticketApi,
     eventId,
@@ -297,9 +306,9 @@ export default function TicketCheckoutScreen() {
   const payOnHostedPage = () => {
     const url = safePaymentUrl(order?.paymentUrl);
     if (!order || !url || lockRef.current) return;
-    const query = new URLSearchParams({ url, eventId });
-    if (order.paymentReturnUrlPrefix) query.set("returnUrlPrefix", order.paymentReturnUrlPrefix);
-    router.push(`/(app)/events/pay/${order.id}?${query.toString()}` as never);
+    // Only the order id goes in the route; the payment screen takes the page from here or the server.
+    handOffPaymentPage("ticket", order.id, order);
+    router.push(`/(app)/events/pay/${encodeURIComponent(order.id)}` as never);
   };
 
   const cancelCheckout = () =>
@@ -344,7 +353,39 @@ export default function TicketCheckoutScreen() {
     );
   }
 
-  if (phase === "expired" || holdExpired) {
+  // Before an order exists, review needs the server's hold.
+  const awaitingHold = phase === "review" && !order;
+  if (awaitingHold && holdState.kind === "loading") {
+    return (
+      <Frame title="Checkout" subtitle={eventTitle ?? undefined} onBack={backToEvent}>
+        <View style={s.centerBlock}>
+          <ActivityIndicator color={theme.brand} />
+          <ThemedText style={s.bodyText} themeColor="textSecondary">
+            {t("paymentPage.loadingHold")}
+          </ThemedText>
+        </View>
+      </Frame>
+    );
+  }
+
+  if (awaitingHold && holdState.kind === "missing" && holdState.reason === "failed") {
+    return (
+      <Frame
+        title="Checkout"
+        onBack={backToEvent}
+        footer={<PrimaryButton label="Back to event" onPress={backToEvent} />}
+      >
+        <View style={s.centerBlock}>
+          <ThemedText style={[s.bodyText, s.centerText]} themeColor="textSecondary">
+            {t("paymentPage.holdLoadFailed")}
+          </ThemedText>
+        </View>
+      </Frame>
+    );
+  }
+
+  const holdGone = awaitingHold && holdState.kind === "missing";
+  if (phase === "expired" || holdExpired || holdGone) {
     return (
       <Frame
         title="Hold expired"
@@ -383,8 +424,8 @@ export default function TicketCheckoutScreen() {
           {order.totalAmount > 0 ? ` — ${formatAmount(order.totalAmount, order.currencyCode)} paid.` : "."}
         </ThemedText>
         <View style={s.gapTop}>
-          {(order.tickets ?? []).map((t) => (
-            <TicketCard key={t.id} ticket={t} />
+          {(order.tickets ?? []).map((ticket) => (
+            <TicketCard key={ticket.id} ticket={ticket} />
           ))}
         </View>
       </Frame>

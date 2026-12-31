@@ -474,6 +474,17 @@ export const en = {
     sentBodyPaid: "We check every boost first. Once it's approved, add funds to it in Ads Manager and it starts.",
     done: "Done",
   },
+  paymentPage: {
+    opening: "Opening secure checkout",
+    nothingToPay: "There's no payment waiting for this order. Open it to see where it stands.",
+    loadFailed: "We couldn't open the checkout. Open your order and try again.",
+    transferUnavailableTitle: "Transfer details unavailable",
+    transferUnavailableBody: "Bank details and the payment reference are only shown right after you start a payment. If you've already made the transfer, send your proof below. If not, go back and start the payment again.",
+    backToSubscription: "Back to subscription",
+    loadingHold: "Loading your tickets…",
+    holdLoadFailed: "We couldn't load your ticket hold. Go back to the event and try again.",
+    checkingPayment: "Checking your payment…",
+  },
   restorePurchases: {
     action: "Restore purchases",
     hint: "Looks for a Premium subscription bought with the App Store or Google Play account on this device",

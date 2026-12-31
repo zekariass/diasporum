@@ -161,7 +161,8 @@ public class OrderService {
                 + "so.seller_net_amount_minor,so.commission_amount_minor,so.created_at,ms.owner_user_id,"
                 + "ms.business_account_id,(SELECT media_id FROM shop_media WHERE shop_id=s.id AND media_role='LOGO') AS logo,"
                 + BuyerCaseService.CASE_WINDOW_OPEN + " AND so.refund_status<>'REFUNDED' AND so.refunded_amount_minor<"
-                + "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor+so.tax_amount_minor AS case_window,"
+                + "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor+so.tax_amount_minor AND "
+                + BuyerCaseService.NEW_CASE_ALLOWED + " AS case_window,"
                 + "(SELECT d.id FROM marketplace_disputes d WHERE d.seller_order_id=so.id AND d.dispute_type='BUYER_SELLER_CASE' "
                 + "AND d.status IN " + BuyerCaseService.OPEN + ") AS open_case,so.ship_by_at,"
                 + FulfilmentService.buyerCancellable("so") + " AS can_cancel,so.refund_status "
@@ -469,7 +470,10 @@ public class OrderService {
         if (so == null || !actor.equals(so[1])) {
             throw notFound("SELLER_ORDER_NOT_FOUND");
         }
-        if (!List.of("DELIVERED", "PARTIALLY_RETURNED", "DISPATCHED").contains(so[0])) {
+        // Delivery unlocks returns (as canRequestReturn says): a buyer holding a dispatched order confirms
+        // receipt first. A return on an undelivered order left it with no delivery time once decided, so
+        // the case window never closed and delivery could no longer be confirmed.
+        if (!List.of("DELIVERED", "PARTIALLY_RETURNED").contains(so[0])) {
             throw conflict("RETURN_NOT_ELIGIBLE");
         }
         if (trim(reasonCode) == null || reasonCode.length() > 60) {
@@ -509,11 +513,12 @@ public class OrderService {
             jdbc.update("INSERT INTO return_request_media(return_request_id,media_id) VALUES(?,?)", returnId, mediaId);
         }
         jdbc.update("UPDATE seller_orders SET status='RETURN_REQUESTED',updated_at=now() WHERE id=? AND status IN "
-                + "('DELIVERED','PARTIALLY_RETURNED','DISPATCHED')", sellerOrderId);
+                + "('DELIVERED','PARTIALLY_RETURNED')", sellerOrderId);
         jdbc.update("INSERT INTO return_status_history(return_request_id,to_status,actor_user_id) "
                 + "VALUES(?,'REQUESTED',?)", returnId, actor);
-        jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,to_status,reason,actor_user_id) "
-                + "VALUES(?,'RETURN_REQUESTED','Customer return request',?)", sellerOrderId, actor);
+        // from_status is what a rejected return restores (SellerOrderService.decideReturn).
+        jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,from_status,to_status,reason,actor_user_id) "
+                + "VALUES(?,?,'RETURN_REQUESTED','Customer return request',?)", sellerOrderId, so[0], actor);
         UUID sellerId = jdbc.queryForObject("SELECT seller_id FROM seller_orders WHERE id=?", UUID.class, sellerOrderId);
         for (UUID recipient : policy.sellerRecipients(sellerId)) {
             support.notify(recipient, "MARKETPLACE_RETURN_UPDATE", "Return requested",

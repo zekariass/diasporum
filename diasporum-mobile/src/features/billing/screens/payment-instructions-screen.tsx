@@ -4,6 +4,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { FormInput } from "@/shared/components/form-input";
@@ -13,13 +14,13 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { BillingShell } from "../components/billing-shell";
 import { DetailRow } from "../components/detail-row";
 import { useBillingApi } from "../hooks/use-billing-api";
-import type { CheckoutResult } from "../types/billing-types";
 import {
   PROOF_ALREADY_SUBMITTED_CODE,
   billingErrorCode,
   friendlyBillingMessage,
 } from "../utils/billing-errors";
 import { humanizeKey } from "../utils/billing-format";
+import { useHandedOffInstructions } from "../utils/payment-instructions";
 import {
   hasProofErrors,
   validateProof,
@@ -29,24 +30,19 @@ import {
 /** Receipt photos are images; the backend accepts OTHER (image/*) or DOCUMENT (files). */
 const RECEIPT_PURPOSE = "OTHER";
 
-function parseResult(raw: string | undefined): CheckoutResult | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as CheckoutResult;
-  } catch {
-    return null;
-  }
-}
-
 function displayValue(v: unknown): string {
   if (v === null || v === undefined) return "";
   return typeof v === "object" ? JSON.stringify(v) : String(v);
 }
 
+/**
+ * Bank-transfer instructions and proof of payment for a Premium payment. The instructions are the
+ * ones checkout handed over in memory (see payment-instructions.ts); the route carries only the
+ * payment id, so a link can never put its own account or reference here.
+ */
 export default function PaymentInstructionsScreen() {
-  const params = useLocalSearchParams<{ paymentId: string; result?: string }>();
-  const paymentId = params.paymentId;
-  const result = useMemo(() => parseResult(params.result), [params.result]);
+  const { paymentId } = useLocalSearchParams<{ paymentId: string }>();
+  const result = useHandedOffInstructions(paymentId);
   const api = useBillingApi();
   const { apiClient } = useSession();
   const router = useRouter();
@@ -164,7 +160,17 @@ export default function PaymentInstructionsScreen() {
             />
           ))}
         </View>
-      ) : null}
+      ) : (
+        <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
+          <ThemedText style={styles.unavailableTitle}>{t("paymentPage.transferUnavailableTitle")}</ThemedText>
+          <ThemedText themeColor="textSecondary">{t("paymentPage.transferUnavailableBody")}</ThemedText>
+          <PrimaryButton
+            label={t("paymentPage.backToSubscription")}
+            variant="secondary"
+            onPress={() => router.replace("/(app)/billing" as never)}
+          />
+        </View>
+      )}
 
       <ThemedText style={styles.section}>Submit your proof of payment</ThemedText>
 
@@ -226,4 +232,5 @@ const styles = StyleSheet.create({
   section: { fontSize: 16, fontWeight: "800", marginTop: Spacing.two },
   receipt: { gap: Spacing.two },
   pendingTitle: { fontSize: 18, fontWeight: "800", marginBottom: Spacing.one },
+  unavailableTitle: { fontSize: 16, fontWeight: "800" },
 });

@@ -12,11 +12,12 @@ export function opensInAppPaymentPage(provider: string | null | undefined): bool
   return !!provider && IN_APP_PAGE_PROVIDERS.has(provider.toUpperCase());
 }
 
-/** Route of the in-app payment screen for an order's hosted page. */
-export function shopPaymentRoute(orderId: string, paymentUrl: string, returnUrlPrefix?: string | null): string {
-  const query = [`url=${encodeURIComponent(paymentUrl)}`];
-  if (returnUrlPrefix) query.push(`returnUrlPrefix=${encodeURIComponent(returnUrlPrefix)}`);
-  return `/(app)/shop/pay/${encodeURIComponent(orderId)}?${query.join("&")}`;
+/**
+ * Route of the in-app payment screen for an order: the order id only. The page itself never goes
+ * in a route (any route can be opened by a link); hand it off with handOffPaymentPage first.
+ */
+export function shopPaymentRoute(orderId: string): string {
+  return `/(app)/shop/pay/${encodeURIComponent(orderId)}`;
 }
 
 /** What the buyer is told after the payment page closed, from the order as the server reports it. */

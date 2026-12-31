@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
@@ -15,6 +16,7 @@ import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { openOrderPayment } from "../services/payment-session";
 import { opensInAppPaymentPage, shopPaymentRoute } from "../utils/hosted-checkout";
+import { handOffPaymentPage } from "@/shared/payments/payment-page-handoff";
 import { formatMoney, SectionTitle, StatusPill } from "../components/shop-ui";
 import { OrderSellerCard } from "../components/order-seller-card";
 import { BUYER_CANCEL_TITLE, buyerCancelMessage } from "../utils/fulfilment";
@@ -78,7 +80,8 @@ export default function OrderDetailScreen() {
     if (!current?.paymentUrl) return;
     if (opensInAppPaymentPage(current.paymentProvider)) {
       // ArifPay: its page opens inside the app; the order is checked again when it closes.
-      router.push(shopPaymentRoute(current.id, current.paymentUrl, current.paymentReturnUrlPrefix) as never);
+      handOffPaymentPage("shop", current.id, current);
+      router.push(shopPaymentRoute(current.id) as never);
       return;
     }
     setActing(true);
@@ -185,9 +188,11 @@ export default function OrderDetailScreen() {
         <ScrollView contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 40 }}
           refreshControl={<RefreshControl refreshing={refreshing}
             onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.brand} />}>
+          {/* `payment=success` is only the redirect's word (any link can carry it): the order
+              stays unpaid until the server says otherwise, so this never claims a payment. */}
           {confirming ? (
-            <Banner tone="success" icon="checkmark-circle-outline"
-              title="Payment received — confirming…"
+            <Banner tone="warning" icon="time-outline"
+              title={t("paymentPage.checkingPayment")}
               message="This usually takes a few seconds. Pull to refresh if it doesn't update." />
           ) : null}
           {paymentResult === "cancelled" && paymentOpen ? (

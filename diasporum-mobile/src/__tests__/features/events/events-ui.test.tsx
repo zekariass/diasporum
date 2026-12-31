@@ -20,6 +20,7 @@ import EditEventScreen from "@/features/events/screens/edit-event-screen";
 import EventParticipantsScreen from "@/features/events/screens/event-participants-screen";
 import { deviceTimezone, zonedToUtc } from "@/features/events/utils/event-time";
 import { ApiError } from "@/core/api/api-error";
+import { handedOffServerData } from "@/shared/payments/payment-page-handoff";
 import type {
   CreateEventRequest,
   EventDetail,
@@ -589,9 +590,11 @@ describe("Event detail ticketing", () => {
       ),
     );
     await waitFor(() => expect(mockRouter.push).toHaveBeenCalled());
-    const target = String(mockRouter.push.mock.calls.at(-1)?.[0]);
-    expect(target.startsWith("/(app)/events/checkout/res-1?")).toBe(true);
-    expect(target).toContain("quantity=2");
+    // The hold's details go to checkout in memory; a link can't set them, so the route has ids only.
+    expect(mockRouter.push.mock.calls.at(-1)?.[0]).toBe("/(app)/events/checkout/res-1?eventId=event-1");
+    expect(handedOffServerData("ticketHold", "res-1")).toEqual(
+      expect.objectContaining({ id: "res-1", ticketTypeId: "type-1", quantity: 2, expiresAt: "2030-01-01T00:15:00Z" }),
+    );
   });
 
   it("prices the idle bar from the tickets that can still be bought", async () => {

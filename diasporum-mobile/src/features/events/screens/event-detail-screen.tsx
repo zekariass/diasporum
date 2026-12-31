@@ -65,6 +65,7 @@ import {
 import { ReportSheet } from "@/shared/components/report-sheet";
 import { useTicketQuote } from "../hooks/use-ticket-quote";
 import { useTicketApi } from "../hooks/use-ticket-api";
+import { handOffTicketCheckout } from "../hooks/use-ticket-hold";
 import type { CheckoutResume, Reservation, TicketType } from "../types/ticket-types";
 import {
   allUnavailable,
@@ -223,18 +224,10 @@ export default function EventDetailScreen() {
   const chosen = effectiveSelection(ticketTypes, selection);
   const quoted = useTicketQuote(ticketApi, id, chosen?.type.id ?? null, chosen?.quantity ?? 0);
 
+  // The hold goes to checkout in memory; the route carries ids only.
   const openCheckout = useCallback(
     (reservation: Reservation, orderId: string | null) => {
-      const params = new URLSearchParams({
-        eventId: reservation.eventId,
-        expiresAt: reservation.expiresAt,
-        ticketTypeId: reservation.ticketTypeId,
-        quantity: String(reservation.quantity),
-      });
-      if (orderId) params.set("orderId", orderId);
-      router.push(
-        `/(app)/events/checkout/${reservation.id}?${params.toString()}` as never,
-      );
+      router.push(handOffTicketCheckout(reservation, orderId) as never);
     },
     [router],
   );

@@ -3,7 +3,6 @@ package com.diasporum.backend.shopmarketplace.internal.application;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -45,7 +44,8 @@ public class LedgerService {
     }
 
     /**
-     * Idempotent posting: an existing idempotency key returns the original transaction.
+     * Idempotent posting: an existing idempotency key returns the original transaction, also when a
+     * concurrent transaction posted it first; the caller's transaction stays usable either way.
      * Zero-amount lines are dropped (a 0 commission is not an error); a transaction whose
      * lines are all zero is skipped and returns {@code null}. Negative amounts are a bug.
      */
@@ -93,13 +93,17 @@ public class LedgerService {
         }
         UUID txId = UUID.randomUUID();
         UUID sellerId = entries.stream().map(Entry::sellerId).filter(java.util.Objects::nonNull).findFirst().orElse(null);
-        try {
-            jdbc.update("INSERT INTO marketplace_ledger_transactions(id,order_id,seller_order_id,payment_id,event_type,"
-                    + "currency_code,idempotency_key,status,description,posted_at,seller_id,actor_user_id,"
-                    + "adjustment_reason,marketplace_payout_id) VALUES(?,?,?,?,?,?,?,'POSTED',?,now(),?,?,?,?)",
-                    txId, orderId, sellerOrderId, paymentId, eventType, currency, idempotencyKey, description, sellerId,
-                    ACTOR.get() == null ? null : ACTOR.get()[0], ACTOR.get() == null ? null : ACTOR.get()[1], payoutId);
-        } catch (DuplicateKeyException e) {
+        // ON CONFLICT rather than a caught unique violation: in PostgreSQL a failed statement aborts the
+        // caller's whole transaction. A concurrent post of the same key makes this insert wait for that
+        // transaction; once it commits, its transaction is the one returned.
+        UUID inserted = jdbc.query("INSERT INTO marketplace_ledger_transactions(id,order_id,seller_order_id,payment_id,"
+                + "event_type,currency_code,idempotency_key,status,description,posted_at,seller_id,actor_user_id,"
+                + "adjustment_reason,marketplace_payout_id) VALUES(?,?,?,?,?,?,?,'POSTED',?,now(),?,?,?,?) "
+                + "ON CONFLICT (idempotency_key) DO NOTHING RETURNING id", rs -> rs.next() ? rs.getObject(1, UUID.class)
+                        : null, txId, orderId, sellerOrderId, paymentId, eventType, currency, idempotencyKey, description,
+                sellerId, ACTOR.get() == null ? null : ACTOR.get()[0], ACTOR.get() == null ? null : ACTOR.get()[1],
+                payoutId);
+        if (inserted == null) {
             return jdbc.queryForObject("SELECT id FROM marketplace_ledger_transactions WHERE idempotency_key=?", UUID.class,
                     idempotencyKey);
         }

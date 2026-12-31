@@ -77,10 +77,10 @@ public class ManualPayoutSettlementService {
 
     private Object[] lockAwaiting(UUID payoutId) {
         Object[] p = jdbc.query("SELECT status,amount_minor,currency_code::text,marketplace_seller_id,"
-                + "payee_payout_account_id,provider_key,attempt_count,settlement_reference FROM marketplace_payouts "
-                + "WHERE id=? FOR UPDATE", rs -> rs.next() ? new Object[] {rs.getString(1), rs.getLong(2),
-                        rs.getString(3).trim(), rs.getObject(4, UUID.class), rs.getObject(5, UUID.class),
-                        rs.getString(6), rs.getInt(7), rs.getString(8)} : null, payoutId);
+                + "payee_payout_account_id,provider_key,attempt_count,settlement_reference,payout_type "
+                + "FROM marketplace_payouts WHERE id=? FOR UPDATE", rs -> rs.next() ? new Object[] {rs.getString(1),
+                        rs.getLong(2), rs.getString(3).trim(), rs.getObject(4, UUID.class), rs.getObject(5, UUID.class),
+                        rs.getString(6), rs.getInt(7), rs.getString(8), rs.getString(9)} : null, payoutId);
         if (p == null || !PaymentsApi.MANUAL_PAYOUT_PROVIDER.equals(p[5])) {
             throw notFound("MANUAL_PAYOUT_NOT_FOUND");
         }
@@ -88,9 +88,67 @@ public class ManualPayoutSettlementService {
     }
 
     /**
+     * Refuses to mark a payout paid that is no longer due (see {@link #markPaid}). Called with the payout
+     * row locked; a refund or chargeback that reduces the payout locks the same row, so neither can slip
+     * in between this check and the posting.
+     */
+    private void requireStillDue(UUID payoutId, String payoutType, long amount, String currency, UUID sellerId,
+            UUID payeePayoutAccountId) {
+        UUID sellerOrderId = BalanceSweepService.SWEEP.equals(payoutType) ? null : jdbc.query(
+                "SELECT seller_order_id FROM marketplace_payout_items WHERE payout_id=? LIMIT 1",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, payoutId);
+        boolean payable = sellerOrderId != null
+                ? Boolean.TRUE.equals(jdbc.queryForObject("SELECT " + OrderLifecycleService.sellerPayable("so")
+                        + " FROM seller_orders so WHERE so.id=?", Boolean.class, sellerOrderId))
+                : Boolean.TRUE.equals(jdbc.queryForObject("SELECT ms.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM "
+                        + "shops s WHERE s.seller_id=ms.id AND s.status='SUSPENDED') FROM marketplace_sellers ms "
+                        + "WHERE ms.id=?", Boolean.class, sellerId));
+        if (!payable) {
+            throw conflict("MANUAL_PAYOUT_SELLER_NOT_PAYABLE");
+        }
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM payee_payout_accounts WHERE id=? "
+                + "AND verification_status='VERIFIED' AND (expires_at IS NULL OR expires_at>now()))", Boolean.class,
+                payeePayoutAccountId))) {
+            throw conflict("MANUAL_PAYOUT_ACCOUNT_NOT_VERIFIED");
+        }
+        if (sellerOrderId == null) {
+            // A balance payout pays what the seller was owed when it was queued; a debit since (a refund of an
+            // order already paid out, a lost chargeback, an admin correction) means it is now too much.
+            if (ledger.sellerBalance(sellerId, LedgerService.SELLER_PAYABLE, currency) < 0) {
+                throw conflict("MANUAL_PAYOUT_AMOUNT_NOT_DUE");
+            }
+            return;
+        }
+        Object[] order = jdbc.query("SELECT so.status,so.refund_status,so.seller_net_amount_minor-"
+                + OrderLifecycleService.REFUND_SHARE_SQL + "-" + OrderLifecycleService.CHARGEBACK_SHARE_SQL + ","
+                + "EXISTS(SELECT 1 FROM marketplace_chargeback_allocations ca WHERE ca.seller_order_id=so.id "
+                + "AND ca.status='HELD') FROM seller_orders so WHERE so.id=?", rs -> rs.next() ? new Object[] {
+                        rs.getString(1), rs.getString(2), rs.getLong(3), rs.getBoolean(4)} : null, sellerOrderId);
+        if (order != null && (Boolean) order[3]) {
+            throw conflict("MANUAL_PAYOUT_CHARGEBACK_OPEN");
+        }
+        if (order == null || "CANCELLED".equals(order[0]) || "REFUNDED".equals(order[1]) || amount > (Long) order[2]) {
+            throw conflict("MANUAL_PAYOUT_AMOUNT_NOT_DUE");
+        }
+    }
+
+    /**
      * Records that finance staff paid the payout outside Diasporum. Repeating the call with the same
      * reference after success is a no-op; anything but an awaiting payout is refused with
      * MANUAL_PAYOUT_NOT_AWAITING.
+     *
+     * <p>The payout is re-checked as a transfer is before it is sent, since it may have waited for days:
+     * <ul>
+     *   <li>MANUAL_PAYOUT_SELLER_NOT_PAYABLE: the seller is not ACTIVE, or its shop is suspended;</li>
+     *   <li>MANUAL_PAYOUT_ACCOUNT_NOT_VERIFIED: the payee account is no longer VERIFIED, or expired;</li>
+     *   <li>MANUAL_PAYOUT_CHARGEBACK_OPEN: a chargeback on the seller order still holds its earnings;</li>
+     *   <li>MANUAL_PAYOUT_AMOUNT_NOT_DUE: the amount is more than is still owed: more than the seller
+     *       order's net after its refunds and chargebacks (refunds reduce a waiting payout, so this only
+     *       catches one that was not), or, for a balance payout, the seller has come to owe money since
+     *       (a negative available balance). Finance marks it failed and the balance payout pays what is
+     *       owed.</li>
+     * </ul>
+     * Each refusal changes nothing; the payout stays awaiting.
      */
     @Transactional
     public Map<String, Object> markPaid(UUID actor, UUID payoutId, String reference, String note) {
@@ -112,6 +170,7 @@ public class ManualPayoutSettlementService {
         long amount = (Long) p[1];
         String currency = (String) p[2];
         UUID sellerId = (UUID) p[3];
+        requireStillDue(payoutId, (String) p[8], amount, currency, sellerId, (UUID) p[4]);
         int attempt = (Integer) p[6] + 1;
         jdbc.update("UPDATE marketplace_payouts SET status='SUCCEEDED',provider_payout_id=?,settlement_reference=?,"
                 + "settlement_note=?,settled_by_user_id=?,settled_at=now(),completed_at=now(),attempt_count=?,"

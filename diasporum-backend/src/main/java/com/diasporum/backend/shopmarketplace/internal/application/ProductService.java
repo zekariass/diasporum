@@ -674,7 +674,12 @@ public class ProductService {
         if (!Set.of("PUBLISHED", "OUT_OF_STOCK", "PENDING_REVIEW").contains(status)) {
             throw conflict("PRODUCT_NOT_PAUSABLE");
         }
-        jdbc.update("UPDATE products SET status='PAUSED',updated_at=now() WHERE id=?", productId);
+        // published_at is also the approval marker: publish() from PAUSED skips review while it is set. A
+        // PENDING_REVIEW listing's content has not been approved, even when the listing was approved before
+        // (an edit sent it back, or a rejected edit was resubmitted), so pausing it drops the marker and
+        // publishing it again goes to the moderator, as for a paused listing edited while paused (see update).
+        jdbc.update("UPDATE products SET status='PAUSED',published_at=CASE WHEN ?='PENDING_REVIEW' THEN NULL "
+                + "ELSE published_at END,updated_at=now() WHERE id=?", status, productId);
         return view(shopId, productId);
     }
 

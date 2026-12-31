@@ -26,6 +26,7 @@ import {
   pollDepositPayment,
 } from "@/features/ads/utils/ad-funding";
 import { conversionRate, summarizeRows } from "@/features/ads/utils/ad-reporting";
+import { handOffServerData, handedOffPaymentPage, handedOffServerData, resetPaymentPagesForTests } from "@/shared/payments/payment-page-handoff";
 
 jest.setTimeout(20_000);
 
@@ -267,9 +268,9 @@ describe("AddFundsScreen", () => {
         AUTH,
       ),
     );
-    expect(mockRouter.push).toHaveBeenCalledWith(
-      expect.objectContaining({ pathname: "/(app)/ads/funds/transfer", params: expect.objectContaining({ paymentId: "p1" }) }),
-    );
+    // Only the payment id goes in the route; the transfer details are handed over in memory.
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/(app)/ads/funds/transfer", params: { paymentId: "p1" } });
+    expect(handedOffServerData("adTransfer", "p1")).toEqual(checkout());
   });
 
   it("opens the hosted checkout for an online method", async () => {
@@ -283,11 +284,11 @@ describe("AddFundsScreen", () => {
     expect(await screen.findByText("This campaign has a flat fee of £100.00, paid in full.")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("ArifPay"));
     await fireEvent.press(screen.getByLabelText("Continue to payment"));
+    // Only the payment id goes in the route; the page is handed to the checkout screen in memory.
     await waitFor(() =>
-      expect(mockRouter.push).toHaveBeenCalledWith(
-        expect.objectContaining({ pathname: "/(app)/ads/funds/checkout", params: expect.objectContaining({ url: "https://pay.example/s" }) }),
-      ),
+      expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/(app)/ads/funds/checkout", params: { paymentId: "p1" } }),
     );
+    expect(handedOffPaymentPage("adDeposit", "p1")).toEqual({ url: "https://pay.example/s", returnUrlPrefix: null });
     expect(mockApiClient.post).toHaveBeenCalledWith(
       "/api/v1/ads/campaigns/c1/deposits",
       expect.objectContaining({ amountMinor: 10000, providerKey: "ARIFPAY", method: "CARD" }),
@@ -328,8 +329,54 @@ describe("AddFundsScreen", () => {
 });
 
 describe("DepositTransferScreen", () => {
+  /** What a forged link would carry: someone else's account, amount and reference. */
+  const FORGED = JSON.stringify(
+    checkout({
+      amountMinor: 999900,
+      instructions: "Transfer to account 6666 at Evil Bank",
+      details: { paymentReference: "EVIL-REF", iban: "XX00 EVIL 0000" },
+    }),
+  );
+
+  beforeEach(() => resetPaymentPagesForTests());
+
+  it("never shows bank details, an amount or a reference from the link", async () => {
+    mockParams = { paymentId: "p1", result: FORGED };
+    await mount(<DepositTransferScreen />);
+
+    expect(screen.queryByText(/Evil Bank/)).toBeNull();
+    expect(screen.queryByText("EVIL-REF")).toBeNull();
+    expect(screen.queryByText("XX00 EVIL 0000")).toBeNull();
+    expect(screen.queryByText("£9,999.00")).toBeNull();
+    expect(screen.getByText("Transfer details unavailable")).toBeTruthy();
+    // A way back, and the proof form for a transfer already made ("Send proof" opens it like this).
+    expect(screen.getByLabelText("Submit for verification")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Back to billing"));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/ads/billing");
+  });
+
+  it("shows the details the deposit handed over, not the link's", async () => {
+    handOffServerData("adTransfer", "p1", checkout());
+    mockParams = { paymentId: "p1", result: FORGED };
+    await mount(<DepositTransferScreen />);
+
+    expect(screen.getByText("£50.00")).toBeTruthy();
+    expect(screen.getByText("Transfer to account 123")).toBeTruthy();
+    expect(screen.queryByText("EVIL-REF")).toBeNull();
+    expect(screen.queryByText("Transfer details unavailable")).toBeNull();
+  });
+
+  it("does not show another payment's details", async () => {
+    handOffServerData("adTransfer", "p2", checkout({ paymentId: "p2" }));
+    mockParams = { paymentId: "p1" };
+    await mount(<DepositTransferScreen />);
+    expect(screen.queryByText("DSP-ABC")).toBeNull();
+    expect(screen.getByText("Transfer details unavailable")).toBeTruthy();
+  });
+
   it("shows the transfer details and submits a proof", async () => {
-    mockParams = { paymentId: "p1", result: JSON.stringify(checkout()) };
+    handOffServerData("adTransfer", "p1", checkout());
+    mockParams = { paymentId: "p1" };
     mockApiClient.post.mockResolvedValue({ id: "pf1", status: "PENDING" });
     await mount(<DepositTransferScreen />);
 

@@ -15,7 +15,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Payment-provider boundary: verifies webhook signatures, deduplicates events via
@@ -36,11 +38,15 @@ public class PaymentService {
 
     private final LedgerService ledger;
     private final BalanceSweepService sweeps;
+    /** One transaction per chargeback event (handleWebhook itself is deliberately not transactional). */
+    private final TransactionTemplate disputeTx;
 
     public PaymentService(ShopSupport support, OrderLifecycleService lifecycle, SellerAccessPolicy policy,
-            ShopPaymentProviders providers, SellerService sellers, LedgerService ledger, BalanceSweepService sweeps) {
+            ShopPaymentProviders providers, SellerService sellers, LedgerService ledger, BalanceSweepService sweeps,
+            PlatformTransactionManager transactionManager) {
         this.ledger = ledger;
         this.sweeps = sweeps;
+        this.disputeTx = new TransactionTemplate(transactionManager);
         this.jdbc = support.jdbc();
         this.support = support;
         this.lifecycle = lifecycle;
@@ -59,7 +65,9 @@ public class PaymentService {
      *
      * <p>Deliberately not one transaction: the event row and its status updates commit on their
      * own, so a failed dispatch leaves a durable RETRY record. Each handler it calls is
-     * individually transactional and idempotent.
+     * individually transactional and idempotent. A chargeback event is applied in one transaction
+     * (a failure part-way leaves nothing behind), and each of its steps is idempotent by its own
+     * key, so a redelivery completes whatever an earlier attempt did not.
      */
     public void handleWebhook(String providerKey, String payload, String signatureHeader) {
         PaymentProvider provider = providers.byKey(providerKey);
@@ -111,16 +119,16 @@ public class PaymentService {
                 onCheckoutSettled(provider, String.valueOf(object.get("id")), false);
             case "account.updated" -> syncConnectedAccount(provider, String.valueOf(object.get("id")));
             case "payout.paid", "payout.failed", "payout.canceled", "payout.created" -> onPayout(provider, event, object);
-            case "charge.dispute.created" -> {
+            case "charge.dispute.created" -> disputeTx.executeWithoutResult(s -> {
                 onDispute(provider, object);
                 recordDisputeFee(provider, object);
-            }
-            case "charge.dispute.closed" -> {
-                onDisputeClosed(object);
+            });
+            case "charge.dispute.closed" -> disputeTx.executeWithoutResult(s -> {
+                onDisputeClosed(provider, object);
                 recordDisputeFee(provider, object);
-            }
+            });
             case "charge.dispute.funds_withdrawn", "charge.dispute.funds_reinstated", "charge.dispute.updated" ->
-                recordDisputeFee(provider, object);
+                disputeTx.executeWithoutResult(s -> recordDisputeFee(provider, object));
             case "transfer.reversed" -> {
                 // A per-order transfer or a balance sweep; each lookup ignores the other's ids.
                 long reversed = providerAmount(provider, object.getOrDefault("amount_reversed", 0), object.get("currency"));
@@ -253,60 +261,97 @@ public class PaymentService {
         }
     }
 
-    private void onDispute(PaymentProvider provider, Map<String, Object> object) {
-        String chargeId = String.valueOf(object.get("charge"));
-        UUID paymentId = jdbc.query("SELECT id FROM marketplace_payments WHERE provider_charge_id=? OR "
-                + "provider_payment_intent_id=?", rs -> rs.next() ? rs.getObject(1, UUID.class) : null, chargeId, chargeId);
-        if (paymentId == null) {
-            return;
-        }
-        String currency = String.valueOf(object.getOrDefault("currency", "usd")).toUpperCase();
-        long amount = providerAmount(provider, object.getOrDefault("amount", 0), currency);
-        UUID disputeId = jdbc.query("INSERT INTO marketplace_disputes(payment_id,provider_dispute_id,dispute_type,"
-                + "reason_code,amount_minor,currency_code,evidence_due_at,status) VALUES(?,?,'CHARGEBACK',?,?,?,?, 'OPEN') "
-                + "ON CONFLICT(provider_dispute_id) DO NOTHING RETURNING id",
-                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, paymentId, object.get("id"),
-                object.get("reason") == null ? null : String.valueOf(object.get("reason")), amount, currency,
-                object.get("evidence_details") instanceof Map<?, ?> ev && ev.get("due_by") instanceof Number n
-                        ? java.sql.Timestamp.from(Instant.ofEpochSecond(n.longValue())) : null);
-        if (disputeId != null && amount > 0) {
-            // Separate charges and transfers: the provider debits the disputed amount from the platform
-            // balance. The seller is liable: their share is held now and charged if the dispute is lost.
-            UUID orderId = jdbc.queryForObject("SELECT order_id FROM marketplace_payments WHERE id=?", UUID.class, paymentId);
-            ledger.post("DISPUTE_OPENED", "dispute-opened-" + object.get("id"), orderId, null, paymentId, currency,
-                    "Chargeback opened", List.of(LedgerService.Entry.debit("PLATFORM.DISPUTE_LOSSES", amount),
-                            LedgerService.Entry.credit(OrderLifecycleService.CASH, amount)));
-            lifecycle.holdForChargeback(disputeId);
+    /** A chargeback row as stored, locked by the transaction that read it. */
+    private record Chargeback(UUID id, UUID paymentId, UUID orderId, long amount, String currency, String status) {
+        boolean open() {
+            return java.util.Set.of("OPEN", "NEEDS_RESPONSE", "UNDER_REVIEW").contains(status);
         }
     }
 
-    private void onDisputeClosed(Map<String, Object> object) {
-        String disputeId = String.valueOf(object.get("id"));
-        String status = String.valueOf(object.get("status"));
-        Object[] dispute = jdbc.query("SELECT d.id,d.payment_id,d.amount_minor,d.currency_code::text,mp.order_id "
-                + "FROM marketplace_disputes d JOIN marketplace_payments mp ON mp.id=d.payment_id "
-                + "WHERE d.provider_dispute_id=? FOR UPDATE OF d", rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class),
-                        rs.getObject(2, UUID.class), rs.getLong(3), rs.getString(4).trim(), rs.getObject(5, UUID.class)}
-                : null, disputeId);
-        if (dispute == null) {
-            return;
+    /**
+     * Records a chargeback and makes sure its opening is booked: the DISPUTE_OPENED entry and, while
+     * the dispute is open, the sellers' hold. Each step is idempotent by its own key (the provider
+     * dispute id, the ledger key, the dispute's allocations), so a redelivery whose earlier attempt
+     * failed part-way completes what is missing. Runs in the caller's transaction.
+     *
+     * @return the dispute, locked until the caller's transaction ends, or null when it is not ours
+     */
+    private Chargeback onDispute(PaymentProvider provider, Map<String, Object> object) {
+        if (object.get("id") == null) {
+            return null;
         }
+        String providerDisputeId = String.valueOf(object.get("id"));
+        String chargeId = object.get("charge") == null ? null : String.valueOf(object.get("charge"));
+        UUID paymentId = chargeId == null ? null : jdbc.query("SELECT id FROM marketplace_payments WHERE "
+                + "provider_charge_id=? OR provider_payment_intent_id=?", rs -> rs.next() ? rs.getObject(1, UUID.class)
+                        : null, chargeId, chargeId);
+        if (paymentId != null) {
+            String currency = String.valueOf(object.getOrDefault("currency", "usd")).toUpperCase();
+            long amount = providerAmount(provider, object.getOrDefault("amount", 0), currency);
+            // A concurrent insert of the same dispute makes this one wait for it, then do nothing.
+            jdbc.update("INSERT INTO marketplace_disputes(payment_id,provider_dispute_id,dispute_type,reason_code,"
+                    + "amount_minor,currency_code,evidence_due_at,status) VALUES(?,?,'CHARGEBACK',?,?,?,?,'OPEN') "
+                    + "ON CONFLICT(provider_dispute_id) DO NOTHING", paymentId, providerDisputeId,
+                    object.get("reason") == null ? null : String.valueOf(object.get("reason")), amount, currency,
+                    object.get("evidence_details") instanceof Map<?, ?> ev && ev.get("due_by") instanceof Number n
+                            ? java.sql.Timestamp.from(Instant.ofEpochSecond(n.longValue())) : null);
+        }
+        Chargeback dispute = jdbc.query("SELECT d.id,d.payment_id,mp.order_id,d.amount_minor,d.currency_code::text,"
+                + "d.status FROM marketplace_disputes d JOIN marketplace_payments mp ON mp.id=d.payment_id "
+                + "WHERE d.provider_dispute_id=? AND d.dispute_type='CHARGEBACK' FOR UPDATE OF d",
+                rs -> rs.next() ? new Chargeback(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getObject(3, UUID.class), rs.getLong(4), rs.getString(5).trim(), rs.getString(6)) : null,
+                providerDisputeId);
+        if (dispute == null || dispute.amount() <= 0) {
+            return dispute;
+        }
+        // Separate charges and transfers: the provider debits the disputed amount from the platform
+        // balance. The seller is liable: their share is held now and charged if the dispute is lost.
+        ledger.post("DISPUTE_OPENED", "dispute-opened-" + providerDisputeId, dispute.orderId(), null,
+                dispute.paymentId(), dispute.currency(), "Chargeback opened",
+                List.of(LedgerService.Entry.debit("PLATFORM.DISPUTE_LOSSES", dispute.amount()),
+                        LedgerService.Entry.credit(OrderLifecycleService.CASH, dispute.amount())));
+        if (dispute.open()) {
+            // Once decided, the hold is never taken (nothing would settle it): onDisputeClosed takes it
+            // before deciding, in the same transaction.
+            lifecycle.holdForChargeback(dispute.id()); // a no-op once the dispute has allocations
+        }
+        return dispute;
+    }
+
+    /**
+     * Settles a decided chargeback. The closed event carries the whole dispute, so one that arrives
+     * before (or without) its created event records and holds the dispute first. A dispute already
+     * decided by an earlier attempt keeps its outcome, and whatever that attempt left undone (the
+     * settlement of the holds, DISPUTE_WON) is completed; both are idempotent. Runs in the caller's
+     * transaction.
+     */
+    private void onDisputeClosed(PaymentProvider provider, Map<String, Object> object) {
+        String status = String.valueOf(object.get("status"));
         if (!java.util.Set.of("won", "lost", "warning_closed").contains(status)) {
             return; // not a final outcome
         }
-        // An inquiry closed without a chargeback ("warning_closed") never took the money for good.
-        boolean won = !"lost".equals(status);
-        int closed = jdbc.update("UPDATE marketplace_disputes SET status=?,resolved_at=now(),updated_at=now() "
-                + "WHERE id=? AND status IN ('OPEN','NEEDS_RESPONSE','UNDER_REVIEW')", won ? "WON" : "LOST", dispute[0]);
-        if (closed == 0) {
-            return; // already settled (redelivery)
+        Chargeback dispute = onDispute(provider, object);
+        if (dispute == null) {
+            return;
         }
-        lifecycle.settleChargeback((UUID) dispute[0], won);
-        if (won && (Long) dispute[2] > 0) {
-            ledger.post("DISPUTE_WON", "dispute-won-" + disputeId, (UUID) dispute[4], null, (UUID) dispute[1],
-                    (String) dispute[3], "Chargeback won; funds returned",
-                    List.of(LedgerService.Entry.debit(OrderLifecycleService.CASH, (Long) dispute[2]),
-                            LedgerService.Entry.credit("PLATFORM.DISPUTE_LOSSES", (Long) dispute[2])));
+        boolean won;
+        if (dispute.open()) {
+            // An inquiry closed without a chargeback ("warning_closed") never took the money for good.
+            won = !"lost".equals(status);
+            jdbc.update("UPDATE marketplace_disputes SET status=?,resolved_at=now(),updated_at=now() WHERE id=?",
+                    won ? "WON" : "LOST", dispute.id());
+        } else if ("WON".equals(dispute.status()) || "LOST".equals(dispute.status())) {
+            won = "WON".equals(dispute.status());
+        } else {
+            return;
+        }
+        lifecycle.settleChargeback(dispute.id(), won); // settles only allocations still HELD
+        if (won && dispute.amount() > 0) {
+            ledger.post("DISPUTE_WON", "dispute-won-" + object.get("id"), dispute.orderId(), null, dispute.paymentId(),
+                    dispute.currency(), "Chargeback won; funds returned",
+                    List.of(LedgerService.Entry.debit(OrderLifecycleService.CASH, dispute.amount()),
+                            LedgerService.Entry.credit("PLATFORM.DISPUTE_LOSSES", dispute.amount())));
         }
     }
 
@@ -316,7 +361,9 @@ public class PaymentService {
      * given back), so each event carries the dispute's whole fee so far. Only the change since the last
      * booking is posted, under a key naming both amounts, so redeliveries and out-of-order events post
      * nothing twice. The platform bears the fee: no seller account is touched. A fee in another currency
-     * than the payment is stored on the dispute but not booked (the ledger books no FX).
+     * than the payment is stored on the dispute but not booked (the ledger books no FX). Runs in the
+     * event's transaction, so the dispute's row lock serialises two events for one dispute (otherwise
+     * both could book their change from the same starting total).
      */
     private void recordDisputeFee(PaymentProvider provider, Map<String, Object> object) {
         if (!(object.get("balance_transactions") instanceof List<?> transactions) || object.get("id") == null) {

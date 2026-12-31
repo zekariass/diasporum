@@ -849,8 +849,7 @@ public class SellerOrderService {
                     + "AND status IN ('REQUESTED','UNDER_REVIEW','AWAITING_RETURN','RETURN_IN_TRANSIT'))",
                     Boolean.class, sellerOrderId);
             if (!open) {
-                jdbc.update("UPDATE seller_orders SET status='DELIVERED',updated_at=now() WHERE id=? "
-                        + "AND status='RETURN_REQUESTED'", sellerOrderId);
+                restoreAfterRejectedReturn(actor, sellerOrderId);
             }
         }
         UUID customer = jdbc.queryForObject("SELECT customer_user_id FROM return_requests WHERE id=?", UUID.class, returnId);
@@ -858,6 +857,35 @@ public class SellerOrderService {
                 approve ? "Your return was approved." : "Your return was rejected.",
                 "SHOP_ORDER", parentOrderId(sellerOrderId), "return-decision:" + returnId);
         return returnsOf(sellerOrderId).stream().filter(v -> v.id().equals(returnId)).findFirst().orElseThrow();
+    }
+
+    /**
+     * Puts a RETURN_REQUESTED seller order back where it was before the (now rejected) request: the
+     * status recorded when the request was made, DELIVERED or PARTIALLY_RETURNED. An order that was
+     * never delivered (the API used to accept returns on DISPATCHED orders) goes back to DISPATCHED,
+     * so carrier tracking, the buyer's confirmation or the auto-confirm job can still deliver it and
+     * the case window and payout hold count from a real delivery time.
+     */
+    private void restoreAfterRejectedReturn(UUID actor, UUID sellerOrderId) {
+        Boolean delivered = jdbc.query("SELECT delivered_at IS NOT NULL FROM seller_orders WHERE id=? "
+                + "AND status='RETURN_REQUESTED' FOR UPDATE", rs -> rs.next() ? rs.getBoolean(1) : null, sellerOrderId);
+        if (delivered == null) {
+            return;
+        }
+        String previous = "DISPATCHED";
+        if (delivered) {
+            String recorded = jdbc.query("SELECT from_status FROM seller_order_status_history WHERE seller_order_id=? "
+                    + "AND to_status='RETURN_REQUESTED' ORDER BY created_at DESC,id DESC LIMIT 1",
+                    rs -> rs.next() ? rs.getString(1) : null, sellerOrderId);
+            previous = "PARTIALLY_RETURNED".equals(recorded) ? recorded : "DELIVERED";
+        }
+        jdbc.update("UPDATE seller_orders SET status=?,updated_at=now() WHERE id=?", previous, sellerOrderId);
+        jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,from_status,to_status,reason,actor_user_id) "
+                + "VALUES(?,'RETURN_REQUESTED',?,'Return rejected',?)", sellerOrderId, previous, actor);
+        if ("DISPATCHED".equals(previous)) {
+            fulfilment.refreshDispatchState(sellerOrderId); // a carrier delivery that arrived meanwhile
+        }
+        lifecycle.refreshParentStatus(parentOrderId(sellerOrderId));
     }
 
     /** Confirms receipt and issues the refund for returned items (REFUND resolution only). */

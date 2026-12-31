@@ -15,6 +15,11 @@ const MESSAGES: Record<string, Message> = {
   MANUAL_PAYOUT_NOT_FOUND: "That manual payout no longer exists. Reload the queue.",
   MANUAL_PAYOUT_NOT_AWAITING: "Someone already settled this payout. Reload the queue.",
   MANUAL_PAYOUT_DETAILS_NOT_FOUND: "No manual payout details are registered for this account.",
+  TRANSFER_NOT_REQUEUEABLE: "This transfer can't be re-queued: its earlier attempt may have reached the seller. Check it in Stripe first.",
+  MANUAL_PAYOUT_SELLER_NOT_PAYABLE: "The seller can't be paid right now: their account or shop is suspended.",
+  MANUAL_PAYOUT_ACCOUNT_NOT_VERIFIED: "The payee account isn't verified (or has expired). Verify it before paying.",
+  MANUAL_PAYOUT_CHARGEBACK_OPEN: "A chargeback on this order is still open. Wait for it to close before paying.",
+  MANUAL_PAYOUT_AMOUNT_NOT_DUE: "This amount is no longer owed: the order was refunded or charged back. Reload the queue.",
   PAYOUT_ACCOUNT_NOT_FOUND: "That payout account no longer exists.",
   STATUS_INVALID: "That status is not valid for a payout account.",
   // Early release

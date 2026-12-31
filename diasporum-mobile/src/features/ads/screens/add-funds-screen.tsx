@@ -16,6 +16,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { FormInput } from "@/shared/components/form-input";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import { handOffPaymentPage, handOffServerData } from "@/shared/payments/payment-page-handoff";
 import { Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { AdsShell, ChipGroup, EmptyCard, InfoRow, ListRow, Section } from "../components/ads-ui";
@@ -160,15 +161,16 @@ function FundCampaign({ campaignId }: { campaignId: string }) {
       });
       const next = depositNextStep(checkout);
       if (next.kind === "hosted") {
-        router.push({
-          pathname: "/(app)/ads/funds/checkout",
-          params: { paymentId: checkout.paymentId, url: next.url, returnUrlPrefix: next.returnUrlPrefix },
-        } as never);
+        // The page is handed off in memory; the route carries the payment id only.
+        handOffPaymentPage("adDeposit", checkout.paymentId, {
+          paymentUrl: next.url,
+          paymentReturnUrlPrefix: next.returnUrlPrefix || null,
+        });
+        router.push({ pathname: "/(app)/ads/funds/checkout", params: { paymentId: checkout.paymentId } } as never);
       } else if (next.kind === "transfer") {
-        router.push({
-          pathname: "/(app)/ads/funds/transfer",
-          params: { paymentId: checkout.paymentId, result: JSON.stringify(checkout) },
-        } as never);
+        // So are the bank details: a link can open the transfer screen, so none go in the route.
+        handOffServerData("adTransfer", checkout.paymentId, checkout);
+        router.push({ pathname: "/(app)/ads/funds/transfer", params: { paymentId: checkout.paymentId } } as never);
       } else {
         router.replace("/(app)/ads/billing" as never);
       }

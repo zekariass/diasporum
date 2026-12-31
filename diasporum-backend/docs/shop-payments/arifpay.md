@@ -41,6 +41,13 @@ are paid by finance staff on the manual payout rail (V90). Adapter:
   becomes an `AWAITING_MANUAL_PAYMENT` payout that finance marks paid or failed
   (`/api/v1/admin/shop/finance/manual-payouts`). This needs a `PLATFORM_TREASURY_TRANSFER` funding
   route from the ArifPay account to the manual payout account.
+- A refund (return, buyer case, partial cancellation) or a lost chargeback while the payout waits takes
+  the seller's share out of it: the payout is reduced, or cancelled when nothing is left, and that part
+  of the reservation is released. Marking it paid re-checks it first and refuses (409) when the seller
+  is not ACTIVE or the shop is suspended (`MANUAL_PAYOUT_SELLER_NOT_PAYABLE`), the payout account is
+  no longer VERIFIED (`MANUAL_PAYOUT_ACCOUNT_NOT_VERIFIED`), a chargeback still holds the earnings
+  (`MANUAL_PAYOUT_CHARGEBACK_OPEN`) or the amount is more than is still owed
+  (`MANUAL_PAYOUT_AMOUNT_NOT_DUE`; mark it failed and the balance payout pays what is owed).
 - ArifPay's processing fee is not reported by an API, so `PLATFORM.PROVIDER_FEES` is not booked for
   these payments; book it from the ArifPay statement if needed (manual adjustment).
 
