@@ -2,11 +2,12 @@
  * Dating discovery as a deck: one big card at a time with the next person
  * peeking behind, and Not interested / Like / Not for now under it.
  *
- * The only gesture is swipe up = "Not for now": the card flies up and the next
- * one comes forward; a drag that does not pass the threshold springs back.
- * There is deliberately no left/right swipe. Tapping the card opens the
- * profile. Screen readers get the same decisions as accessibility actions on
- * the card (the swipe has no equivalent there) and as the buttons below.
+ * Swipe right = like, left = pass, up = "Not for now" (put aside, not a pass).
+ * The card follows the finger, names the decision it is heading for, and flies
+ * off that way while the next one comes forward; a drag that does not pass the
+ * threshold springs back. The buttons send the card the same way. Tapping the
+ * card opens the profile. Screen readers get the same decisions as
+ * accessibility actions on the card and as the buttons below.
  *
  * Photos follow the same rules as everywhere in Dating: the server only sends
  * a photo this viewer may see; otherwise the member's avatar is shown.
@@ -50,11 +51,12 @@ import { TextStyles } from "@/shared/theme/text-styles";
 import { haptic } from "@/shared/utils/haptics";
 import type { PublicMatchmakingProfile } from "../types/matchmaking-types";
 import { factsLabel, factsLine, nameWithAge, placeOf } from "../utils/person-meta";
+import { swipeDecision, swipeDirection, type DeckDecision } from "../utils/swipe-decision";
 import { DatingAvatar } from "./dating-avatar";
 import { PresenceBadge } from "./presence-badge";
 import { visibleMedia } from "./profile-media-viewer";
 
-export type DeckDecision = "like" | "pass" | "later";
+export type { DeckDecision };
 
 export interface DeckHandle {
   /** Animates the top card out for a decision made with a button. */
@@ -67,6 +69,9 @@ const CARD_RADIUS = BorderRadius.xl + 4;
 /** How far the next card sits below the top one, so its edge peeks out. */
 const PEEK = 10;
 const EXIT_MS = 240;
+/** How far the card leans at the edge of the screen when dragged sideways. */
+const TILT_DEGREES = 10;
+const SPRING_BACK = { damping: 18, stiffness: 220 } as const;
 /** Behind the avatar while photos are private; white text keeps its contrast at the bottom. */
 const AVATAR_GRADIENT = [
   BrandPalette.violet100,
@@ -187,11 +192,70 @@ function CardInfo({ profile }: { profile: PublicMatchmakingProfile }) {
   );
 }
 
+const STAMPS = {
+  like: { icon: "heart", label: "Like" },
+  pass: { icon: "close", label: "Pass" },
+  later: { icon: "time-outline", label: "Not for now" },
+} as const;
+
+/** Names the decision the card is being dragged towards; fades in with the drag. */
+function SwipeStamp({
+  decision,
+  tx,
+  ty,
+  threshold,
+}: {
+  decision: DeckDecision;
+  tx: SharedValue<number>;
+  ty: SharedValue<number>;
+  threshold: { x: number; y: number };
+}) {
+  const theme = useTheme();
+  const { icon, label } = STAMPS[decision];
+  const like = decision === "like";
+  const color = like ? theme.textOnBrand : theme.text;
+  const distance = decision === "later" ? threshold.y : threshold.x;
+  const animated = useAnimatedStyle(() => {
+    const x = tx.get();
+    const y = ty.get();
+    if (swipeDirection(x, y) !== decision) return { opacity: 0 };
+    const travelled = decision === "later" ? -y : Math.abs(x);
+    return {
+      opacity: interpolate(
+        travelled,
+        [distance * 0.15, distance * 0.7],
+        [0, 1],
+        Extrapolation.CLAMP,
+      ),
+    };
+  }, [decision, distance]);
+  return (
+    <Animated.View
+      style={[styles.stampLayer, animated]}
+      pointerEvents="none"
+      // Seen only mid-drag; screen readers have the card's actions instead.
+      importantForAccessibility="no-hide-descendants"
+      accessibilityElementsHidden
+    >
+      <View
+        style={[
+          styles.stamp,
+          { backgroundColor: like ? theme.brand : theme.surfaceRaised },
+        ]}
+      >
+        <Ionicons name={icon} size={22} color={color} />
+        <ThemedText style={[TextStyles.button, { color }]}>{label}</ThemedText>
+      </View>
+    </Animated.View>
+  );
+}
+
 function DeckCard({
   ref,
   profile,
   role,
   progress,
+  gone,
   size,
   enabled,
   onOpen,
@@ -204,71 +268,91 @@ function DeckCard({
   role: "top" | "behind";
   /** 0 → 1 as the top card leaves; brings the card behind forward. */
   progress: SharedValue<number>;
+  /** The top card is on its way out: no second decision on it meanwhile. */
+  gone: SharedValue<boolean>;
   size: { width: number; height: number };
   enabled: boolean;
 }) {
   const theme = useTheme();
   const reduceMotion = useReducedMotion();
+  const tx = useSharedValue(0);
   const ty = useSharedValue(0);
-  // 0 in place; 1 faded out after a like (scales up) or pass (drops down).
-  const fade = useSharedValue(0);
-  const fadeDirection = useSharedValue(1);
   const name = profile.displayName;
   const media = visibleMedia(profile);
   const top = role === "top";
-  const threshold = Math.min(140, size.height * 0.22);
-  const flyTo = -(size.height + 160);
+  const threshold = {
+    x: Math.min(140, size.width * 0.3),
+    y: Math.min(140, size.height * 0.22),
+  };
+  const flyUp = -(size.height + 160);
+  const flySide = size.width * 1.5;
+  const tilt = reduceMotion ? 0 : TILT_DEGREES;
   const duration = reduceMotion ? 0 : EXIT_MS;
+
+  const flyAway = (decision: DeckDecision) => {
+    "worklet";
+    gone.set(true);
+    progress.set(withTiming(1, { duration }));
+    if (decision === "later") ty.set(withTiming(flyUp, { duration }));
+    else tx.set(withTiming(decision === "like" ? flySide : -flySide, { duration }));
+  };
 
   const leave = (decision: DeckDecision) =>
     new Promise<void>((resolve) => {
-      progress.set(withTiming(1, { duration }));
-      if (decision === "later") {
-        ty.set(withTiming(flyTo, { duration }));
-      } else {
-        fadeDirection.set(decision === "like" ? 1 : -1);
-        fade.set(withTiming(1, { duration }));
-      }
+      flyAway(decision);
       // Timed on the JS side, so the decision never waits on an animation callback.
       setTimeout(resolve, duration);
     });
 
   const restore = () => {
-    ty.set(withSpring(0, { damping: 18, stiffness: 220 }));
-    fade.set(withTiming(0, { duration }));
+    gone.set(false);
+    tx.set(withSpring(0, SPRING_BACK));
+    ty.set(withSpring(0, SPRING_BACK));
     progress.set(withTiming(0, { duration }));
   };
 
   useImperativeHandle(ref, () => ({ dismiss: leave, restore }));
 
-  const swipedUp = () => {
+  const swiped = (decision: DeckDecision) => {
     haptic.light();
-    setTimeout(() => onDecide(profile, "later", true), duration);
+    setTimeout(() => onDecide(profile, decision, true), duration);
   };
 
   const pan = usePanGesture({
     enabled: top && enabled,
-    // Up only: a downward drag never starts it, a sideways one lets go.
+    // Sideways or up; a straight downward drag never starts it.
+    activeOffsetX: [-12, 12],
     activeOffsetY: [-12, 100000],
-    failOffsetX: [-28, 28],
     onUpdate: (event) => {
       "worklet";
-      const y = event.translationY;
-      const lifted = y < 0 ? y : y * 0.2;
-      ty.set(lifted);
-      progress.set(Math.min(1, Math.max(0, -lifted / threshold)));
+      if (gone.get()) return;
+      const x = event.translationX;
+      const y = event.translationY < 0 ? event.translationY : event.translationY * 0.2;
+      tx.set(x);
+      ty.set(y);
+      progress.set(Math.min(1, Math.max(Math.abs(x) / threshold.x, -y / threshold.y)));
     },
     onDeactivate: (event) => {
       "worklet";
-      const committed =
-        !event.canceled && (-event.translationY > threshold || event.velocityY < -900);
-      if (committed) {
-        ty.set(withTiming(flyTo, { duration }));
-        progress.set(withTiming(1, { duration }));
-        scheduleOnRN(swipedUp);
+      if (gone.get()) return;
+      const decision = event.canceled
+        ? null
+        : swipeDecision(
+            {
+              x: event.translationX,
+              y: event.translationY,
+              velocityX: event.velocityX,
+              velocityY: event.velocityY,
+            },
+            threshold,
+          );
+      if (decision) {
+        flyAway(decision);
+        scheduleOnRN(swiped, decision);
       } else {
-        ty.set(withSpring(0, { damping: 18, stiffness: 220 }));
-        progress.set(withSpring(0, { damping: 18, stiffness: 220 }));
+        tx.set(withSpring(0, SPRING_BACK));
+        ty.set(withSpring(0, SPRING_BACK));
+        progress.set(withSpring(0, SPRING_BACK));
       }
     },
   });
@@ -277,28 +361,25 @@ function DeckCard({
     if (!top) {
       const p = progress.get();
       return {
-        opacity: 1,
         transform: [
+          { translateX: 0 },
           { translateY: interpolate(p, [0, 1], [size.height * 0.03 + PEEK, 0]) },
+          { rotate: "0deg" },
           { scale: interpolate(p, [0, 1], [0.94, 1]) },
         ],
       };
     }
-    const f = fade.get();
+    const x = tx.get();
     const y = ty.get();
-    const direction = fadeDirection.get();
     return {
-      opacity: interpolate(f, [0, 1], [1, 0]),
       transform: [
-        { translateY: y + f * 40 * -direction },
-        {
-          scale:
-            interpolate(f, [0, 1], [1, direction > 0 ? 1.05 : 0.92]) *
-            interpolate(y, [flyTo, 0], [0.96, 1], Extrapolation.CLAMP),
-        },
+        { translateX: x },
+        { translateY: y },
+        { rotate: `${interpolate(x, [-size.width, size.width], [-tilt, tilt])}deg` },
+        { scale: interpolate(y, [flyUp, 0], [0.96, 1], Extrapolation.CLAMP) },
       ],
     };
-  }, [top, size.height, flyTo]);
+  }, [top, size.width, size.height, flyUp, tilt]);
 
   const onAction = (event: AccessibilityActionEvent) => {
     switch (event.nativeEvent.actionName) {
@@ -398,6 +479,17 @@ function DeckCard({
             onPress={() => onMore(profile)}
           />
         </View>
+        {top
+          ? (["like", "pass", "later"] as const).map((decision) => (
+              <SwipeStamp
+                key={decision}
+                decision={decision}
+                tx={tx}
+                ty={ty}
+                threshold={threshold}
+              />
+            ))
+          : null}
       </View>
     </Animated.View>
   );
@@ -473,6 +565,7 @@ export function DiscoveryDeck({
   disabled?: boolean;
 }) {
   const progress = useSharedValue(0);
+  const gone = useSharedValue(false);
   const topRef = useRef<DeckHandle>(null);
   const viewport = useWindowDimensions();
   const [measured, setMeasured] = useState<{ width: number; height: number } | null>(null);
@@ -488,7 +581,8 @@ export function DiscoveryDeck({
   // A new top card: the one behind starts from its resting place again.
   useLayoutEffect(() => {
     progress.set(0);
-  }, [progress, topId]);
+    gone.set(false);
+  }, [gone, progress, topId]);
 
   useImperativeHandle(ref, () => ({
     dismiss: (decision) => topRef.current?.dismiss(decision) ?? Promise.resolve(),
@@ -506,6 +600,11 @@ export function DiscoveryDeck({
 
   if (!top) return null;
   const locked = disabled || busy;
+  /** From a button or a screen reader; ignored while a swipe is under way. */
+  const decide: CardHandlers["onDecide"] = (profile, decision, left) => {
+    if (!left && gone.get()) return;
+    onDecide(profile, decision, left);
+  };
   return (
     <GestureHandlerRootView style={styles.root}>
       <View style={styles.stage} onLayout={onLayout}>
@@ -520,12 +619,13 @@ export function DiscoveryDeck({
               profile={profile}
               role={isTop ? "top" : "behind"}
               progress={progress}
+              gone={gone}
               size={size}
               enabled={isTop && !locked}
               onOpen={onOpen}
               onOpenMedia={onOpenMedia}
               onMore={onMore}
-              onDecide={onDecide}
+              onDecide={decide}
             />
           );
         })}
@@ -536,7 +636,7 @@ export function DiscoveryDeck({
           label={`Not interested in ${top.displayName}`}
           size={60}
           disabled={locked}
-          onPress={() => onDecide(top, "pass")}
+          onPress={() => decide(top, "pass")}
         />
         <DeckButton
           icon="heart"
@@ -545,14 +645,14 @@ export function DiscoveryDeck({
           size={76}
           busy={busy}
           disabled={locked}
-          onPress={() => onDecide(top, "like")}
+          onPress={() => decide(top, "like")}
         />
         <DeckButton
           icon="time-outline"
           label={`Not for now, show ${top.displayName} later`}
           size={60}
           disabled={locked}
-          onPress={() => onDecide(top, "later")}
+          onPress={() => decide(top, "later")}
         />
       </View>
     </GestureHandlerRootView>
@@ -635,6 +735,19 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+  },
+  stampLayer: {
+    ...StyleSheet.absoluteFill,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stamp: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three + 4,
+    paddingVertical: Spacing.two + 4,
+    borderRadius: BorderRadius.full,
   },
   pressed: { opacity: 0.75 },
   pressedScale: { transform: [{ scale: 0.95 }] },

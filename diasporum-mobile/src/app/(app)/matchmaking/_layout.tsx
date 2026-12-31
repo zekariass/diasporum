@@ -8,6 +8,8 @@ import { Stack } from 'expo-router';
 export default function MatchmakingLayout() {
   return (
     <Stack screenOptions={{ headerShown: false }}>
+      {/* The deck swipes left and right: Back only from the screen edge. */}
+      <Stack.Screen name="index" options={{ fullScreenGestureEnabled: false }} />
       <Stack.Screen
         name="preferences"
         options={{ animation: 'slide_from_bottom' }}
