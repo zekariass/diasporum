@@ -186,7 +186,7 @@ function FundCampaign({ campaignId }: { campaignId: string }) {
         <InfoRow label={t("adFunds.due")} value={money(funding.amountDueMinor)} />
       </Section>
       {!funding.fundable ? (
-        <EmptyCard icon="card-outline" title={t("adFunds.noneTitle")} message={fundingReasonMessage(funding.reason)} />
+        <EmptyCard icon="card-outline" title={funding.reason === "AD_CAMPAIGN_FULLY_FUNDED" ? t("adFunds.noneTitle") : t("adFunds.cannotPayTitle")} message={fundingReasonMessage(funding.reason)} />
       ) : (
         <>
           <Section title={t("adFunds.amount", { currency: funding.currencyCode })} icon="cash-outline">

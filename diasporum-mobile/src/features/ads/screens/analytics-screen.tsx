@@ -144,14 +144,14 @@ export default function AdsAnalyticsScreen() {
           <View style={styles.tabs}>
             {TABS.map((item) => {
               const selected = tab === item;
-              return <Pressable key={item} onPress={() => setTab(item)} accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={item} style={[styles.tab, { borderColor: selected ? theme.brand : theme.border, backgroundColor: selected ? theme.brandSubtle : theme.background }]}><ThemedText style={[TextStyles.buttonSmall, { color: selected ? theme.primaryDark : theme.textSecondary }]}>{item}</ThemedText></Pressable>;
+              return <Pressable key={item} onPress={() => setTab(item)} accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={item} style={[styles.tab, { borderColor: selected ? theme.brand : theme.border, backgroundColor: selected ? theme.brandSubtle : theme.background }]}><ThemedText style={[TextStyles.buttonSmall, { color: selected ? theme.textOnBrandSubtle : theme.textSecondary }]}>{item}</ThemedText></Pressable>;
             })}
           </View>
           {tab === "Performance" ? (
             <>
               <PerformanceChart points={points} />
               <ThemedText style={TextStyles.caption} themeColor="textSecondary">Daily impressions across all campaigns. Metrics are based on each campaign timezone.</ThemedText>
-              <View style={[styles.note, { backgroundColor: theme.brandSubtle }]}><ThemedText style={[TextStyles.caption, { color: theme.primaryDark }]}>{t("adFunds.conversionsNote")}</ThemedText></View>
+              <View style={[styles.note, { backgroundColor: theme.brandSubtle }]}><ThemedText style={[TextStyles.caption, { color: theme.textOnBrandSubtle }]}>{t("adFunds.conversionsNote")}</ThemedText></View>
             </>
           ) : tab === "Placements" ? renderBreakdown(byPlacement, "No placement delivery was recorded in this period.") : renderBreakdown(byCreative, "No creative delivery was recorded in this period.")}
         </>

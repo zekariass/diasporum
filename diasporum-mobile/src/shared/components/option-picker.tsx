@@ -84,7 +84,7 @@ export function OptionPicker({
           style={{
             color: selected
               ? soft
-                ? theme.primaryDark
+                ? theme.textOnBrandSubtle
                 : theme.text
               : theme.textMuted,
             flex: 1,

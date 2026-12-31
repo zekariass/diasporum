@@ -153,7 +153,7 @@ export function AssetRoleTile({
           <View style={[styles.plus, { backgroundColor: theme.brand }]}>
             <Ionicons name="add" size={18} color={StaticColors.white} />
           </View>
-          <ThemedText style={[styles.emptyText, { color: theme.primaryDark }]}>{text}</ThemedText>
+          <ThemedText style={[styles.emptyText, { color: theme.textOnBrandSubtle }]}>{text}</ThemedText>
         </>
       )}
     </Pressable>

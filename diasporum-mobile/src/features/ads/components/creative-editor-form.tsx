@@ -550,15 +550,15 @@ export function CreativeEditorForm({
       <View style={[styles.previewPanel, { backgroundColor: theme.brandSubtle }]}
       >
         <View style={styles.previewHead}>
-          <Ionicons name="eye-outline" size={16} color={theme.primaryDark} />
-          <ThemedText style={[styles.previewTitle, { color: theme.primaryDark }]}
+          <Ionicons name="eye-outline" size={16} color={theme.textOnBrandSubtle} />
+          <ThemedText style={[styles.previewTitle, { color: theme.textOnBrandSubtle }]}
           >
             Live preview
           </ThemedText>
         </View>
-        <ThemedText style={[styles.small, { color: theme.primaryDark }]}
+        <ThemedText style={[styles.small, { color: theme.textOnBrandSubtle }]}
         >
-          This is how your ad may appear. Review and delivery eligibility are decided by the backend.
+          This is how your ad may look. We review every ad before it runs.
         </ThemedText>
         <SponsoredCard
           slot={preview}

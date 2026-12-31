@@ -78,16 +78,14 @@ export default function AdsBillingScreen() {
   }, [rows]);
 
   return (
-    <AdsShell title="Billing" subtitle="Append-only campaign ledger">
+    <AdsShell title="Billing" subtitle="What you paid in and what your ads spent">
       {error ? <ErrorState message={error} onRetry={load} /> : rows === null ? <ActivityIndicator style={styles.loading} accessibilityLabel="Loading billing" color={theme.brand} /> : (
         <>
           <View style={[styles.notice, { backgroundColor: theme.brandSubtle }]}>
-            <ThemedText style={[TextStyles.caption, { color: theme.primaryDark }]}>{funding ? t("adFunds.ledgerNotice") : t("adFunds.ledgerNoticeUnavailable")}</ThemedText>
+            <ThemedText style={[TextStyles.caption, { color: theme.textOnBrandSubtle }]}>{funding ? t("adFunds.ledgerNotice") : t("adFunds.ledgerNoticeUnavailable")}</ThemedText>
           </View>
           {funding ? (
-            <Section title={t("adFunds.title")} icon="add-circle-outline">
-              <ListRow icon="card-outline" title={t("adFunds.entry")} subtitle={t("adFunds.entryHint")} onPress={() => router.push("/(app)/ads/funds" as never)} chevron />
-            </Section>
+            <ListRow icon="card-outline" title={t("adFunds.entry")} subtitle={t("adFunds.entryHint")} onPress={() => router.push("/(app)/ads/funds" as never)} chevron />
           ) : null}
           {deposits.length > 0 ? (
             <Section title={t("adFunds.depositsTitle")} subtitle={t("adFunds.depositsSubtitle")} icon="time-outline">
@@ -110,10 +108,10 @@ export default function AdsBillingScreen() {
               })}
             </Section>
           ) : null}
-          {partial ? <ThemedText style={[TextStyles.caption, { color: theme.warning }]}>Some campaign ledgers could not be loaded.</ThemedText> : null}
-          {rows.length === 0 ? <EmptyCard icon="card-outline" title="No transactions yet" message="Deposits, spend, refunds and adjustments will appear here after billing activity is recorded by the backend." /> : (
+          {partial ? <ThemedText style={[TextStyles.caption, { color: theme.warning }]}>Some transactions could not be loaded.</ThemedText> : null}
+          {rows.length === 0 ? <EmptyCard icon="card-outline" title="No transactions yet" message="Your payments, ad spend and refunds will appear here." /> : (
             <>
-              <Section title="Net ledger movement" subtitle="Grouped by currency; SPEND entries are negative on the backend.">
+              <Section title="Balance" subtitle="What you paid in, minus what your ads spent and any refunds">
                 {Object.entries(totals).map(([currency, amount]) => <InfoRow key={currency} label={currency} value={formatMinor(amount, currency)} />)}
               </Section>
               <Section title="Transactions">

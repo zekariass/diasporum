@@ -9,7 +9,7 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { TextStyles } from "@/shared/theme/text-styles";
-import { AdsShell, EmptyCard, ListRow, Section } from "../components/ads-ui";
+import { AdsShell, ListRow, Section } from "../components/ads-ui";
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
 import type { PickOption } from "../types/advertiser-types";
 import { friendlyAdsMessage } from "../utils/ads-errors";
@@ -44,12 +44,9 @@ export default function AdsMoreScreen() {
             {accounts.length === 0 ? <ThemedText style={TextStyles.caption} themeColor="textSecondary">Business accounts you can advertise for will appear here.</ThemedText> : null}
           </Section>
           <Section title="Manage" icon="grid-outline">
-            <ListRow icon="images-outline" title="Ads" subtitle="Review creative approval across campaigns" onPress={() => router.push("/(app)/ads/creatives" as never)} chevron />
-            <ListRow icon="card-outline" title="Billing" subtitle="Campaign budget ledger entries" onPress={() => router.push("/(app)/ads/billing" as never)} chevron />
-            <ListRow icon="information-circle-outline" title="How advertising works" subtitle="Introduction and feature overview" onPress={() => router.push("/(app)/ads/intro" as never)} chevron />
-          </Section>
-          <Section title="Unavailable for now" icon="time-outline">
-            <EmptyCard icon="time-outline" title="No global activity feed" message="The backend records campaign status history, but does not currently expose an advertiser-facing activity endpoint." />
+            <ListRow icon="images-outline" title="Ads" subtitle="See which of your ads are approved" onPress={() => router.push("/(app)/ads/creatives" as never)} chevron />
+            <ListRow icon="card-outline" title="Billing" subtitle="Payments and ad spend" onPress={() => router.push("/(app)/ads/billing" as never)} chevron />
+            <ListRow icon="information-circle-outline" title="How advertising works" subtitle="A short introduction" onPress={() => router.push("/(app)/ads/intro" as never)} chevron />
           </Section>
         </>
       )}
