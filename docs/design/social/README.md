@@ -97,7 +97,7 @@ This table was checked against the repository: `diasporum-mobile/src/features/*`
 | People suggestions | **Exists** | `GET /social/suggestions` (from the follow graph) |
 | Author's posts | **Exists** | `GET /feed/authors/{id}/posts` (excludes reels) |
 | Author's replies tab | **Needs backend** | |
-| Notifications inbox, unread count, mark read / all read | **Exists** | `/notifications`, keyset cursor, Ably badge refresh |
+| Notifications inbox, unread count, mark read / all read | **Exists** | `/notifications`, keyset cursor, realtime (Centrifugo) badge refresh |
 | Notification actor (avatar, name) | **Needs backend** | `actor_user_id` is stored (V52) but **not returned** in `NotificationView` |
 | Notification grouping ("Selam and 4 others") | **Needs backend** | Only dedupe keys exist |
 | Push notifications | **Needs backend** | The tables and outbox trigger exist. There is no sender and no device-token endpoint. |

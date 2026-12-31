@@ -2081,7 +2081,7 @@ public class MessagingService {
     /**
      * Transactional outbox event for realtime fan-out (schema §7.2 - the
      * event is persisted atomically with the durable change; the
-     * {@code OutboxDispatcher} ships it to Ably after commit). Idempotent:
+     * {@code OutboxDispatcher} ships it to the realtime server after commit). Idempotent:
      * a repeated dedupe key is ignored rather than failing the transaction.
      */
     private void enqueueOutbox(ConversationRow c, String eventType,
@@ -2089,7 +2089,7 @@ public class MessagingService {
         jdbc.update("INSERT INTO outbox_events(aggregate_type,aggregate_id,"
                         + "event_type,destination,destination_key,payload,"
                         + "event_dedupe_key)"
-                        + " VALUES('DIRECT_MESSAGE',?,?,'ABLY',?,?::jsonb,?)"
+                        + " VALUES('DIRECT_MESSAGE',?,?,'REALTIME',?,?::jsonb,?)"
                         + " ON CONFLICT (event_dedupe_key) DO NOTHING",
                 c.id(), eventType, "conversation:" + c.id(), payloadJson,
                 dedupeKey);
@@ -2102,7 +2102,7 @@ public class MessagingService {
                         + "event_type,destination,destination_key,payload,"
                         + "event_dedupe_key)"
                         + " VALUES('DIRECT_CONVERSATION',?,"
-                        + "'CONVERSATION_UPDATED','ABLY',?,?::jsonb,?)"
+                        + "'CONVERSATION_UPDATED','REALTIME',?,?::jsonb,?)"
                         + " ON CONFLICT (event_dedupe_key) DO NOTHING",
                 conversationId, "conversation:" + conversationId,
                 "{\"conversationId\":\"" + conversationId

@@ -9,9 +9,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Ably auth endpoint — returns a signed, short-lived token request scoped to
- * the caller's own {@code user:{id}} channel. No request parameters: clients
- * can never choose channels or capabilities.
+ * Realtime connection endpoint: returns a short-lived Centrifugo connection
+ * token that subscribes the caller to their own {@code user:{id}} channel.
+ * No request parameters: clients can never choose channels.
  */
 @RestController
 @RequestMapping("/api/v1/realtime")
@@ -23,10 +23,15 @@ public class RealtimeTokenController {
         this.service = service;
     }
 
-    /** Ably authCallback target — exchange for a token with Ably. */
+    /**
+     * {@code {"token": "<JWT>", "url": "<websocket url>", "expiresAt": "<ISO-8601>"}};
+     * the client SDK calls this again to refresh before {@code expiresAt}.
+     */
     @PostMapping("/token")
     public Map<String, Object> token(
             @AuthenticationPrincipal DiasporumUserPrincipal principal) {
-        return service.tokenRequest(principal.userId());
+        var t = service.connectionToken(principal.userId());
+        return Map.of("token", t.token(), "url", t.url(),
+                "expiresAt", t.expiresAt().toString());
     }
 }

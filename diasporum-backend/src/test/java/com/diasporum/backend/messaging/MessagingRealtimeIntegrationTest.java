@@ -5,13 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyMap;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -22,11 +15,18 @@ import com.diasporum.backend.messaging.internal.application.MessagingService;
 import com.diasporum.backend.messaging.internal.application.PresenceService;
 import com.diasporum.backend.messaging.internal.application.TypingService;
 import com.diasporum.backend.messaging.internal.application.MessagingService.CreateConversationCommand;
-import com.diasporum.backend.messaging.internal.realtime.AblyGateway;
-import com.diasporum.backend.messaging.internal.realtime.AblyGateway.AblyPublishException;
+import com.diasporum.backend.messaging.RecordingRealtimeGateway.Delivery;
 import com.diasporum.backend.messaging.internal.realtime.OutboxDispatcher;
+import com.diasporum.backend.messaging.internal.realtime.RealtimeGateway;
+import com.diasporum.backend.messaging.internal.realtime.RealtimePublishException;
 import com.diasporum.backend.messaging.internal.realtime.RealtimeTokenService;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.crypto.MACVerifier;
+import com.nimbusds.jwt.SignedJWT;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -35,9 +35,9 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -47,31 +47,39 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.TestPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import tools.jackson.databind.ObjectMapper;
 
 /**
- * M3 realtime tests — transactional outbox durability, Ably publish, retry,
- * dedupe, concurrent claiming, token authorization, read/conversation events
- * and business fan-out. Ably is a {@link MockitoBean} — no real account.
- * Poll interval is pinned to 1 h so the scheduler never races the tests;
- * each test invokes {@link OutboxDispatcher#dispatch()} directly.
+ * M3 realtime tests — transactional outbox durability, realtime delivery,
+ * retry, dedupe, concurrent claiming, connection-token authorization,
+ * read/conversation events and business fan-out. The gateway is a
+ * {@link RecordingRealtimeGateway} ({@link TestBean}) — no Centrifugo
+ * server; it records publish and broadcast calls as one delivery per
+ * channel. Poll interval is pinned to 1 h so the scheduler never races the
+ * tests; each test invokes {@link OutboxDispatcher#dispatch()} directly.
  */
 @SpringBootTest
 @Testcontainers
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
-        "diasporum.ably.enabled=true",
+        "diasporum.realtime.enabled=true",
+        "diasporum.realtime.api-key=test-api-key",
+        "diasporum.realtime.client-url=" + MessagingRealtimeIntegrationTest.CLIENT_URL,
+        "diasporum.realtime.token-hmac-secret=" + MessagingRealtimeIntegrationTest.SECRET,
         "diasporum.messaging.outbox.poll-interval=PT1H"})
 class MessagingRealtimeIntegrationTest {
 
     private static final String ISSUER =
             "http://localhost:8081/realms/diasporum";
+    static final String CLIENT_URL = "wss://rt.test/connection/websocket";
+    static final String SECRET = "integration-test-hmac-secret-0123456789abcdef";
 
     @Container
     @ServiceConnection
@@ -90,9 +98,38 @@ class MessagingRealtimeIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
 
-    @MockitoBean AblyGateway ably;
+    @TestBean RealtimeGateway realtime;
 
+    static RealtimeGateway realtime() {
+        return new RecordingRealtimeGateway();
+    }
+
+    private RecordingRealtimeGateway rt;
     private UUID u1, u2, u3;
+
+    private static String channel(UUID user) {
+        return RealtimeGateway.userChannel(user);
+    }
+
+    /** Exactly one delivery of {@code type} reached {@code user} (as Mockito's verify did). */
+    private void assertDelivered(UUID user, String type) {
+        assertDelivered(user, type, d -> true);
+    }
+
+    private void assertDelivered(UUID user, String type, Predicate<Map<String, Object>> data) {
+        assertEquals(1, rt.count(channel(user), type, data),
+                () -> type + " to " + user + " in " + rt.deliveries());
+    }
+
+    /** Nothing of {@code type} (any type when null) reached {@code user} (anyone when null). */
+    private void assertNotDelivered(UUID user, String type) {
+        assertEquals(0, rt.count(user == null ? null : channel(user), type),
+                () -> type + " to " + user + " in " + rt.deliveries());
+    }
+
+    private List<Delivery> deliveriesOf(String type) {
+        return rt.deliveries().stream().filter(d -> d.eventType().equals(type)).toList();
+    }
 
     private UUID user(String sub) {
         return IdentityTestSupport.provision(ctx, ISSUER, sub);
@@ -135,7 +172,7 @@ class MessagingRealtimeIntegrationTest {
 
     private void matchEvent(UUID recipient, String type, UUID matchId) {
         jdbc.update("INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,"
-                + "destination,payload,event_dedupe_key) VALUES('USER',?,?,'ABLY',"
+                + "destination,payload,event_dedupe_key) VALUES('USER',?,?,'REALTIME',"
                 + "jsonb_build_object('matchId',?::uuid),?)", recipient, type, matchId,
                 type.toLowerCase() + ":" + matchId + ":" + recipient);
     }
@@ -159,7 +196,8 @@ class MessagingRealtimeIntegrationTest {
 
     @BeforeEach
     void clean() {
-        Mockito.reset(ably);
+        rt = (RecordingRealtimeGateway) realtime;
+        rt.reset();
         for (String t : new String[]{"notifications", "direct_messages", "message_requests",
                 "direct_conversations", "outbox_events", "matchmaking_matches",
                 "matchmaking_profiles", "user_follows", "user_blocks", "user_mutes",
@@ -193,7 +231,7 @@ class MessagingRealtimeIntegrationTest {
                         + " FROM outbox_events WHERE aggregate_id=?",
                 c.id());
         assertEquals("MESSAGE_CREATED", row.get("event_type"));
-        assertEquals("ABLY", row.get("destination"));
+        assertEquals("REALTIME", row.get("destination"));
         assertNull(row.get("published_at"));
         assertEquals(0, row.get("attempt_count"));
         assertEquals(msg.id().toString(), row.get("message_id"));
@@ -204,13 +242,21 @@ class MessagingRealtimeIntegrationTest {
 
     @Test
     void dispatcherPublishesToBothParticipantChannels() {
-        when(ably.isUsable()).thenReturn(true);
+        rt.setUsable(true);
         allowAll(u2);
         var c = service.createConversation(u1, general(u2));
         service.sendMessage(u1, c.id(), "hi", null, null);
         dispatcher.dispatch();
-        verify(ably).publish(eq("user:" + u1), eq("MESSAGE_CREATED"), anyMap());
-        verify(ably).publish(eq("user:" + u2), eq("MESSAGE_CREATED"), anyMap());
+        assertDelivered(u1, "MESSAGE_CREATED");
+        assertDelivered(u2, "MESSAGE_CREATED");
+        // One broadcast reaches both channels; the data names its event.
+        var created = deliveriesOf("MESSAGE_CREATED");
+        assertTrue(created.stream().allMatch(Delivery::broadcast));
+        assertEquals(1, created.stream().map(Delivery::call).distinct().count());
+        assertTrue(created.stream().allMatch(d -> "MESSAGE_CREATED".equals(d.data().get("type"))
+                && d.data().get("eventId") != null
+                && c.id().toString().equals(d.data().get("conversationId"))));
+        assertEquals(0, rt.publishCalls());
         assertNotNull(jdbc.queryForObject(
                 "SELECT published_at FROM outbox_events"
                         + " WHERE aggregate_id=?", java.sql.Timestamp.class,
@@ -219,14 +265,13 @@ class MessagingRealtimeIntegrationTest {
 
     @Test
     void failedPublishNeverLosesTheMessage() {
-        when(ably.isUsable()).thenReturn(true);
-        doThrow(new AblyPublishException("down", null))
-                .when(ably).publish(anyString(), anyString(), anyMap());
+        rt.setUsable(true);
+        rt.failWith(new RealtimePublishException("down"));
         allowAll(u2);
         var c = service.createConversation(u1, general(u2));
         var msg = service.sendMessage(u1, c.id(), "safe", null, null);
         dispatcher.dispatch();
-        // The durable message exists regardless of Ably.
+        // The durable message exists regardless of the realtime server.
         assertEquals(1, jdbc.queryForObject(
                 "SELECT count(*) FROM direct_messages WHERE id=?",
                 Integer.class, msg.id()));
@@ -241,9 +286,8 @@ class MessagingRealtimeIntegrationTest {
 
     @Test
     void failedEventRetriesThenPublishes() {
-        when(ably.isUsable()).thenReturn(true);
-        doThrow(new AblyPublishException("down", null))
-                .when(ably).publish(anyString(), anyString(), anyMap());
+        rt.setUsable(true);
+        rt.failWith(new RealtimePublishException("down"));
         allowAll(u2);
         var c = service.createConversation(u1, general(u2));
         service.sendMessage(u1, c.id(), "retry", null, null);
@@ -252,16 +296,15 @@ class MessagingRealtimeIntegrationTest {
                 "SELECT attempt_count FROM outbox_events"
                         + " WHERE aggregate_id=?", Integer.class, c.id()));
         // Retry succeeds once the window is due again.
-        Mockito.reset(ably);
-        when(ably.isUsable()).thenReturn(true);
+        rt.reset();
+        rt.setUsable(true);
         jdbc.update("UPDATE outbox_events SET available_at=now()");
         dispatcher.dispatch();
         assertNotNull(jdbc.queryForObject(
                 "SELECT published_at FROM outbox_events"
                         + " WHERE aggregate_id=?", java.sql.Timestamp.class,
                 c.id()));
-        verify(ably).publish(eq("user:" + u2), eq("MESSAGE_CREATED"),
-                anyMap());
+        assertDelivered(u2, "MESSAGE_CREATED");
     }
 
     @Test
@@ -279,7 +322,7 @@ class MessagingRealtimeIntegrationTest {
 
     @Test
     void concurrentWorkersClaimDisjointBatches() throws Exception {
-        when(ably.isUsable()).thenReturn(true);
+        rt.setUsable(true);
         for (int i = 0; i < 6; i++) {
             UUID r = user("cw" + i);
             allowAll(r);
@@ -323,22 +366,20 @@ class MessagingRealtimeIntegrationTest {
 
     @Test
     void markReadEnqueuesAndPublishesReadEvent() {
-        when(ably.isUsable()).thenReturn(true);
+        rt.setUsable(true);
         allowAll(u2);
         var c = service.createConversation(u1, general(u2));
         service.sendMessage(u1, c.id(), "seen?", null, null);
         service.markRead(u2, c.id(), null);
         dispatcher.dispatch();
-        verify(ably).publish(eq("user:" + u1), eq("MESSAGE_READ"),
-                org.mockito.ArgumentMatchers.argThat(d ->
-                        d.get("readerId").equals(u2.toString())
-                                && "1".equals(String.valueOf(
-                                d.get("lastReadSeq")))));
+        assertDelivered(u1, "MESSAGE_READ", d ->
+                u2.toString().equals(d.get("readerId"))
+                        && "1".equals(String.valueOf(d.get("lastReadSeq"))));
     }
 
     @Test
     void requestAndAcceptEnqueueConversationUpdated() {
-        when(ably.isUsable()).thenReturn(true);
+        rt.setUsable(true);
         // u2 requires requests (MUTUAL_FOLLOWERS, not followed by u1).
         jdbc.update("UPDATE user_privacy_settings"
                 + " SET dm_permission='MUTUAL_FOLLOWERS' WHERE user_id=?", u2);
@@ -361,7 +402,7 @@ class MessagingRealtimeIntegrationTest {
 
     @Test
     void businessConversationFansOutToAllActiveMembers() {
-        when(ably.isUsable()).thenReturn(true);
+        rt.setUsable(true);
         allowAll(u1);
         UUID biz = UUID.randomUUID();
         // u3 owns the business; u1 is a member (not owner — see M1 notes on
@@ -378,32 +419,32 @@ class MessagingRealtimeIntegrationTest {
         service.sendMessage(u2, c.id(), "biz hello", null, null);
         dispatcher.dispatch();
         // Both owner and member receive the event on their own channels.
-        verify(ably).publish(eq("user:" + u3), eq("MESSAGE_CREATED"),
-                anyMap());
-        verify(ably).publish(eq("user:" + u1), eq("MESSAGE_CREATED"),
-                anyMap());
-        verify(ably).publish(eq("user:" + u2), eq("MESSAGE_CREATED"),
-                anyMap());
+        assertDelivered(u3, "MESSAGE_CREATED");
+        assertDelivered(u1, "MESSAGE_CREATED");
+        assertDelivered(u2, "MESSAGE_CREATED");
+        // ...in a single broadcast to all three channels.
+        assertEquals(1, deliveriesOf("MESSAGE_CREATED").stream()
+                .map(Delivery::call).distinct().count());
     }
 
     // =================== matchmaking delivery-time authorization ===================
 
     @Test
     void currentMatchEventsReachOnlyCurrentParticipants() {
-        when(ably.isUsable()).thenReturn(true);
+        rt.setUsable(true);
         UUID matchId = matchedPair();
         matchEvent(u1, "MATCHMAKING_MATCHED", matchId);
         matchEvent(u2, "MATCHMAKING_MATCHED", matchId);
         matchEvent(u3, "MATCHMAKING_MATCHED", matchId);
         dispatcher.dispatch();
-        verify(ably).publish(eq("user:" + u1), eq("MATCHMAKING_MATCHED"), anyMap());
-        verify(ably).publish(eq("user:" + u2), eq("MATCHMAKING_MATCHED"), anyMap());
-        verify(ably, never()).publish(eq("user:" + u3), anyString(), anyMap());
+        assertDelivered(u1, "MATCHMAKING_MATCHED");
+        assertDelivered(u2, "MATCHMAKING_MATCHED");
+        assertNotDelivered(u3, null);
     }
 
     @Test
     void staleMatchEventsAreConsumedAndUnmatchInvalidationStillArrives() {
-        when(ably.isUsable()).thenReturn(true);
+        rt.setUsable(true);
         UUID matchId = matchedPair();
         matchEvent(u1, "MATCHMAKING_MATCHED", matchId);
         matchEvent(u2, "MATCHMAKING_MATCHED", matchId);
@@ -411,16 +452,16 @@ class MessagingRealtimeIntegrationTest {
         matchEvent(u1, "MATCHMAKING_UNMATCHED", matchId);
         matchEvent(u2, "MATCHMAKING_UNMATCHED", matchId);
         dispatcher.dispatch();
-        verify(ably, never()).publish(anyString(), eq("MATCHMAKING_MATCHED"), anyMap());
-        verify(ably).publish(eq("user:" + u1), eq("MATCHMAKING_UNMATCHED"), anyMap());
-        verify(ably).publish(eq("user:" + u2), eq("MATCHMAKING_UNMATCHED"), anyMap());
+        assertNotDelivered(null, "MATCHMAKING_MATCHED");
+        assertDelivered(u1, "MATCHMAKING_UNMATCHED");
+        assertDelivered(u2, "MATCHMAKING_UNMATCHED");
         assertEquals(4, jdbc.queryForObject("SELECT count(*) FROM outbox_events"
                 + " WHERE published_at IS NOT NULL", Integer.class));
     }
 
     @Test
     void blockedPairReceivesNeitherStaleMatchNorQueuedMessageEvents() {
-        when(ably.isUsable()).thenReturn(true);
+        rt.setUsable(true);
         UUID matchId = matchedPair();
         UUID conversation = messagingApi.ensureMatchConversation(u1, u2, matchId);
         service.sendMessage(u1, conversation, "queued before block", null, null);
@@ -431,35 +472,34 @@ class MessagingRealtimeIntegrationTest {
         closeMatch(matchId);
         dispatcher.dispatch();
         // Includes the DM notification's badge ping: consumed, never published.
-        verify(ably, never()).publish(anyString(), anyString(), anyMap());
-        // PUSH rows belong to the push worker, not the Ably dispatcher.
+        assertNotDelivered(null, null);
+        // PUSH rows belong to the push worker, not the realtime dispatcher.
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM outbox_events"
-                + " WHERE published_at IS NULL AND destination='ABLY'", Integer.class));
+                + " WHERE published_at IS NULL AND destination IN ('REALTIME','ABLY')",
+                Integer.class));
     }
 
     @Test
     void datingThreadNamesMembersOnlyByHandleInRealtime() {
-        when(ably.isUsable()).thenReturn(true);
+        rt.setUsable(true);
         UUID conversation = messagingApi.ensureMatchConversation(u1, u2, matchedPair());
         UUID u1AsSeenByU2 = matchIdentities.handle(u2, u1);
 
         service.sendMessage(u1, conversation, "hello", null, null);
         service.markRead(u2, conversation, 1L);
         dispatcher.dispatch();
-        verify(ably).publish(eq("user:" + u2), eq("MESSAGE_CREATED"),
-                org.mockito.ArgumentMatchers.argThat(m ->
-                        u1AsSeenByU2.toString().equals(m.get("senderId"))));
-        verify(ably).publish(eq("user:" + u1), eq("MESSAGE_CREATED"),
-                org.mockito.ArgumentMatchers.argThat(m ->
-                        u1.toString().equals(m.get("senderId"))));
-        verify(ably).publish(eq("user:" + u1), eq("MESSAGE_READ"),
-                org.mockito.ArgumentMatchers.argThat(m -> matchIdentities.handle(u1, u2)
-                        .toString().equals(m.get("readerId"))));
+        assertDelivered(u2, "MESSAGE_CREATED",
+                m -> u1AsSeenByU2.toString().equals(m.get("senderId")));
+        assertDelivered(u1, "MESSAGE_CREATED",
+                m -> u1.toString().equals(m.get("senderId")));
+        assertDelivered(u1, "MESSAGE_READ",
+                m -> matchIdentities.handle(u1, u2).toString().equals(m.get("readerId")));
+        // Pseudonymised per recipient, so never one shared broadcast.
+        assertTrue(deliveriesOf("MESSAGE_CREATED").stream().noneMatch(Delivery::broadcast));
 
         typing.publishTyping(u1, conversation, true);
-        verify(ably).publish(eq("user:" + u2), eq("TYPING_STARTED"),
-                org.mockito.ArgumentMatchers.argThat(m ->
-                        u1AsSeenByU2.toString().equals(m.get("userId"))));
+        assertDelivered(u2, "TYPING_STARTED",
+                m -> u1AsSeenByU2.toString().equals(m.get("userId")));
 
         presence.heartbeat(u1);
         assertEquals(java.util.Set.of(u2, u1AsSeenByU2).stream().map(UUID::toString)
@@ -467,66 +507,91 @@ class MessagingRealtimeIntegrationTest {
                 presence.conversationPresence(u2, conversation).keySet());
         assertEquals(Boolean.TRUE, presence.conversationPresence(u2, conversation)
                 .get(u1AsSeenByU2.toString()));
-        verify(ably).publish(eq("user:" + u2), eq("PRESENCE_ONLINE"),
-                org.mockito.ArgumentMatchers.argThat(m ->
-                        u1AsSeenByU2.toString().equals(m.get("userId"))));
+        assertDelivered(u2, "PRESENCE_ONLINE",
+                m -> u1AsSeenByU2.toString().equals(m.get("userId")));
         presence.goOffline(u1);
 
         // Nothing u2 received names u1 by their account.
-        verify(ably, never()).publish(eq("user:" + u2), anyString(),
-                org.mockito.ArgumentMatchers.argThat(m -> m != null
-                        && m.toString().contains(u1.toString())));
+        assertEquals(0, rt.count(channel(u2), null,
+                m -> m.toString().contains(u1.toString())), () -> String.valueOf(rt.deliveries()));
     }
 
     @Test
     void closedMatchConsumesStaleMessagesButPublishesClosureInvalidation() {
-        when(ably.isUsable()).thenReturn(true);
+        rt.setUsable(true);
         UUID matchId = matchedPair();
         UUID conversation = messagingApi.ensureMatchConversation(u1, u2, matchId);
         service.sendMessage(u1, conversation, "queued before unmatch", null, null);
         closeMatch(matchId);
         jdbc.update("INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,"
                 + "destination,payload,event_dedupe_key) VALUES('DIRECT_CONVERSATION',?,"
-                + "'CONVERSATION_UPDATED','ABLY',jsonb_build_object('conversationId',?::uuid,"
+                + "'CONVERSATION_UPDATED','REALTIME',jsonb_build_object('conversationId',?::uuid,"
                 + "'status','CLOSED'),?)", conversation, conversation,
                 "test-closed:" + conversation);
         dispatcher.dispatch();
-        verify(ably, never()).publish(anyString(), eq("MESSAGE_CREATED"), anyMap());
-        verify(ably).publish(eq("user:" + u1), eq("CONVERSATION_UPDATED"), anyMap());
-        verify(ably).publish(eq("user:" + u2), eq("CONVERSATION_UPDATED"), anyMap());
+        assertNotDelivered(null, "MESSAGE_CREATED");
+        assertDelivered(u1, "CONVERSATION_UPDATED");
+        assertDelivered(u2, "CONVERSATION_UPDATED");
+    }
+
+    @Test
+    void outboxDefaultsToRealtimeAndLegacyAblyRowsStillGoOut() {
+        rt.setUsable(true);
+        // A row written without a destination gets the new default.
+        jdbc.update("INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,"
+                + "payload,event_dedupe_key) VALUES('USER',?,'NOTIFICATION_CREATED',"
+                + "jsonb_build_object('notificationId','n-new'),?)", u1, "test-default:" + u1);
+        assertEquals("REALTIME", jdbc.queryForObject("SELECT destination::text FROM outbox_events"
+                + " WHERE event_dedupe_key=?", String.class, "test-default:" + u1));
+        // A row an older instance queued under the legacy label during a rolling deploy.
+        jdbc.update("INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,"
+                + "destination,payload,event_dedupe_key) VALUES('USER',?,'NOTIFICATION_CREATED',"
+                + "'ABLY',jsonb_build_object('notificationId','n-legacy'),?)", u2,
+                "test-legacy:" + u2);
+        dispatcher.dispatch();
+        assertDelivered(u1, "NOTIFICATION_CREATED", m -> "n-new".equals(m.get("notificationId")));
+        assertDelivered(u2, "NOTIFICATION_CREATED", m -> "n-legacy".equals(m.get("notificationId")));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM outbox_events"
+                + " WHERE published_at IS NULL", Integer.class));
     }
 
     // =================== token auth ===================
 
-    @Test
-    void tokenRequestScopesToCallersOwnChannelOnly() {
-        when(ably.isUsable()).thenReturn(true);
-        when(ably.createTokenRequest(anyString(), anyString(),
-                org.mockito.ArgumentMatchers.anyLong()))
-                .thenAnswer(inv -> Map.of(
-                        "keyName", "app.keyId",
-                        "capability", inv.getArgument(1),
-                        "clientId", inv.getArgument(0),
-                        "ttl", inv.getArgument(2),
-                        "nonce", "n", "mac", "m", "timestamp", 1L));
-        Map<String, Object> tr = tokens.tokenRequest(u1);
-        assertEquals(u1.toString(), tr.get("clientId"));
-        String cap = String.valueOf(tr.get("capability"));
-        assertTrue(cap.contains("user:" + u1));
-        assertTrue(cap.contains("subscribe"));
-        // No publish capability, no other channel, no wildcard.
-        assertTrue(!cap.contains("publish"));
-        assertTrue(!cap.contains("*"));
-        assertTrue(!cap.contains(u2.toString()));
+    /** Verifies the signature with the shared secret and returns the claims. */
+    private static com.nimbusds.jwt.JWTClaimsSet verifiedClaims(String token) throws Exception {
+        SignedJWT jwt = SignedJWT.parse(token);
+        assertEquals(JWSAlgorithm.HS256, jwt.getHeader().getAlgorithm());
+        assertTrue(jwt.verify(new MACVerifier(SECRET.getBytes(StandardCharsets.UTF_8))));
+        return jwt.getJWTClaimsSet();
     }
 
     @Test
-    void tokenEndpointReturnsServiceUnavailableWhenAblyNotConfigured() {
-        when(ably.isUsable()).thenReturn(false);
+    void connectionTokenSubscribesCallerToOwnChannelOnly() throws Exception {
+        rt.setUsable(true);
+        Instant before = Instant.now();
+        var t = tokens.connectionToken(u1);
+        var claims = verifiedClaims(t.token());
+        assertEquals(u1.toString(), claims.getSubject());
+        // A server-side subscription to the caller's channel — nothing else,
+        // no other user, no wildcard.
+        assertEquals(List.of("user:" + u1), claims.getStringListClaim("channels"));
+        assertEquals(Set.of("sub", "iat", "exp", "channels"), claims.getClaims().keySet());
+        assertEquals(CLIENT_URL, t.url());
+        assertEquals(claims.getExpirationTime().toInstant(), t.expiresAt());
+        long ttl = Duration.between(before, t.expiresAt()).toSeconds();
+        assertTrue(ttl >= 3598 && ttl <= 3600, "ttl " + ttl);
+    }
+
+    @Test
+    void tokenEndpointReturnsServiceUnavailableWhenRealtimeNotConfigured() throws Exception {
+        rt.setUsable(false);
         var e = assertThrows(ResponseStatusException.class,
-                () -> tokens.tokenRequest(u1));
+                () -> tokens.connectionToken(u1));
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, e.getStatusCode());
         assertEquals("REALTIME_UNAVAILABLE", e.getReason());
+        mvc.perform(post("/api/v1/realtime/token").with(authentication(auth(u1))))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("REALTIME_UNAVAILABLE"));
     }
 
     @Test
@@ -537,31 +602,30 @@ class MessagingRealtimeIntegrationTest {
 
     @Test
     void tokenEndpointIssuesScopedTokenForActiveUser() throws Exception {
-        when(ably.isUsable()).thenReturn(true);
-        when(ably.createTokenRequest(anyString(), anyString(),
-                org.mockito.ArgumentMatchers.anyLong()))
-                .thenReturn(Map.of("keyName", "app.keyId",
-                        "capability", "{\"user:" + u1
-                                + "\":[\"subscribe\"]}",
-                        "clientId", u1.toString(), "ttl", 3600000L,
-                        "nonce", "n", "mac", "m", "timestamp", 1L));
-        mvc.perform(post("/api/v1/realtime/token").with(authentication(auth(u1))))
+        rt.setUsable(true);
+        String body = mvc.perform(post("/api/v1/realtime/token").with(authentication(auth(u1))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.clientId").value(u1.toString()))
-                .andExpect(jsonPath("$.capability")
-                        .value("{\"user:" + u1 + "\":[\"subscribe\"]}"));
+                .andExpect(jsonPath("$.url").value(CLIENT_URL))
+                .andReturn().getResponse().getContentAsString();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> json = new ObjectMapper().readValue(body, Map.class);
+        assertEquals(Set.of("token", "url", "expiresAt"), json.keySet());
+        var claims = verifiedClaims(String.valueOf(json.get("token")));
+        assertEquals(u1.toString(), claims.getSubject());
+        assertEquals(List.of("user:" + u1), claims.getStringListClaim("channels"));
+        assertEquals(claims.getExpirationTime().toInstant(),
+                Instant.parse(String.valueOf(json.get("expiresAt"))));
     }
 
     @Test
     void suspendedUserCannotObtainToken() {
-        when(ably.isUsable()).thenReturn(true);
+        rt.setUsable(true);
         jdbc.update("UPDATE users SET account_status='SUSPENDED'"
                 + " WHERE id=?", u1);
         var e = assertThrows(ResponseStatusException.class,
-                () -> tokens.tokenRequest(u1));
+                () -> tokens.connectionToken(u1));
         assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
-        verify(ably, never()).createTokenRequest(anyString(), anyString(),
-                org.mockito.ArgumentMatchers.anyLong());
+        assertEquals("ACCOUNT_NOT_ACTIVE", e.getReason());
     }
 
     // =================== social notifications ===================
@@ -619,16 +683,15 @@ class MessagingRealtimeIntegrationTest {
 
     @Test
     void notificationPingReachesOnlyTheRecipientWithoutTheActorId() {
-        when(ably.isUsable()).thenReturn(true);
+        rt.setUsable(true);
         allowAll(u2);
         var c = service.createConversation(u1, general(u2));
         service.sendMessage(u1, c.id(), "ping", null, null);
         dispatcher.dispatch();
-        verify(ably).publish(eq("user:" + u2), eq("NOTIFICATION_CREATED"),
-                org.mockito.ArgumentMatchers.argThat(m -> "DM_MESSAGE".equals(
-                        m.get("notificationType")) && m.get("notificationId") != null
-                        && !m.containsKey("actorUserId")));
-        verify(ably, never()).publish(eq("user:" + u1), eq("NOTIFICATION_CREATED"), anyMap());
+        assertDelivered(u2, "NOTIFICATION_CREATED", m -> "DM_MESSAGE".equals(
+                m.get("notificationType")) && m.get("notificationId") != null
+                && !m.containsKey("actorUserId"));
+        assertNotDelivered(u1, "NOTIFICATION_CREATED");
     }
 
     @Test

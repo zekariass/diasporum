@@ -14,8 +14,9 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * M4 typing indicator endpoint. Ephemeral — events go directly to Ably
- * (not via the transactional outbox) and are never persisted in PostgreSQL.
+ * M4 typing indicator endpoint. Ephemeral — events go directly to the
+ * realtime server (not via the transactional outbox) and are never
+ * persisted in PostgreSQL.
  * Authorization is enforced server-side; clients cannot forge the sender
  * identity in the event payload.
  */

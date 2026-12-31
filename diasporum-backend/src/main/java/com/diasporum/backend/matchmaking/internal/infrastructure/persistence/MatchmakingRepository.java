@@ -702,7 +702,7 @@ public class MatchmakingRepository {
 
     public void outbox(UUID recipient, String eventType, UUID matchId, String dedupeKey) {
         jdbc.update("INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,destination,"
-                + "destination_key,payload,event_dedupe_key) VALUES('USER',?,?,'ABLY',?,"
+                + "destination_key,payload,event_dedupe_key) VALUES('USER',?,?,'REALTIME',?,"
                 + "jsonb_build_object('matchId',?::uuid),?) ON CONFLICT(event_dedupe_key) DO NOTHING",
                 recipient, eventType, "user:" + recipient, matchId, dedupeKey);
     }

@@ -1,7 +1,8 @@
 package com.diasporum.backend.messaging.internal.application;
 
 import com.diasporum.backend.messaging.MatchIdentityProvider;
-import com.diasporum.backend.messaging.internal.realtime.AblyGateway;
+import com.diasporum.backend.messaging.internal.realtime.RealtimeGateway;
+import com.diasporum.backend.messaging.internal.realtime.RealtimePublishException;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -13,12 +14,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * M4 — Ephemeral typing indicators. Events are published directly to Ably
- * (bypassing the transactional outbox) because they are ephemeral and must
- * never be persisted or replayed. Authorization is enforced server-side before
- * any publish: the actor must be an active participant, conversations must be
- * ACCEPTED, and the user identity in the event is always set by the backend —
- * clients cannot impersonate other participants.
+ * M4 — Ephemeral typing indicators. Events are published directly through
+ * the {@link RealtimeGateway} (bypassing the transactional outbox) because
+ * they are ephemeral and must never be persisted or replayed. Authorization
+ * is enforced server-side before any publish: the actor must be an active
+ * participant, conversations must be ACCEPTED, and the user identity in the
+ * event is always set by the backend — clients cannot impersonate other
+ * participants.
  */
 @Service
 public class TypingService {
@@ -26,15 +28,15 @@ public class TypingService {
     private static final Logger log = LoggerFactory.getLogger(TypingService.class);
 
     private final JdbcTemplate jdbc;
-    private final AblyGateway ably;
+    private final RealtimeGateway realtime;
     private final MessagingService messaging;
     private final MatchIdentityProvider matchIdentities;
 
-    public TypingService(JdbcTemplate jdbc, AblyGateway ably, MessagingService messaging,
+    public TypingService(JdbcTemplate jdbc, RealtimeGateway realtime, MessagingService messaging,
             MatchIdentityProvider matchIdentities) {
         this.matchIdentities = matchIdentities;
         this.jdbc = jdbc;
-        this.ably = ably;
+        this.realtime = realtime;
         this.messaging = messaging;
     }
 
@@ -66,7 +68,7 @@ public class TypingService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "NOT_CONVERSATION_PARTICIPANT");
         }
-        if (!ably.isUsable()) {
+        if (!realtime.isUsable()) {
             return; // Realtime disabled — silently skip (REST still works).
         }
 
@@ -95,8 +97,8 @@ public class TypingService {
                             "userId", typist.toString(),
                             "businessAccountId", identity[1].toString());
             try {
-                ably.publish("user:" + recipientId, eventName, payload);
-            } catch (AblyGateway.AblyPublishException e) {
+                realtime.publish(RealtimeGateway.userChannel(recipientId), eventName, payload);
+            } catch (RealtimePublishException e) {
                 log.warn("typing publish to user:{} failed: {}", recipientId, e.getMessage());
             }
         }

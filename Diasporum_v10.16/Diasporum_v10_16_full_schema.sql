@@ -501,7 +501,8 @@ CREATE TYPE public.outbox_destination AS ENUM (
     'ABLY',
     'PUSH',
     'MEDIA_PROCESSOR',
-    'INTERNAL'
+    'INTERNAL',
+    'REALTIME'
 );
 
 
@@ -1355,7 +1356,7 @@ BEGIN
         SELECT customer_user_id INTO v_customer_user_id FROM service_requests WHERE id=NEW.service_request_id;
         IF v_customer_user_id IS NULL THEN RAISE EXCEPTION 'Service response request does not exist' USING ERRCODE='23503'; END IF;
         INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,destination,destination_key,payload,event_dedupe_key)
-        VALUES('SERVICE_REQUEST_RESPONSE',NEW.id,'SERVICE_RESPONSE_CREATED','ABLY',
+        VALUES('SERVICE_REQUEST_RESPONSE',NEW.id,'SERVICE_RESPONSE_CREATED','REALTIME',
           'user:'||v_customer_user_id::text||':notifications',
           jsonb_build_object('responseId',NEW.id,'serviceRequestId',NEW.service_request_id,
             'serviceProviderId',NEW.service_provider_id,'responseType',NEW.response_type,'createdAt',NEW.created_at),
@@ -1379,7 +1380,7 @@ BEGIN
     SELECT room_id INTO v_room_id FROM voice_room_sessions WHERE id=NEW.session_id;
     IF v_room_id IS NULL THEN RAISE EXCEPTION 'Voice comment session does not exist' USING ERRCODE='23503'; END IF;
     INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,destination,destination_key,payload,event_dedupe_key)
-    VALUES('VOICE_ROOM_MESSAGE',NEW.id,'VOICE_ROOM_COMMENT_CREATED','ABLY',
+    VALUES('VOICE_ROOM_MESSAGE',NEW.id,'VOICE_ROOM_COMMENT_CREATED','REALTIME',
       'voice-room:'||v_room_id::text||':session:'||NEW.session_id::text,
       jsonb_build_object('messageId',NEW.id,'roomId',v_room_id,'sessionId',NEW.session_id,'senderId',NEW.sender_id,'body',NEW.body,'createdAt',NEW.created_at),
       'voice-room-comment-created:'||NEW.id::text)
@@ -2248,7 +2249,7 @@ BEGIN
        DELETE FROM outbox_events WHERE aggregate_type='VOICE_ROOM_MESSAGE' AND published_at IS NULL
          AND payload->>'sessionId'=NEW.id::text;
        INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,destination,destination_key,payload,event_dedupe_key)
-       VALUES('VOICE_ROOM_SESSION',NEW.id,'VOICE_ROOM_COMMENTS_CLEARED','ABLY',
+       VALUES('VOICE_ROOM_SESSION',NEW.id,'VOICE_ROOM_COMMENTS_CLEARED','REALTIME',
          'voice-room:'||v_room_id::text||':session:'||NEW.id::text,
          jsonb_build_object('roomId',v_room_id,'sessionId',NEW.id,'cleared',true,'endedAt',COALESCE(NEW.ended_at,now())),
          'voice-room-comments-cleared:'||NEW.id::text)
@@ -9672,7 +9673,7 @@ CREATE TABLE public.outbox_events (
     aggregate_type text NOT NULL,
     aggregate_id uuid NOT NULL,
     event_type text NOT NULL,
-    destination public.outbox_destination DEFAULT 'ABLY'::public.outbox_destination NOT NULL,
+    destination public.outbox_destination DEFAULT 'REALTIME'::public.outbox_destination NOT NULL,
     destination_key text,
     payload jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,

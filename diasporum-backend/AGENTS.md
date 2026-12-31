@@ -25,7 +25,7 @@ com.diasporum.backend.{module}/
     infrastructure/
       persistence/          ← @Repository (JdbcTemplate + row mappers)
       integration/          ← external service adapters
-      realtime/             ← realtime handlers (Ably, etc.)
+      realtime/             ← realtime handlers (Centrifugo, etc.)
       config/               ← @Configuration beans scoped to this module
 ```
 
@@ -120,7 +120,7 @@ current list.
 | Service | Config | Disabled by default |
 |---|---|---|
 | Cloudflare R2 (media) | `R2_ENABLED`, `CLOUDFLARE_R2_*` | Yes |
-| Ably (realtime) | `ABLY_ENABLED`, `ABLY_API_KEY` | Yes |
+| Centrifugo (realtime, self-hosted) | `CENTRIFUGO_ENABLED`, `CENTRIFUGO_API_URL`, `CENTRIFUGO_API_KEY`, `CENTRIFUGO_CLIENT_URL`, `CENTRIFUGO_TOKEN_HMAC_SECRET` | Yes |
 | SMTP (mail) | `DIASPORUM_MAIL_PROVIDER`, `DIASPORUM_SMTP_*` | `local` = log-only |
 | Google OAuth | `DIASPORUM_GOOGLE_CLIENT_IDS` | — |
 | Apple OAuth | `DIASPORUM_APPLE_CLIENT_ID` | — |

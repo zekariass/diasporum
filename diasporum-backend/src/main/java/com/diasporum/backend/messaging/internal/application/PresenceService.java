@@ -1,7 +1,8 @@
 package com.diasporum.backend.messaging.internal.application;
 
 import com.diasporum.backend.messaging.MatchIdentityProvider;
-import com.diasporum.backend.messaging.internal.realtime.AblyGateway;
+import com.diasporum.backend.messaging.internal.realtime.RealtimeGateway;
+import com.diasporum.backend.messaging.internal.realtime.RealtimePublishException;
 import com.diasporum.backend.social.SocialApi;
 import java.time.Instant;
 import java.util.Map;
@@ -32,7 +33,7 @@ public class PresenceService {
     private static final Logger log = LoggerFactory.getLogger(PresenceService.class);
 
     private final PresenceTracker tracker;
-    private final AblyGateway ably;
+    private final RealtimeGateway realtime;
     private final MessagingService messaging;
     private final MessagingProperties props;
     private final SocialApi social;
@@ -40,7 +41,7 @@ public class PresenceService {
     private final JdbcTemplate jdbc;
     private final MatchIdentityProvider matchIdentities;
 
-    public PresenceService(PresenceTracker tracker, AblyGateway ably,
+    public PresenceService(PresenceTracker tracker, RealtimeGateway realtime,
             MessagingService messaging, MessagingProperties props,
             SocialApi social,
             com.diasporum.backend.businessaccounts.BusinessAccountsApi businesses,
@@ -48,7 +49,7 @@ public class PresenceService {
         this.matchIdentities = matchIdentities;
         this.social = social;
         this.tracker = tracker;
-        this.ably = ably;
+        this.realtime = realtime;
         this.messaging = messaging;
         this.props = props;
         this.businesses = businesses;
@@ -62,7 +63,7 @@ public class PresenceService {
      */
     public void heartbeat(UUID userId) {
         boolean wasAbsent = tracker.heartbeat(userId);
-        if (wasAbsent && ably.isUsable()) {
+        if (wasAbsent && realtime.isUsable()) {
             publishPresence(userId, true);
         }
     }
@@ -73,7 +74,7 @@ public class PresenceService {
      */
     public void goOffline(UUID userId) {
         boolean wasTracked = tracker.remove(userId);
-        if (wasTracked && ably.isUsable()) {
+        if (wasTracked && realtime.isUsable()) {
             publishPresence(userId, false);
         }
     }
@@ -147,7 +148,7 @@ public class PresenceService {
         Set<UUID> expired = tracker.expiredBefore(cutoff);
         for (UUID userId : expired) {
             tracker.remove(userId);
-            if (ably.isUsable()) {
+            if (realtime.isUsable()) {
                 publishPresence(userId, false);
             }
         }
@@ -175,11 +176,11 @@ public class PresenceService {
     private void publish(UUID recipientId, UUID shownId, boolean online) {
         String eventName = online ? "PRESENCE_ONLINE" : "PRESENCE_OFFLINE";
         try {
-            ably.publish("user:" + recipientId, eventName, Map.of(
+            realtime.publish(RealtimeGateway.userChannel(recipientId), eventName, Map.of(
                     "type", eventName,
                     "userId", shownId.toString(),
                     "online", online));
-        } catch (AblyGateway.AblyPublishException e) {
+        } catch (RealtimePublishException e) {
             log.warn("presence publish to user:{} failed: {}", recipientId, e.getMessage());
         }
     }
