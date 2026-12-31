@@ -17,13 +17,13 @@ import { confirmCommunityAction } from "@/core/session/community-actions";
 import { t } from "@/core/i18n";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { FilterChipRow, RoundIconButton } from "@/shared/components/concept-kit";
 import { ActionSheet } from "@/shared/components/social/action-sheet";
 import { useToast } from "@/shared/components/social/toast";
 import { Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
+import { DatingError } from "../components/dating-kit";
 import {
   CandidateCard,
   CandidateCardSkeleton,
@@ -480,7 +480,7 @@ export default function DiscoveryScreen() {
   const deck = page.loading ? (
     <DiscoveryDeckSkeleton />
   ) : page.error && page.items.length === 0 ? (
-    <ErrorState message={page.error} onRetry={refresh} />
+    <DatingError message={page.error} onRetry={refresh} />
   ) : deckProfiles.length > 0 ? (
     <DiscoveryDeck
       ref={deckRef}
@@ -575,7 +575,7 @@ export default function DiscoveryScreen() {
               <CandidateCardSkeleton width={cardWidth} />
             </View>
           ) : page.error && page.items.length === 0 ? (
-            <ErrorState message={page.error} onRetry={refresh} />
+            <DatingError message={page.error} onRetry={refresh} />
           ) : (
             <FlatList
               data={page.items}

@@ -24,3 +24,11 @@ export function formatDob(iso: string): string {
     ? iso
     : d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
 }
+
+/** Whole years between a birth date and today, in the local calendar. */
+export function ageFrom(dob: Date, today = new Date()): number {
+  const beforeBirthday =
+    today.getMonth() < dob.getMonth()
+    || (today.getMonth() === dob.getMonth() && today.getDate() < dob.getDate());
+  return today.getFullYear() - dob.getFullYear() - (beforeBirthday ? 1 : 0);
+}

@@ -14,13 +14,13 @@ import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 import { safeBackOrHome } from "@/core/navigation/safe-back";
 import { ThemedText } from "@/components/themed-text";
-import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { ApiError } from "@/core/api/api-error";
 import { useTheme } from "@/hooks/use-theme";
 import { Card, RoundIconButton } from "@/shared/components/concept-kit";
 import { BorderRadius, Elevation, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
+import { DatingError } from "../components/dating-kit";
 import { ProfileDetails } from "../components/candidate-profile";
 import { DatingHeader } from "../components/dating-header";
 import { MatchOverlay } from "../components/match-overlay";
@@ -196,7 +196,7 @@ export default function CandidateProfileScreen() {
               </ThemedText>
             </View>
           ) : error ? (
-            <ErrorState message={error} onRetry={() => void load()} />
+            <DatingError message={error} onRetry={() => void load()} />
           ) : null}
         </SafeAreaView>
       </View>

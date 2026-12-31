@@ -1,35 +1,38 @@
 import React, { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
-import { ScreenHeader } from "../components/matchmaking-ui";
+import { Card } from "@/shared/components/concept-kit";
+import { Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
+import { DatingHeader } from "../components/dating-header";
+import { DatingScreen, IconTile } from "../components/dating-kit";
 import { loadWizardDraft } from "../utils/wizard-progress";
-import { StaticColors } from '@/constants/theme';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
-function FeatureBullet({ icon, text }: { icon: IconName; text: string }) {
-  const theme = useTheme();
-  return (
-    <View style={styles.bullet}>
-      <View
-        style={[styles.bulletIcon, { backgroundColor: theme.brandSubtle }]}
-      >
-        <Ionicons name={icon} size={17} color={theme.brand} />
-      </View>
-      <ThemedText themeColor="textSecondary" style={styles.bulletText}>
-        {text}
-      </ThemedText>
-    </View>
-  );
-}
+const FEATURES: { icon: IconName; text: string }[] = [
+  {
+    icon: "shield-checkmark-outline",
+    text: "Start with a nickname and an avatar. Your photos stay private until you show them",
+  },
+  {
+    icon: "heart-half-outline",
+    text: "Browse people by country and community. Mutual likes open a chat",
+  },
+  {
+    icon: "checkmark",
+    text: "Adults only, with reciprocal preference matching",
+  },
+  {
+    icon: "flag-outline",
+    text: "Report or block at any time — your safety comes first",
+  },
+];
 
 /** Dedicated Dating introduction shown when the user has no Dating profile. */
 export default function DatingIntroScreen() {
@@ -49,158 +52,112 @@ export default function DatingIntroScreen() {
     };
   }, [session?.me?.id]);
 
-  return (
-    <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
-        <ScreenHeader title="Dating" />
-        <ScrollView contentContainerStyle={styles.content}>
-          {/* Layered brand visual — no bitmap asset required */}
-          <View
-            style={styles.hero}
-            accessibilityElementsHidden
-            importantForAccessibility="no"
-          >
-            <View
-              style={[
-                styles.halo,
-                styles.haloOuter,
-                { backgroundColor: theme.brandSubtle },
-              ]}
-            />
-            <View
-              style={[
-                styles.halo,
-                styles.haloInner,
-                { backgroundColor: theme.brandSubtle },
-              ]}
-            />
-            <View
-              style={[styles.heroCircle, { backgroundColor: theme.brand }]}
-            >
-              <Ionicons name="heart" size={58} color={StaticColors.white} />
-            </View>
-            <View
-              style={[
-                styles.orb,
-                styles.orbLeft,
-                {
-                  backgroundColor: theme.backgroundElement,
-                  borderColor: theme.border,
-                },
-              ]}
-            >
-              <Ionicons name="people" size={20} color={theme.brand} />
-            </View>
-            <View
-              style={[
-                styles.orb,
-                styles.orbRight,
-                {
-                  backgroundColor: theme.backgroundElement,
-                  borderColor: theme.border,
-                },
-              ]}
-            >
-              <Ionicons
-                name="chatbubble-ellipses"
-                size={18}
-                color={theme.brand}
-              />
-            </View>
-          </View>
+  const orb = (icon: IconName, color: string, backgroundColor: string) => (
+    <View style={[styles.orb, { backgroundColor, borderColor: theme.surface }]}>
+      <Ionicons name={icon} size={40} color={color} />
+    </View>
+  );
 
-          <ThemedText type="title" style={styles.title}>
+  return (
+    <DatingScreen>
+      <DatingHeader title="Dating" />
+      <ScrollView contentContainerStyle={styles.content}>
+        <View
+          style={styles.hero}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          {orb("person", theme.categoryEvents, theme.categoryEventsSubtle)}
+          <View
+            style={[
+              styles.heart,
+              { backgroundColor: theme.brand, borderColor: theme.surface },
+            ]}
+          >
+            <Ionicons name="heart" size={56} color={theme.textOnBrand} />
+          </View>
+          {orb("person", theme.categoryJobs, theme.categoryJobsSubtle)}
+        </View>
+
+        <View style={styles.copy}>
+          <ThemedText
+            style={[TextStyles.largeTitle, styles.centred]}
+            accessibilityRole="header"
+          >
             Find meaningful connections
           </ThemedText>
-          <ThemedText themeColor="textSecondary" style={styles.body}>
+          <ThemedText
+            style={[TextStyles.secondary, styles.centred]}
+            themeColor="textSecondary"
+          >
             Create your Dating profile to discover people, express interest and
             connect with others in the Diasporum community. Dating is optional,
             and you can pause at any time.
           </ThemedText>
+        </View>
 
-          <View style={styles.bullets}>
-            <FeatureBullet
-              icon="shield-checkmark-outline"
-              text="Start with a nickname and an avatar. Your photos stay private until you show them"
-            />
-            <FeatureBullet
-              icon="heart-half-outline"
-              text="Browse people by country and community. Mutual likes open a chat"
-            />
-            <FeatureBullet
-              icon="checkmark-circle-outline"
-              text="Adults only, with reciprocal preference matching"
-            />
-            <FeatureBullet
-              icon="flag-outline"
-              text="Report or block at any time — your safety comes first"
-            />
-          </View>
-
-          <PrimaryButton
-            label={
-              resumable ? "Complete your profile" : "Create Dating Profile"
-            }
-            onPress={() => router.push("/(app)/matchmaking/setup" as never)}
-          />
-        </ScrollView>
-      </SafeAreaView>
-    </ThemedView>
+        <Card style={styles.features}>
+          {FEATURES.map((feature) => (
+            <View key={feature.text} style={styles.feature}>
+              <IconTile icon={feature.icon} />
+              <ThemedText
+                style={[TextStyles.secondary, styles.featureText]}
+                themeColor="textSecondary"
+              >
+                {feature.text}
+              </ThemedText>
+            </View>
+          ))}
+        </Card>
+      </ScrollView>
+      <View style={styles.footer}>
+        <PrimaryButton
+          label={resumable ? "Complete your profile" : "Create Dating Profile"}
+          onPress={() => router.push("/(app)/matchmaking/setup" as never)}
+        />
+      </View>
+    </DatingScreen>
   );
 }
 
-const HERO = 148;
+const HEART = 128;
+const ORB = 104;
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
   content: {
-    flexGrow: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: Spacing.four,
+    paddingHorizontal: Spacing.four,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.four,
     gap: Spacing.four,
   },
   hero: {
-    width: 220,
-    height: 190,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
   },
-  halo: { position: "absolute", borderRadius: BorderRadius.full },
-  haloOuter: { width: 190, height: 190, opacity: 0.45 },
-  haloInner: { width: 162, height: 162, opacity: 0.8 },
-  heroCircle: {
-    width: HERO,
-    height: HERO,
-    borderRadius: HERO / 2,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  // The page-coloured borders cut the circles apart where they overlap.
   orb: {
-    position: "absolute",
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  orbLeft: { left: 4, top: 40 },
-  orbRight: { right: 0, bottom: 30 },
-  title: { textAlign: "center" },
-  body: { textAlign: "center", fontSize: 15, lineHeight: 22, maxWidth: 330 },
-  bullets: {
-    alignSelf: "stretch",
-    gap: Spacing.three,
-    paddingHorizontal: Spacing.two,
-  },
-  bullet: { flexDirection: "row", alignItems: "center", gap: Spacing.three },
-  bulletIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: ORB,
+    height: ORB,
+    borderRadius: ORB / 2,
+    borderWidth: 6,
     alignItems: "center",
     justifyContent: "center",
   },
-  bulletText: { flex: 1, fontSize: 14, lineHeight: 19 },
+  heart: {
+    width: HEART,
+    height: HEART,
+    borderRadius: HEART / 2,
+    borderWidth: 6,
+    marginHorizontal: -26,
+    zIndex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  copy: { gap: Spacing.two },
+  centred: { textAlign: "center" },
+  features: { padding: Spacing.three, gap: Spacing.three },
+  feature: { flexDirection: "row", alignItems: "center", gap: 12 },
+  featureText: { flex: 1 },
+  footer: { paddingHorizontal: Spacing.four, paddingVertical: Spacing.three },
 });

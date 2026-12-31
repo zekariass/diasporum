@@ -5,13 +5,12 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { blackAlpha, StaticColors, type ThemeTokens } from '@/constants/theme';
+import { blackAlpha, type ThemeTokens } from '@/constants/theme';
 import {
   FlatList,
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   TextInput,
   View,
 } from "react-native";
@@ -40,6 +39,7 @@ import type { Choice } from "../types/matchmaking-options";
 import type { ReferenceOption } from "../types/matchmaking-types";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import { SheetModal } from "@/shared/components/sheet-modal";
+import { DatingRow, RowCard } from "./dating-kit";
 
 export function ScreenHeader({
   title,
@@ -85,31 +85,15 @@ export function Section({
   title,
   hint,
   children,
-  compact = false,
-  framed = false,
 }: {
   title: string;
   hint?: string;
   children: React.ReactNode;
-  compact?: boolean;
-  framed?: boolean;
 }) {
   const styles = useThemedStyles(createStyles);
-  const theme = useTheme();
   return (
-    <View
-      style={[
-        styles.section,
-        framed && {
-          backgroundColor: theme.backgroundElement,
-          borderColor: theme.border,
-        },
-        framed && styles.sectionFramed,
-      ]}
-    >
-      <ThemedText type="subtitle" style={compact && styles.sectionTitleCompact}>
-        {title}
-      </ThemedText>
+    <View style={styles.section}>
+      <ThemedText type="subtitle">{title}</ThemedText>
       {hint ? (
         <ThemedText type="small" themeColor="textSecondary">
           {hint}
@@ -120,31 +104,50 @@ export function Section({
   );
 }
 
-/** Horizontally scrollable icon+label pill tabs — never compress, they scroll. */
+/** Keeps the selected tab of a sideways-scrolling row in view. */
+function useSelectedInView(active: string) {
+  const ref = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const positions = useRef(new Map<string, number>());
+  const reveal = useCallback(
+    (animated: boolean) => {
+      const x = positions.current.get(active);
+      if (x == null) return;
+      ref.current?.scrollTo({ x: Math.max(0, x - Spacing.four), animated });
+    },
+    [active],
+  );
+  useEffect(() => reveal(true), [reveal]);
+  return {
+    ref,
+    // Also when the labels change width, e.g. once the counts arrive.
+    onContentSizeChange: () => reveal(false),
+    place: (key: string, x: number) => {
+      positions.current.set(key, x);
+      if (key === active) reveal(false);
+    },
+  };
+}
+
+/** Horizontally scrolling text tabs; the open one is dark. They never compress. */
 export function PillTabBar({
   tabs,
   active,
   onChange,
-  variant = "pills",
 }: {
-  tabs: {
-    key: string;
-    label: string;
-    icon: keyof typeof Ionicons.glyphMap;
-  }[];
+  tabs: readonly { key: string; label: string }[];
   active: string;
   onChange: (key: string) => void;
-  variant?: "pills" | "stacked";
 }) {
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
-  const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
-  const layouts = useRef(new Map<string, { x: number; width: number }>());
+  const { ref, onContentSizeChange, place } = useSelectedInView(active);
   return (
     <ScrollView
-      ref={scrollRef}
+      ref={ref}
+      onContentSizeChange={onContentSizeChange}
       horizontal
       showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
       style={styles.tabBar}
       contentContainerStyle={styles.tabBarContent}
     >
@@ -156,46 +159,27 @@ export function PillTabBar({
             accessibilityRole="button"
             accessibilityState={{ selected }}
             accessibilityLabel={`${tab.label} tab`}
-            onLayout={(event) =>
-              layouts.current.set(tab.key, {
-                x: event.nativeEvent.layout.x,
-                width: event.nativeEvent.layout.width,
-              })
-            }
+            onLayout={(event) => place(tab.key, event.nativeEvent.layout.x)}
             onPress={() => {
+              if (!selected) haptic.selection();
               onChange(tab.key);
-              const layout = layouts.current.get(tab.key);
-              if (layout) {
-                scrollRef.current?.scrollTo({
-                  x: Math.max(0, layout.x - Spacing.four),
-                  animated: true,
-                });
-              }
             }}
             style={[
-              variant === "stacked" ? styles.tabStack : styles.tabPill,
-              variant === "pills" && {
-                backgroundColor: selected
-                  ? theme.brandSubtle
-                  : theme.backgroundElement,
-                borderColor: selected ? theme.brand : theme.border,
-              },
-              variant === "stacked" && {
-                borderBottomColor: selected ? theme.brand : "transparent",
-              },
+              styles.tabPill,
+              selected
+                ? {
+                    backgroundColor: theme.inverseBackground,
+                    borderColor: theme.inverseBackground,
+                  }
+                : {
+                    backgroundColor: theme.surfaceRaised,
+                    borderColor: theme.borderDefault,
+                  },
             ]}
           >
-            <Ionicons
-              name={tab.icon}
-              size={variant === "stacked" ? 20 : 15}
-              color={selected ? theme.brand : theme.textSecondary}
-            />
             <ThemedText
-              style={{
-                color: selected ? theme.brand : theme.textSecondary,
-                fontWeight: selected ? "800" : "600",
-                fontSize: variant === "stacked" ? 12 : 13,
-              }}
+              style={TextStyles.labelSmall}
+              themeColor={selected ? "inverseText" : "textSecondary"}
             >
               {tab.label}
             </ThemedText>
@@ -206,7 +190,7 @@ export function PillTabBar({
   );
 }
 
-/** Card list of icon-chip → label → value rows with hairline dividers. */
+/** White card of facts: icon tile, the value, and what it is underneath. */
 export function ListCard({
   items,
 }: {
@@ -216,45 +200,18 @@ export function ListCard({
     value: string;
   }[];
 }) {
-  const styles = useThemedStyles(createStyles);
-  const theme = useTheme();
   if (!items.length) return null;
   return (
-    <View
-      style={[
-        styles.listCard,
-        { borderColor: theme.border, backgroundColor: theme.backgroundElement },
-      ]}
-    >
-      {items.map((item, index) => (
-        <View
-          key={`${item.label}-${index}`}
-          style={[
-            styles.listRow,
-            index > 0 && {
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: theme.border,
-            },
-          ]}
-        >
-          <View
-            style={[styles.listIcon, { backgroundColor: theme.brandSubtle }]}
-          >
-            <Ionicons name={item.icon} size={17} color={theme.brand} />
-          </View>
-          <View style={styles.listCopy}>
-            <ThemedText
-              type="small"
-              themeColor="textSecondary"
-              style={styles.listLabel}
-            >
-              {item.label}
-            </ThemedText>
-            <ThemedText style={styles.listValue}>{item.value}</ThemedText>
-          </View>
-        </View>
+    <RowCard>
+      {items.map((item) => (
+        <DatingRow
+          key={item.label}
+          icon={item.icon}
+          title={item.value}
+          subtitle={item.label}
+        />
       ))}
-    </View>
+    </RowCard>
   );
 }
 
@@ -302,8 +259,8 @@ export function ChoiceChips({
           style={[
             styles.select,
             {
-              backgroundColor: theme.backgroundElement,
-              borderColor: theme.border,
+              backgroundColor: theme.surfaceRaised,
+              borderColor: theme.borderDefault,
             },
           ]}
         >
@@ -380,14 +337,17 @@ export function ChoiceChips({
                 styles.chip,
                 {
                   backgroundColor: active
-                    ? theme.brand
-                    : theme.backgroundElement,
-                  borderColor: active ? theme.brand : theme.border,
+                    ? theme.inverseBackground
+                    : theme.surfaceRaised,
+                  borderColor: active
+                    ? theme.inverseBackground
+                    : theme.borderDefault,
                 },
               ]}
             >
               <ThemedText
-                style={[styles.chipText, active && styles.selectedChipText]}
+                style={TextStyles.labelSmall}
+                themeColor={active ? "inverseText" : "textSecondary"}
               >
                 {choice.label}
               </ThemedText>
@@ -456,8 +416,8 @@ export function SelectField({
         style={[
           styles.select,
           {
-            backgroundColor: theme.backgroundElement,
-            borderColor: theme.border,
+            backgroundColor: theme.surfaceRaised,
+            borderColor: theme.borderDefault,
           },
         ]}
       >
@@ -796,43 +756,6 @@ export function SafetySheet({
   );
 }
 
-export function ToggleRow({
-  label,
-  hint,
-  value,
-  onChange,
-  disabled = false,
-}: {
-  label: string;
-  hint?: string;
-  value: boolean;
-  onChange: (value: boolean) => void;
-  disabled?: boolean;
-}) {
-  const styles = useThemedStyles(createStyles);
-  const theme = useTheme();
-  return (
-    <View style={styles.toggleRow}>
-      <View style={styles.toggleCopy}>
-        <ThemedText style={styles.toggleLabel}>{label}</ThemedText>
-        {hint ? (
-          <ThemedText type="small" themeColor="textSecondary">
-            {hint}
-          </ThemedText>
-        ) : null}
-      </View>
-      <Switch
-        value={value}
-        onValueChange={onChange}
-        disabled={disabled}
-        trackColor={{ false: theme.border, true: theme.brand }}
-        thumbColor={theme.staticWhite}
-        accessibilityLabel={label}
-      />
-    </View>
-  );
-}
-
 export type DatingSection =
   | "home"
   | "matches"
@@ -924,6 +847,7 @@ export function DatingSectionTabs({
 }) {
   const counts = useDatingBadgeCounts();
   const theme = useTheme();
+  const { ref, onContentSizeChange, place } = useSelectedInView(active);
 
   const items: {
     key: DatingSection;
@@ -966,6 +890,8 @@ export function DatingSectionTabs({
   return (
     <View style={datingTabStyles.wrap}>
       <ScrollView
+        ref={ref}
+        onContentSizeChange={onContentSizeChange}
         horizontal
         showsHorizontalScrollIndicator={false}
         style={[datingTabStyles.track, { backgroundColor: theme.selected }]}
@@ -979,6 +905,7 @@ export function DatingSectionTabs({
           return (
             <Pressable
               key={item.key}
+              onLayout={(event) => place(item.key, event.nativeEvent.layout.x)}
               onPress={() => {
                 if (selected) return;
                 haptic.selection();
@@ -1071,27 +998,21 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   headerCopy: { flex: 1 },
   headerTitle: { fontSize: 25, lineHeight: 31 },
   section: { gap: Spacing.three },
-  sectionFramed: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: BorderRadius.xl,
-    padding: Spacing.four,
-  },
-  sectionTitleCompact: { fontSize: 22, lineHeight: 28, fontWeight: "700" },
   field: { gap: Spacing.two },
-  label: { fontSize: 14, fontWeight: "600" },
+  label: { fontSize: 13, fontWeight: "600" },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
   chip: {
     borderWidth: 1,
     borderRadius: BorderRadius.full,
     paddingHorizontal: Spacing.three,
-    paddingVertical: 9,
+    minHeight: 40,
+    justifyContent: "center",
   },
-  chipText: { fontSize: 13, lineHeight: 17 },
   select: {
     borderWidth: 1,
     borderRadius: BorderRadius.md,
     paddingHorizontal: Spacing.three,
-    minHeight: 48,
+    minHeight: 52,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -1130,10 +1051,6 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     paddingVertical: Spacing.three,
   },
   optionText: { fontSize: 15 },
-  selectedChipText: { color: StaticColors.white, fontWeight: "700" },
-  toggleRow: { flexDirection: "row", alignItems: "center", gap: Spacing.three },
-  toggleCopy: { flex: 1, gap: 3 },
-  toggleLabel: { fontSize: 15, fontWeight: "600" },
   matchesGlyph: { width: 34, height: 26 },
   matchesHeartBack: { position: "absolute", left: 0, top: 3, opacity: 0.55 },
   matchesHeartFront: { position: "absolute", right: 0, top: 4 },
@@ -1193,59 +1110,16 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   },
   centerText: { textAlign: "center" },
   tabBar: { flexGrow: 0 },
+  tabPill: {
+    minHeight: 36,
+    justifyContent: "center",
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.three,
+  },
   tabBarContent: {
     flexDirection: "row",
     gap: Spacing.two,
     paddingHorizontal: Spacing.three,
   },
-  tabPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    borderRadius: BorderRadius.full,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    minWidth: 90,
-    flexShrink: 0,
-    justifyContent: "center",
-  },
-  tabStack: {
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 2,
-    minWidth: 82,
-    paddingHorizontal: Spacing.two,
-    paddingTop: Spacing.one,
-    paddingBottom: Spacing.two,
-    borderBottomWidth: 2,
-    flexShrink: 0,
-  },
-  listCard: {
-    borderWidth: 1,
-    borderRadius: BorderRadius.lg,
-    overflow: "hidden",
-  },
-  listRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.three,
-  },
-  listIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  listCopy: { flex: 1, gap: 2 },
-  listLabel: {
-    fontSize: 11,
-    textTransform: "uppercase",
-    letterSpacing: 0.6,
-    fontWeight: "600",
-  },
-  listValue: { fontSize: 15, fontWeight: "700" },
 });
