@@ -1,9 +1,7 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { safeBackOrHome } from '@/core/navigation/safe-back';
 import { Ionicons } from '@expo/vector-icons';
-import { ThemedView } from '@/components/themed-view';
 import { ThemedText } from '@/components/themed-text';
 import { PrimaryButton } from '@/shared/components/primary-button';
 import { DobSelect } from '@/shared/components/dob-select';
@@ -11,8 +9,9 @@ import { useTheme } from '@/hooks/use-theme';
 import { useSession } from '@/core/session/session-provider';
 import { ApiError } from '@/core/api/api-error';
 import { Spacing } from '@/shared/theme/spacing';
-import { toIsoDate } from '@/shared/utils/date-of-birth';
-import { WizardHeader } from '../components/wizard-ui';
+import { ageFrom, toIsoDate } from '@/shared/utils/date-of-birth';
+import { StepQuestion, WizardHeader } from '../components/wizard-ui';
+import { DatingRow, DatingScreen, RowCard } from '../components/dating-kit';
 import { matchmakingError } from '../services/matchmaking-errors';
 import { TextStyles } from '@/shared/theme/text-styles';
 
@@ -31,6 +30,8 @@ export default function DatingDobScreen({ onSaved }: { onSaved: () => void }) {
   const [picked, setPicked] = useState<Date | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const age = picked ? ageFrom(picked) : null;
 
   const save = async () => {
     if (!picked || saving) return;
@@ -53,58 +54,59 @@ export default function DatingDobScreen({ onSaved }: { onSaved: () => void }) {
   };
 
   return (
-    <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
-        <WizardHeader step={0} total={5} title="Basic profile" icon="person"
-          onBack={safeBackOrHome} />
-        <ScrollView contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled">
-          <View style={[styles.iconWrap, { backgroundColor: theme.brandSubtle }]}
-            accessibilityElementsHidden importantForAccessibility="no">
-            <Ionicons name="calendar" size={44} color={theme.brand} />
-          </View>
+    <DatingScreen>
+      <WizardHeader step={0} total={5} onBack={safeBackOrHome} />
+      <ScrollView contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled">
+        <StepQuestion icon="heart-outline" stage="Basic profile"
+          title="When is your birthday?"
+          description="Dating is for members aged 18 or older. People see your age, never your birthday." />
 
-          <ThemedText style={[TextStyles.largeTitle, styles.center]} accessibilityRole="header">When is your birthday?</ThemedText>
-          <ThemedText themeColor="textSecondary" style={styles.center}>
-            Dating is for members aged 18 or older.
+        <View style={styles.field}>
+          <DobSelect value={picked}
+            inputStyle={{ backgroundColor: theme.surfaceRaised }}
+            onChange={(date) => { setPicked(date); if (date) setError(null); }} />
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+            {"Set once — it can't be edited afterwards."}
           </ThemedText>
-
-          <View style={styles.field}>
-            <DobSelect value={picked}
-              onChange={(date) => { setPicked(date); if (date) setError(null); }} />
-            <ThemedText type="small" themeColor="textSecondary">
-              {"Set once — it can't be edited afterwards."}
-            </ThemedText>
-          </View>
-
-          {error ? (
-            <ThemedText style={[styles.error, { color: theme.error }]}
-              accessibilityRole="alert">
-              {error}
-            </ThemedText>
+          {age != null && age >= 18 ? (
+            <View style={styles.age}>
+              <Ionicons name="checkmark" size={18} color={theme.success} />
+              <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
+                {`You'll appear as ${age}`}
+              </ThemedText>
+            </View>
           ) : null}
+        </View>
 
-          <PrimaryButton label="Continue" onPress={() => void save()}
-            loading={saving} disabled={!picked || saving} style={styles.cta} />
-        </ScrollView>
-      </SafeAreaView>
-    </ThemedView>
+        <RowCard>
+          <DatingRow icon="shield-checkmark-outline" title="Separate from your community"
+            subtitle="Your dating profile is only shown to people who are also dating. You can pause or delete it anytime." />
+        </RowCard>
+      </ScrollView>
+
+      <View style={styles.footer}>
+        {error ? (
+          <ThemedText style={TextStyles.caption} themeColor="danger"
+            accessibilityRole="alert">
+            {error}
+          </ThemedText>
+        ) : null}
+        <PrimaryButton label="Continue" onPress={() => void save()}
+          loading={saving} disabled={!picked || saving} />
+      </View>
+    </DatingScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
   content: {
-    flexGrow: 1, alignItems: 'center', justifyContent: 'center',
-    padding: Spacing.four, gap: Spacing.four,
+    paddingHorizontal: Spacing.four, paddingTop: 12,
+    paddingBottom: Spacing.five, gap: Spacing.four,
   },
-  iconWrap: {
-    width: 96, height: 96, borderRadius: 48,
-    alignItems: 'center', justifyContent: 'center',
+  field: { gap: Spacing.two },
+  age: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  footer: {
+    gap: Spacing.two, paddingHorizontal: Spacing.four, paddingVertical: Spacing.three,
   },
-  center: { textAlign: 'center', maxWidth: 330 },
-  field: { alignSelf: 'stretch', gap: Spacing.one },
-  error: { fontSize: 13, textAlign: 'center' },
-  // Full width, like the primary action in the other setup steps.
-  cta: { alignSelf: 'stretch' },
 });

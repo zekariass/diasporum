@@ -1,10 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  View,
-} from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { ThemedText } from "@/components/themed-text";
@@ -24,10 +19,10 @@ import {
 import { matchmakingError } from "../services/matchmaking-errors";
 import { useSession } from "@/core/session/session-provider";
 import { VideoThumbnail } from "./video-thumbnail";
-import { StaticColors, blackAlpha } from '@/constants/theme';
+import { StaticColors, blackAlpha } from "@/constants/theme";
 import { appAlert } from "@/shared/components/alert-host";
 
-const COLUMNS = 3;
+const COLUMNS = 2;
 
 type Cell =
   | { type: "media"; item: MatchmakingProfilePhoto; index: number }
@@ -171,7 +166,10 @@ export function MatchmakingPhotoManager({
         key={item.id}
         style={[
           styles.cell,
-          { borderColor: theme.border, backgroundColor: theme.backgroundElement },
+          {
+            borderColor: theme.borderSubtle,
+            backgroundColor: theme.surfaceRaised,
+          },
         ]}
       >
         {!item.url ? (
@@ -189,13 +187,15 @@ export function MatchmakingPhotoManager({
             source={{ uri: item.url }}
             style={StyleSheet.absoluteFill}
             contentFit="cover"
+            // The tile is wide: keep the top, where faces are.
+            contentPosition="top"
             accessibilityLabel={`Profile photo ${index + 1}`}
           />
         )}
         {item.isPrimary ? (
           <View style={[styles.primaryBadge, { backgroundColor: theme.brand }]}>
             <ThemedText
-              style={[styles.primaryBadgeText, { color: theme.textOnBrand }]}
+              style={[TextStyles.badge, { color: theme.textOnBrand }]}
             >
               Main
             </ThemedText>
@@ -250,7 +250,7 @@ export function MatchmakingPhotoManager({
         style={[
           styles.cell,
           styles.addCell,
-          { borderColor: theme.border, backgroundColor: theme.backgroundElement },
+          { borderColor: theme.borderStrong },
           locked && !active && styles.actionDisabled,
         ]}
       >
@@ -260,10 +260,10 @@ export function MatchmakingPhotoManager({
           <Ionicons
             name={kind === "VIDEO" ? "videocam-outline" : "camera-outline"}
             size={26}
-            color={theme.brand}
+            color={theme.textSecondary}
           />
         )}
-        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+        <ThemedText style={TextStyles.labelSmall} themeColor="textSecondary">
           {active ? "Uploading…" : `Add ${noun}`}
         </ThemedText>
       </Pressable>
@@ -340,13 +340,13 @@ function IconAction({
 
 const styles = StyleSheet.create({
   root: { gap: Spacing.two },
-  grid: { gap: Spacing.two },
-  row: { flexDirection: "row", gap: Spacing.two },
+  grid: { gap: 10 },
+  row: { flexDirection: "row", gap: 10 },
   cell: {
     flex: 1,
-    aspectRatio: 0.75,
+    aspectRatio: 172 / 128,
     borderWidth: 1,
-    borderRadius: BorderRadius.md,
+    borderRadius: 20,
     overflow: "hidden",
   },
   addCell: {
@@ -359,13 +359,12 @@ const styles = StyleSheet.create({
   thumbPending: { alignItems: "center", justifyContent: "center" },
   primaryBadge: {
     position: "absolute",
-    top: 4,
-    left: 4,
-    borderRadius: BorderRadius.sm,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    top: 10,
+    left: 10,
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
-  primaryBadgeText: { fontSize: 10, fontWeight: "700" },
   cellActions: {
     position: "absolute",
     left: 0,

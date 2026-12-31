@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -13,12 +13,13 @@ interface ErrorStateProps {
   message: string;
   onRetry?: () => void;
   retryLabel?: string;
+  style?: StyleProp<ViewStyle>;
 }
 
-export function ErrorState({ message, onRetry, retryLabel = t('common.retry') }: ErrorStateProps) {
+export function ErrorState({ message, onRetry, retryLabel = t('common.retry'), style }: ErrorStateProps) {
   const styles = useThemedStyles(createStyles);
   return (
-    <ThemedView style={styles.container} accessibilityRole="alert" accessibilityLiveRegion="assertive">
+    <ThemedView style={[styles.container, style]} accessibilityRole="alert" accessibilityLiveRegion="assertive">
       <View style={styles.iconWrap}>
         <ThemedText style={styles.icon}>!</ThemedText>
       </View>

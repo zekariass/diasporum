@@ -72,14 +72,14 @@ export const RELIGION_IMPORTANCE: Choice[] = [
 
 export const CHILDREN_PREFERENCES: Choice[] = [
   { value: "ANY", label: "Any" },
-  { value: "YES", label: "Has children" },
-  { value: "NO", label: "No children" },
+  { value: "YES", label: "Yes" },
+  { value: "NO", label: "No" },
 ];
 
 export const WANTS_CHILDREN_PREFERENCES: Choice[] = [
   { value: "ANY", label: "Any" },
-  { value: "YES", label: "Wants children" },
-  { value: "NO", label: "Does not want children" },
+  { value: "YES", label: "Yes" },
+  { value: "NO", label: "No" },
   { value: "UNSURE", label: "Unsure" },
 ];
 

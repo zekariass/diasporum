@@ -323,6 +323,20 @@ describe("Discovery deck", () => {
     expect(screen.getByLabelText("Not for now, show Moon later")).toBeTruthy();
   });
 
+  it("puts pass on the left and like on the right, the way the card swipes", async () => {
+    await mount();
+    await screen.findByLabelText("Like Moon");
+
+    const buttons = screen
+      .getAllByLabelText(/^(Not interested in|Not for now, show|Like) Moon/)
+      .map((button) => button.props.accessibilityLabel);
+    expect(buttons).toEqual([
+      "Not interested in Moon",
+      "Not for now, show Moon later",
+      "Like Moon",
+    ]);
+  });
+
   it("opens the photos and videos of someone whose photos are public", async () => {
     people = [
       person("h1", "Moon", {

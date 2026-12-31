@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
+import {
+  FlatList, Modal, Pressable, StyleSheet, View, type StyleProp, type ViewStyle,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
@@ -31,9 +33,10 @@ function daysIn(year: number, month: number): number {
  * while the selection is incomplete so callers keep the action
  * disabled instead of saving a stale date.
  */
-export function DobSelect({ value, onChange }: {
+export function DobSelect({ value, onChange, inputStyle }: {
   value: Date | null;
   onChange: (date: Date | null) => void;
+  inputStyle?: StyleProp<ViewStyle>;
 }) {
   const theme = useTheme();
   const [open, setOpen] = useState<Field | null>(null);
@@ -77,7 +80,7 @@ export function DobSelect({ value, onChange }: {
       onPress={() => setOpen(field)}
       accessibilityRole="button"
       accessibilityLabel={label}
-      style={[styles.select, { flex, backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
+      style={[styles.select, { flex, backgroundColor: theme.backgroundElement, borderColor: theme.border }, inputStyle]}>
       <ThemedText numberOfLines={1}
         style={[styles.selectText, !selected && { color: theme.textSecondary }]}>
         {selected ?? label}

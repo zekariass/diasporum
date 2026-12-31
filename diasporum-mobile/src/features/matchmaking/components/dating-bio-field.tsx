@@ -13,9 +13,12 @@ export const BIO_LIMIT = 500;
 export function DatingBioField({
   value,
   onChange,
+  label,
 }: {
   value: string | null;
   onChange: (value: string) => void;
+  /** Shown above the field where the page has no question of its own. */
+  label?: string;
 }) {
   const theme = useTheme();
   const { session } = useSession();
@@ -23,10 +26,16 @@ export function DatingBioField({
   const main = session?.profile?.bio?.trim();
   return (
     <View style={styles.field}>
+      {label ? (
+        <ThemedText style={TextStyles.labelSmall}>{label}</ThemedText>
+      ) : null}
       <View
         style={[
           styles.wrap,
-          { backgroundColor: theme.background, borderColor: theme.border },
+          {
+            backgroundColor: theme.surfaceRaised,
+            borderColor: theme.borderDefault,
+          },
         ]}
       >
         <TextInput
@@ -69,7 +78,7 @@ export function DatingBioField({
 
 const styles = StyleSheet.create({
   field: { gap: Spacing.two },
-  wrap: { minHeight: 190, borderWidth: 1, borderRadius: BorderRadius.lg },
-  input: { minHeight: 188, padding: Spacing.three, paddingBottom: 40 },
+  wrap: { minHeight: 160, borderWidth: 1, borderRadius: BorderRadius.md },
+  input: { minHeight: 158, padding: Spacing.three, paddingBottom: 40 },
   counter: { position: "absolute", right: Spacing.three, bottom: Spacing.two },
 });

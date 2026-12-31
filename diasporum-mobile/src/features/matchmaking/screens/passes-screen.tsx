@@ -1,21 +1,19 @@
 /** People passed on in dating, with a way to bring one back. Part of Premium. */
 import React, { useCallback, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { router } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
 import { t } from "@/core/i18n";
 import { useMemberBenefits } from "@/features/billing/hooks/use-member-benefits";
 import { findBenefit } from "@/features/billing/utils/plan-benefits";
 import { useTheme } from "@/hooks/use-theme";
-import { ErrorState } from "@/shared/components/error-state";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
-import { ScreenBar } from "@/shared/components/settings-row";
 import { useToast } from "@/shared/components/social/toast";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
+import { DatingHeader } from "../components/dating-header";
+import { DatingError, DatingScreen, PillButton } from "../components/dating-kit";
 import { DatingAvatar } from "../components/dating-avatar";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { usePagedMatchmaking } from "../hooks/use-paged-matchmaking";
@@ -49,7 +47,7 @@ function PassesList() {
   };
 
   if (page.loading) return <RowSkeleton rows={5} avatarSize={52} label={t("common.loading")} />;
-  if (page.error && page.items.length === 0) return <ErrorState message={page.error} onRetry={page.refresh} />;
+  if (page.error && page.items.length === 0) return <DatingError message={page.error} onRetry={page.refresh} />;
   return (
     <FlatList
       data={page.items}
@@ -62,48 +60,60 @@ function PassesList() {
       ListHeaderComponent={
         page.items.length > 0 ? (
           <View style={styles.intro}>
-            <ThemedText style={TextStyles.secondary} themeColor="textSecondary">{t("datingExtras.passesIntro")}</ThemedText>
+            <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
+              {t("datingExtras.passesIntro")}
+            </ThemedText>
             {error ? (
-              <ThemedText accessibilityRole="alert" style={[TextStyles.caption, { color: theme.danger }]}>{error}</ThemedText>
+              <ThemedText accessibilityRole="alert" style={[TextStyles.caption, { color: theme.danger }]}>
+                {error}
+              </ThemedText>
             ) : null}
           </View>
         ) : undefined
       }
       ListEmptyComponent={
-        <StateView icon="arrow-undo-outline" title={t("datingExtras.passesNone")} body={t("datingExtras.passesNoneBody")} />
+        <StateView
+          icon="arrow-undo-outline"
+          title={t("datingExtras.passesNone")}
+          body={t("datingExtras.passesNoneBody")}
+        />
       }
       ListFooterComponent={page.loadingMore ? <ActivityIndicator style={styles.more} color={theme.brand} /> : undefined}
-      renderItem={({ item }) => (
-        <View style={styles.row}>
-          <DatingAvatar photoUrl={item.photoUrl} avatarKey={item.avatarKey} name={item.displayName} size={52} />
-          <View style={styles.copy}>
-            <ThemedText style={TextStyles.name} numberOfLines={1}>
-              {item.age == null ? item.displayName : `${item.displayName}, ${item.age}`}
-            </ThemedText>
-            {item.city || item.country ? (
-              <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
-                {[item.city, item.country].filter(Boolean).join(", ")}
-              </ThemedText>
-            ) : null}
-          </View>
-          <Pressable
-            onPress={() => void bringBack(item)}
-            disabled={busy !== null}
-            accessibilityRole="button"
-            accessibilityLabel={t("datingExtras.bringBackLabel", { name: item.displayName })}
-            accessibilityState={{ busy: busy === item.userId, disabled: busy !== null }}
-            style={({ pressed }) => [styles.button, { backgroundColor: theme.brandSubtle }, pressed && styles.pressed]}
+      renderItem={({ item, index }) => {
+        const last = index === page.items.length - 1;
+        return (
+          // One white card, built from the rows so the list stays virtualised.
+          <View
+            style={[
+              styles.row,
+              { backgroundColor: theme.surfaceRaised },
+              index === 0 && styles.first,
+              last && styles.last,
+            ]}
           >
-            {busy === item.userId ? (
-              <ActivityIndicator size="small" color={theme.brand} />
-            ) : (
-              <ThemedText style={[TextStyles.labelSmall, { color: theme.textOnBrandSubtle }]}>
-                {t("datingExtras.bringBack")}
+            <DatingAvatar photoUrl={item.photoUrl} avatarKey={item.avatarKey} name={item.displayName} size={AVATAR} />
+            <View style={styles.copy}>
+              <ThemedText style={TextStyles.name} numberOfLines={1}>
+                {item.age == null ? item.displayName : `${item.displayName}, ${item.age}`}
               </ThemedText>
-            )}
-          </Pressable>
-        </View>
-      )}
+              {item.city || item.country ? (
+                <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={2}>
+                  {[item.city, item.country].filter(Boolean).join(", ")}
+                </ThemedText>
+              ) : null}
+            </View>
+            <PillButton
+              label={t("datingExtras.bringBack")}
+              accessibilityLabel={t("datingExtras.bringBackLabel", { name: item.displayName })}
+              loading={busy === item.userId}
+              disabled={busy !== null}
+              onPress={() => void bringBack(item)}
+              style={styles.button}
+            />
+            {last ? null : <View style={[styles.divider, { backgroundColor: theme.borderSubtle }]} />}
+          </View>
+        );
+      }}
     />
   );
 }
@@ -111,47 +121,47 @@ function PassesList() {
 export default function PassesScreen() {
   const plan = useMemberBenefits();
   return (
-    <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
-        <ScreenBar title={t("datingExtras.passes")} />
-        {!plan ? (
-          <RowSkeleton rows={5} avatarSize={52} label={t("common.loading")} />
-        ) : findBenefit(plan.benefits, "MATCHMAKING_SECOND_LOOK") ? (
-          <PassesList />
-        ) : (
-          <StateView
-            icon="diamond-outline"
-            title={t("premium.secondLook")}
-            body={t("premium.secondLookDetail")}
-            actionLabel={t("datingExtras.seePremium")}
-            onAction={() => router.push("/(app)/billing/plans" as never)}
-          />
-        )}
-      </SafeAreaView>
-    </ThemedView>
+    <DatingScreen>
+      <DatingHeader title={t("datingExtras.passes")} />
+      {!plan ? (
+        <RowSkeleton rows={5} avatarSize={52} label={t("common.loading")} />
+      ) : findBenefit(plan.benefits, "MATCHMAKING_SECOND_LOOK") ? (
+        <PassesList />
+      ) : (
+        <StateView
+          icon="diamond-outline"
+          title={t("premium.secondLook")}
+          body={t("premium.secondLookDetail")}
+          actionLabel={t("datingExtras.seePremium")}
+          onAction={() => router.push("/(app)/billing/plans" as never)}
+        />
+      )}
+    </DatingScreen>
   );
 }
 
+const AVATAR = 52;
+
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  content: { paddingBottom: Spacing.five, flexGrow: 1 },
-  intro: { paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, gap: Spacing.two },
+  content: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.five, flexGrow: 1 },
+  intro: { paddingTop: Spacing.two, paddingBottom: Spacing.three, gap: Spacing.two },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.three - 4,
+    gap: 12,
+    padding: Spacing.three - 4,
     paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two + 2,
+  },
+  first: { borderTopLeftRadius: BorderRadius.lg, borderTopRightRadius: BorderRadius.lg },
+  last: { borderBottomLeftRadius: BorderRadius.lg, borderBottomRightRadius: BorderRadius.lg },
+  divider: {
+    position: "absolute",
+    left: Spacing.three + AVATAR + 12,
+    right: 0,
+    bottom: 0,
+    height: StyleSheet.hairlineWidth,
   },
   copy: { flex: 1, minWidth: 0, gap: 2 },
-  button: {
-    minHeight: 44,
-    minWidth: 96,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: Spacing.three,
-    borderRadius: BorderRadius.full,
-  },
-  pressed: { opacity: 0.8 },
+  button: { minWidth: 96 },
   more: { padding: Spacing.three },
 });

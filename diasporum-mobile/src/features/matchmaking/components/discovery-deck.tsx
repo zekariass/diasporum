@@ -1,6 +1,7 @@
 /**
  * Dating discovery as a deck: one big card at a time with the next person
- * peeking behind, and Not interested / Like / Not for now under it.
+ * peeking behind, and Not interested / Not for now / Like under it, so pass and
+ * like sit on the side they swipe to.
  *
  * Swipe right = like, left = pass, up = "Not for now" (put aside, not a pass).
  * The card follows the finger, names the decision it is heading for, and flies
@@ -639,6 +640,13 @@ export function DiscoveryDeck({
           onPress={() => decide(top, "pass")}
         />
         <DeckButton
+          icon="time-outline"
+          label={`Not for now, show ${top.displayName} later`}
+          size={60}
+          disabled={locked}
+          onPress={() => decide(top, "later")}
+        />
+        <DeckButton
           icon="heart"
           brand
           label={`Like ${top.displayName}`}
@@ -646,13 +654,6 @@ export function DiscoveryDeck({
           busy={busy}
           disabled={locked}
           onPress={() => decide(top, "like")}
-        />
-        <DeckButton
-          icon="time-outline"
-          label={`Not for now, show ${top.displayName} later`}
-          size={60}
-          disabled={locked}
-          onPress={() => decide(top, "later")}
         />
       </View>
     </GestureHandlerRootView>
@@ -668,7 +669,7 @@ export function DiscoveryDeckSkeleton() {
         <View style={[styles.shell, styles.skeleton, { backgroundColor: theme.selected }]} />
       </View>
       <View style={styles.actions}>
-        {[60, 76, 60].map((size, index) => (
+        {[60, 60, 76].map((size, index) => (
           <View
             key={index}
             style={{

@@ -11,12 +11,11 @@ import { PremiumTeaser } from "@/features/billing/components/premium-teaser";
 import { useTheme } from "@/hooks/use-theme";
 import { OptionSheet } from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import { SettingsRow } from "@/shared/components/settings-row";
 import { Sheet } from "@/shared/components/sheet";
 import { Toggle } from "@/shared/components/toggle";
-import { Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
+import { DatingGroup, DatingRow, RowCard } from "./dating-kit";
 import { matchmakingError } from "../services/matchmaking-errors";
 import type { ExtraFilters, ExtraFiltersView, MatchmakingReferenceData } from "../types/matchmaking-types";
 
@@ -63,11 +62,7 @@ export function ExtraFiltersSection({ references }: { references: MatchmakingRef
 
   if (!view) return null;
   if (!view.included) {
-    return (
-      <View style={styles.teaser}>
-        <PremiumTeaser title={t("datingExtras.filtersTeaserTitle")} body={t("datingExtras.filtersTeaserBody")} />
-      </View>
-    );
+    return <PremiumTeaser title={t("datingExtras.filtersTeaserTitle")} body={t("datingExtras.filtersTeaserBody")} />;
   }
 
   const { filters } = view;
@@ -98,46 +93,48 @@ export function ExtraFiltersSection({ references }: { references: MatchmakingRef
 
   const range = (min: number, max: number) => t("datingExtras.heightRange", { min, max });
   const list = LISTS.find((l) => l.key === picking);
-  const any = LISTS.some((l) => filters[l.key].length > 0) || filters.minHeightCm != null || filters.maxHeightCm != null;
+  const any =
+    LISTS.some((l) => filters[l.key].length > 0) || filters.minHeightCm != null || filters.maxHeightCm != null;
 
   return (
     <>
-      <ThemedText style={[TextStyles.overline, styles.heading]} themeColor="textSecondary" accessibilityRole="header">
-        {t("datingExtras.filters")}
-      </ThemedText>
-      {error ? (
-        <ThemedText accessibilityRole="alert" style={[TextStyles.caption, styles.pad, { color: theme.danger }]}>
-          {error}
-        </ThemedText>
-      ) : null}
-      {LISTS.map(({ key, icon }) => (
-        <SettingsRow
-          key={key}
-          icon={icon}
-          title={title(key)}
-          value={
-            filters[key].length === 0
-              ? t("datingExtras.any")
-              : t("datingExtras.chosen", { count: filters[key].length })
-          }
-          onPress={() => setPicking(key)}
-        />
-      ))}
-      <SettingsRow
-        icon="resize-outline"
-        title={t("datingExtras.height")}
-        value={
-          filters.minHeightCm == null && filters.maxHeightCm == null
-            ? t("datingExtras.any")
-            : range(filters.minHeightCm ?? MIN_CM, filters.maxHeightCm ?? MAX_CM)
-        }
-        onPress={openHeight}
-      />
-      {any ? (
-        <ThemedText style={[TextStyles.caption, styles.pad]} themeColor="textSecondary">
-          {t("datingExtras.filtersNote")}
-        </ThemedText>
-      ) : null}
+      <DatingGroup title={t("datingExtras.filters")}>
+        {error ? (
+          <ThemedText accessibilityRole="alert" style={[TextStyles.caption, { color: theme.danger }]}>
+            {error}
+          </ThemedText>
+        ) : null}
+        <RowCard>
+          {LISTS.map(({ key, icon }) => (
+            <DatingRow
+              key={key}
+              icon={icon}
+              title={title(key)}
+              value={
+                filters[key].length === 0
+                  ? t("datingExtras.any")
+                  : t("datingExtras.chosen", { count: filters[key].length })
+              }
+              onPress={() => setPicking(key)}
+            />
+          ))}
+          <DatingRow
+            icon="resize-outline"
+            title={t("datingExtras.height")}
+            value={
+              filters.minHeightCm == null && filters.maxHeightCm == null
+                ? t("datingExtras.any")
+                : range(filters.minHeightCm ?? MIN_CM, filters.maxHeightCm ?? MAX_CM)
+            }
+            onPress={openHeight}
+          />
+        </RowCard>
+        {any ? (
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+            {t("datingExtras.filtersNote")}
+          </ThemedText>
+        ) : null}
+      </DatingGroup>
 
       <OptionSheet
         visible={!!list}
@@ -168,7 +165,9 @@ export function ExtraFiltersSection({ references }: { references: MatchmakingRef
         {height.on ? (
           <>
             <ThemedText style={[TextStyles.title, styles.centred]}>{range(height.min, height.max)}</ThemedText>
-            <ThemedText style={TextStyles.caption} themeColor="textSecondary">{t("datingExtras.minHeight")}</ThemedText>
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+              {t("datingExtras.minHeight")}
+            </ThemedText>
             <Slider
               value={height.min}
               minimumValue={MIN_CM}
@@ -180,7 +179,9 @@ export function ExtraFiltersSection({ references }: { references: MatchmakingRef
               thumbTintColor={theme.brand}
               accessibilityLabel={t("datingExtras.minHeight")}
             />
-            <ThemedText style={TextStyles.caption} themeColor="textSecondary">{t("datingExtras.maxHeight")}</ThemedText>
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+              {t("datingExtras.maxHeight")}
+            </ThemedText>
             <Slider
               value={height.max}
               minimumValue={height.min}
@@ -201,9 +202,6 @@ export function ExtraFiltersSection({ references }: { references: MatchmakingRef
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  heading: { paddingHorizontal: Spacing.three, paddingTop: 20, paddingBottom: 4 },
-  pad: { paddingHorizontal: Spacing.three },
-  teaser: { padding: Spacing.three },
   centred: { textAlign: "center" },
   sheetRow: { flexDirection: "row", alignItems: "center", gap: 12 },
 });

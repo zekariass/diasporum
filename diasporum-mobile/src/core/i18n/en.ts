@@ -398,7 +398,7 @@ export const en = {
     seatLimit: "This team is full on its current plan. Ask the owner to make room, then accept again.",
   },
   datingExtras: {
-    group: "PREMIUM",
+    group: "Dating with Premium",
     teaserTitle: "More from dating with Premium",
     teaserBody: "Look again at people you passed on, use more filters and be shown first for a while",
     passes: "People you passed on",
