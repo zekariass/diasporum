@@ -2,6 +2,8 @@ package com.diasporum.backend.messaging.internal.realtime;
 
 import com.diasporum.backend.businessaccounts.BusinessAccountsApi;
 import com.diasporum.backend.messaging.MatchIdentityProvider;
+import com.diasporum.backend.messaging.RealtimeAudienceProvider;
+import java.util.Collections;
 import com.diasporum.backend.social.SocialApi;
 import java.time.Instant;
 import java.util.HashSet;
@@ -30,7 +32,9 @@ import tools.jackson.databind.ObjectMapper;
  * a business participant to every currently-active member), then marks the
  * row published. A regular event goes out as one broadcast to all recipient
  * channels; a dating-chat event is published per recipient, because its
- * payload is pseudonymised for each of them. Failures back off linearly via
+ * payload is pseudonymised for each of them. An aggregate type the dispatcher
+ * does not own (e.g. {@code CHAT_ROOM}) is resolved by the module that
+ * implements {@link RealtimeAudienceProvider} for it. Failures back off linearly via
  * {@code available_at} and are parked after {@code maxAttempts} for ops
  * re-drive (row stays unpublished, never silently dropped).
  */
@@ -48,13 +52,16 @@ public class OutboxDispatcher {
     private final OutboxProperties props;
     private final SocialApi social;
     private final MatchIdentityProvider matchIdentities;
+    private final List<RealtimeAudienceProvider> audiences;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public OutboxDispatcher(JdbcTemplate jdbc,
             org.springframework.transaction.PlatformTransactionManager txm,
             RealtimeGateway realtime, BusinessAccountsApi businesses,
-            OutboxProperties props, SocialApi social, MatchIdentityProvider matchIdentities) {
+            OutboxProperties props, SocialApi social, MatchIdentityProvider matchIdentities,
+            List<RealtimeAudienceProvider> audiences) {
         this.matchIdentities = matchIdentities;
+        this.audiences = List.copyOf(audiences);
         this.social = social;
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txm);
@@ -136,7 +143,10 @@ public class OutboxDispatcher {
             case "NOTIFICATION_CREATED" -> notificationRecipient(e, data);
             default -> "USER".equals(e.aggregateType())
                     ? Set.of(e.aggregateId())
-                    : recipientsFor(e.aggregateId(), e.eventType(), data);
+                    : audienceFor(e.aggregateType())
+                            .map(p -> p.recipients(e.aggregateId(), e.eventType(),
+                                    Collections.unmodifiableMap(data)))
+                            .orElseGet(() -> recipientsFor(e.aggregateId(), e.eventType(), data));
         };
         if (recipients.isEmpty()) {
             // Deleted, stale or no-longer-authorized events are consumed rather
@@ -157,6 +167,15 @@ public class OutboxDispatcher {
                     .sorted().toList(), e.eventType(), data);
         }
         markPublished(e.id());
+    }
+
+    /** Another module's audience for an aggregate type the dispatcher doesn't own. */
+    private java.util.Optional<RealtimeAudienceProvider> audienceFor(String aggregateType) {
+        if (aggregateType == null || "DIRECT_MESSAGE".equals(aggregateType)
+                || "DIRECT_CONVERSATION".equals(aggregateType)) {
+            return java.util.Optional.empty();
+        }
+        return audiences.stream().filter(p -> p.supports(aggregateType)).findFirst();
     }
 
     private boolean isDatingConversation(UUID conversationId) {

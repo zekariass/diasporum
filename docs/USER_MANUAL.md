@@ -177,20 +177,71 @@ Shared posts, events and invites open in the Diasporum app when it’s installed
 
 ## Messages and notifications
 
-Private messages live in **Inbox**. Everything else that happens to you (follows, replies, reactions, tickets) arrives in notifications, and as a push on your phone if you allow it.
+Private messages and group chats live in **Inbox**. Everything else that happens to you (follows, replies, reactions, tickets) arrives in notifications, and as a push on your phone if you allow it.
 
 ### Send and receive messages
 
-1. Open **Inbox** and tap **+** (**New message**), then pick a person. Or tap **Message** on their profile.
+1. Open **Inbox**, tap **+** and choose **New message**, then pick a person. Or tap **Message** on their profile.
 2. Type your message. You can attach a **Photo** or a **Document**.
 
 You see when the other person is typing and whether they’re online.
 
-To find a chat, use **Search conversations**, or filter by **All**, **Unread**, **Social** or **Marketplace** (shop chats). Verified businesses show a badge.
+To find a chat, use **Search conversations**, or filter by **All**, **Unread**, **Groups**, **Social** or **Marketplace** (shop chats). Verified businesses show a badge.
 
 ### Message requests
 
 A message from someone you haven’t talked to arrives as a request. Tap **Accept** to reply, or **Decline**. Who can message you at all is set in Settings → Privacy & safety (see Settings, privacy and safety).
+
+Group invites arrive in the same **Requests** list (see Group chats).
+
+### Group chats
+
+A group is a private chat for up to 50 people. Only its members can see it.
+
+**Start a group**
+
+1. In **Inbox**, tap **+** and choose **New group**.
+2. Pick people. People you follow, your followers and people you’ve messaged appear, and each one shows what will happen:
+   - **Follows you · joins straight away**: they join as soon as you create the group;
+   - **Gets an invite**: they get an invite they can accept or decline;
+   - **Doesn’t take messages from you**: you can’t add them.
+3. Tap **Next**. Give the group a name (up to 60 characters) and, if you like, a description.
+4. Choose the settings. **Members can add people** lets everyone add people under the same rules. **Only admins can send** makes it an announcement group.
+5. Tap **Create group**. You are its first admin.
+
+**In the chat**
+
+- Type **@** to mention someone.
+- Press and hold a message to **Reply** to it or **Report** it. You can **Delete** your own messages; admins can delete anyone’s.
+- Under your latest message, **Seen by** shows who has read it. Tap it to see who hasn’t yet.
+- You see who is typing.
+- People who join later see only the messages sent after they joined.
+
+**Group info**
+
+Tap the group name at the top of the chat.
+
+- **Notifications**: **All messages** sends a push for every message. **Mentions and replies** sends one only when someone @mentions you or replies to you. **Off** sends none; the group still shows unread messages in Inbox, but they don’t add to your unread count.
+- Tap a member to **Message** them or **View profile**.
+- Admins can **Edit** the name and settings, and tap a member to **Make admin**, **Remove as admin** or **Remove from group**.
+- **Add people** is there for admins, and for everyone when **Members can add people** is on.
+- Admins, and whoever sent an invite, can **Cancel invite** for someone who hasn’t joined yet.
+- **Leave group** to stop getting its messages. Someone has to add you again for you to come back. If the last admin leaves, the member who has been there longest becomes admin.
+- **Report group** sends it to the moderators.
+
+**Invites**
+
+An invite arrives in **Inbox → Requests** and as a notification. Open it to see who invited you and who else is in the group, then:
+
+- **Join group** to start chatting;
+- **Decline**; the person who invited you isn’t told, and no one can invite you to that group again for 30 days;
+- **Report and decline** to send the group to the moderators; you won’t get invites from that person again.
+
+Who can add you without asking is set in Settings → Privacy & safety.
+
+**Limits**
+
+Each person can start 10 groups a day, send 50 invites a day and be in up to 200 groups.
 
 ### Notifications
 
@@ -203,6 +254,7 @@ You get notifications for:
 
 - new followers, replies, comments and reactions;
 - messages and message requests;
+- group invites, being added to a group, and group messages and mentions (as set in each group’s Notifications);
 - moderation decisions about your content;
 - subscription renewal reminders;
 - ticket purchases (they open your tickets) and event payouts (they open your sales).
@@ -556,6 +608,7 @@ Choose **System**, **Light** or **Dark**.
 | Allow followers | Let people follow you |
 | Message requests | Let people you don’t know send a request first |
 | Direct messages | Who can message you: **Everyone**, **My communities**, **Mutual follows**, **People I’ve dealt with** or **Nobody** |
+| Group adds | **People I follow can add me to groups without asking**. On by default. Turn it off and everyone sends an invite instead |
 | Show Premium badge | Premium members only. Show or hide the diamond next to your name |
 | Personalised ads | Off by default. Turn on to let ads use your interests. |
 

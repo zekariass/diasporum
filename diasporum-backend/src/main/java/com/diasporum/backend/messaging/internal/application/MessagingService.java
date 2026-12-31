@@ -696,6 +696,37 @@ public class MessagingService {
         return new DmPolicy(direct, requestsAllowed);
     }
 
+    /** {@link com.diasporum.backend.messaging.MessagingApi#dmReach}: personal to personal. */
+    public com.diasporum.backend.messaging.MessagingApi.DmReach dmReach(UUID actor, UUID target) {
+        var policy = dmPolicy(new Endpoint(actor, null), new Endpoint(target, null), actor);
+        return new com.diasporum.backend.messaging.MessagingApi.DmReach(
+                policy.directAllowed(), policy.requestAllowed());
+    }
+
+    /**
+     * {@link com.diasporum.backend.messaging.MessagingApi#recentConversationPartnerIds}:
+     * the other side of each accepted personal-to-personal thread, newest first.
+     */
+    public List<UUID> recentPersonalPartnerIds(UUID userId, int limit) {
+        List<UUID> partners = jdbc.queryForList("SELECT partner FROM ("
+                        + " SELECT CASE WHEN participant_a_id=? THEN participant_b_id"
+                        + "   ELSE participant_a_id END AS partner,"
+                        + "   max(COALESCE(last_message_at,created_at)) AS active_at"
+                        + " FROM direct_conversations"
+                        + " WHERE status='ACCEPTED' AND context_type<>'MATCHMAKING_MATCH'"
+                        + "   AND participant_a_business_account_id IS NULL"
+                        + "   AND participant_b_business_account_id IS NULL"
+                        + "   AND (participant_a_id=? OR participant_b_id=?)"
+                        + " GROUP BY 1) p WHERE partner<>?"
+                        + " ORDER BY active_at DESC NULLS LAST, partner LIMIT ?",
+                UUID.class, userId, userId, userId, userId, Math.max(0, limit));
+        if (partners.isEmpty()) {
+            return partners;
+        }
+        var blocked = social.blockedWith(userId, partners);
+        return partners.stream().filter(p -> !blocked.contains(p)).toList();
+    }
+
     /**
      * A community both belong to counts only if it shares an origin or residence
      * country with each of them: joining an unrelated one, which anyone can,

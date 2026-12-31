@@ -18,6 +18,13 @@ public interface ModerationApi {
     UUID createReport(CreateReportCommand command);
 
     /**
+     * True while {@code reporterUserId} has an OPEN report on the target: lets a caller
+     * that files a report as a side effect of another action skip the duplicate instead
+     * of failing its own transaction with HTTP 409.
+     */
+    boolean hasOpenReport(UUID reporterUserId, String targetType, UUID targetId);
+
+    /**
      * True while the user has an active, unrevoked moderation MUTE/BAN covering
      * {@code scope} ({@code POSTING}, {@code CHAT}, {@code DIRECT_MESSAGES},
      * {@code VOICE}) — either for that scope or {@code ALL} — applied globally

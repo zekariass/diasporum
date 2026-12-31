@@ -28,7 +28,8 @@ public class SettingsController {
     private static final Set<String> PRIVACY_KEYS = Set.of(
             "profileDiscoverable", "showProfileToCommunity", "showCity",
             "showOnlineStatus", "allowFollowers", "allowMessageRequests",
-            "dmPermission", "allowPeopleSuggestions", "allowMatchmakingDiscovery");
+            "dmPermission", "allowPeopleSuggestions", "allowMatchmakingDiscovery",
+            "showPremiumBadge", "allowGroupAddByFollowing");
     private final SettingsService settingsService;
     private final ObjectMapper objectMapper;
     private final Validator validator;

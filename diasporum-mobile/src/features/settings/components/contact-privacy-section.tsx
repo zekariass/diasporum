@@ -1,12 +1,13 @@
 /**
- * Who can follow and message you, and whether your Premium badge shows. Only the privacy settings the server enforces
- * are offered here.
+ * Who can follow and message you, who can add you to group chats, and whether your Premium badge shows. Only the
+ * privacy settings the server enforces are offered here.
  */
 import React, { useEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { ApiError } from "@/core/api/api-error";
+import { FEATURE_FLAGS } from "@/core/config/feature-flags";
 import { t } from "@/core/i18n";
 import { useSession } from "@/core/session/session-provider";
 import { useMemberBenefits } from "@/features/billing/hooks/use-member-benefits";
@@ -85,6 +86,18 @@ export function ContactPrivacySection() {
             onValueChange={(v) => void save({ allowMessageRequests: v })} />
         }
       />
+      {FEATURE_FLAGS.groupChats ? (
+        <SettingsRow
+          icon="people-outline"
+          title={t("groups.privacyGroupAdd")}
+          subtitle={t("groups.privacyGroupAddDetail")}
+          trailing={
+            <Toggle value={privacy?.allowGroupAddByFollowing ?? true} disabled={!privacy}
+              accessibilityLabel={t("groups.privacyGroupAdd")}
+              onValueChange={(v) => void save({ allowGroupAddByFollowing: v })} />
+          }
+        />
+      ) : null}
       {premium ? (
         <>
           <GroupLabel>{t("premium.group")}</GroupLabel>

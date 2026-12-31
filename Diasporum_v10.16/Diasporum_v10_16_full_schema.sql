@@ -489,7 +489,11 @@ CREATE TYPE public.notification_type AS ENUM (
     'TRANSLATION_READY',
     'BILLING_RENEWAL_REMINDER',
     'MATCHMAKING_REVEAL_REQUEST',
-    'MATCHMAKING_REVEAL_ACCEPTED'
+    'MATCHMAKING_REVEAL_ACCEPTED',
+    'GROUP_MESSAGE',
+    'GROUP_MENTION',
+    'GROUP_INVITE',
+    'GROUP_ADDED'
 );
 
 
@@ -586,7 +590,8 @@ CREATE TYPE public.report_target_type AS ENUM (
     'AD_CAMPAIGN',
     'AD_CREATIVE',
     'SPARE_BAG_SENDER_REQUEST',
-    'SPARE_BAG_TRAVELLER_JOURNEY'
+    'SPARE_BAG_TRAVELLER_JOURNEY',
+    'CHAT_ROOM'
 );
 
 
@@ -1307,10 +1312,12 @@ $$;
 CREATE FUNCTION public.enforce_chat_message_restriction() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE v_community uuid;
+DECLARE v_community uuid; v_room_type text;
 BEGIN
-    SELECT community_id INTO v_community FROM chat_rooms WHERE id=NEW.room_id AND is_active=true;
-    IF v_community IS NULL THEN RAISE EXCEPTION 'Chat room is missing or inactive' USING ERRCODE='23514'; END IF;
+    SELECT community_id, room_type INTO v_community, v_room_type
+      FROM chat_rooms WHERE id=NEW.room_id AND is_active=true;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Chat room is missing or inactive' USING ERRCODE='23514'; END IF;
+    IF v_room_type='GROUP' AND NEW.message_type='SYSTEM' THEN RETURN NEW; END IF;
     IF EXISTS (
         SELECT 1 FROM user_mutes m
         WHERE m.user_id=NEW.sender_id AND m.scope IN ('CHAT','ALL')
@@ -4673,7 +4680,7 @@ DECLARE v_target_community uuid; v_actor_role community_role; v_actor_status acc
 BEGIN
     IF NEW.room_id IS NOT NULL THEN
         SELECT community_id INTO v_target_community FROM chat_rooms WHERE id=NEW.room_id AND is_active=true;
-        IF v_target_community IS NULL THEN RAISE EXCEPTION 'Room-specific restriction requires an active chat room' USING ERRCODE='23514'; END IF;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Room-specific restriction requires an active chat room' USING ERRCODE='23514'; END IF;
     ELSE v_target_community:=NEW.community_id; END IF;
     IF NEW.action_type='BAN' AND NEW.scope<>'CHAT' THEN
         RAISE EXCEPTION 'BAN is only supported for chat scope in this model' USING ERRCODE='23514';
@@ -6426,6 +6433,25 @@ CREATE TABLE public.business_saves (
 
 
 --
+-- Name: chat_group_invite_blocks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.chat_group_invite_blocks (
+    user_id uuid NOT NULL,
+    blocked_inviter_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT chat_group_invite_blocks_check CHECK ((user_id <> blocked_inviter_id))
+);
+
+
+--
+-- Name: TABLE chat_group_invite_blocks; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.chat_group_invite_blocks IS 'Recorded by "Report and decline": user_id gets no more group invites from blocked_inviter_id.';
+
+
+--
 -- Name: chat_message_media; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -6464,11 +6490,60 @@ CREATE TABLE public.chat_messages (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     edited_at timestamp with time zone,
     deleted_at timestamp with time zone,
+    system_event jsonb,
     CONSTRAINT chat_messages_body_check CHECK (((body IS NULL) OR (length(body) <= 10000))),
     CONSTRAINT chat_messages_check CHECK (((body IS NOT NULL) OR (message_type = ANY (ARRAY['SYSTEM'::text, 'MEDIA'::text])))),
     CONSTRAINT chat_messages_message_type_check CHECK ((message_type = ANY (ARRAY['TEXT'::text, 'SYSTEM'::text, 'MEDIA'::text]))),
-    CONSTRAINT chat_messages_sequence_no_check CHECK ((sequence_no > 0))
+    CONSTRAINT chat_messages_sequence_no_check CHECK ((sequence_no > 0)),
+    CONSTRAINT ck_chat_messages_system_event CHECK (((system_event IS NULL) OR ((message_type = 'SYSTEM'::text) AND (jsonb_typeof(system_event) = 'object'::text) AND (system_event ? 'kind'::text))))
 );
+
+
+--
+-- Name: COLUMN chat_messages.system_event; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.chat_messages.system_event IS 'SYSTEM messages: {kind, actorId, targetIds} with kind CREATED, ADDED, JOINED, LEFT, REMOVED, RENAMED (+ name), ADMIN_GRANTED, ADMIN_REVOKED or SETTINGS_CHANGED.';
+
+
+--
+-- Name: chat_room_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.chat_room_members (
+    room_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    role text DEFAULT 'MEMBER'::text NOT NULL,
+    status text NOT NULL,
+    invited_by uuid,
+    added_by uuid,
+    visible_from_seq bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    invited_at timestamp with time zone,
+    joined_at timestamp with time zone,
+    left_at timestamp with time zone,
+    responded_at timestamp with time zone,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT chat_room_members_check CHECK (((status <> 'ACTIVE'::text) OR (joined_at IS NOT NULL))),
+    CONSTRAINT chat_room_members_check1 CHECK (((status <> 'INVITED'::text) OR (invited_at IS NOT NULL))),
+    CONSTRAINT chat_room_members_role_check CHECK ((role = ANY (ARRAY['ADMIN'::text, 'MEMBER'::text]))),
+    CONSTRAINT chat_room_members_status_check CHECK ((status = ANY (ARRAY['INVITED'::text, 'ACTIVE'::text, 'LEFT'::text, 'REMOVED'::text, 'DECLINED'::text]))),
+    CONSTRAINT chat_room_members_visible_from_seq_check CHECK ((visible_from_seq >= 0))
+);
+
+
+--
+-- Name: TABLE chat_room_members; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.chat_room_members IS 'Group membership. One row per room and user; a re-add or re-invite reuses it. ACTIVE and INVITED rows count towards the 50-person limit, which is checked under a row lock on the room.';
+
+
+--
+-- Name: COLUMN chat_room_members.visible_from_seq; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.chat_room_members.visible_from_seq IS 'The room''s last_message_seq when the member became ACTIVE (0 for the creator): earlier messages stay hidden from them.';
 
 
 --
@@ -6483,8 +6558,17 @@ CREATE TABLE public.chat_room_user_state (
     notifications_muted_until timestamp with time zone,
     joined_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT chat_room_user_state_last_read_seq_check CHECK ((last_read_seq >= 0))
+    notification_level text DEFAULT 'ALL'::text NOT NULL,
+    CONSTRAINT chat_room_user_state_last_read_seq_check CHECK ((last_read_seq >= 0)),
+    CONSTRAINT chat_room_user_state_notification_level_check CHECK ((notification_level = ANY (ARRAY['ALL'::text, 'MENTIONS'::text, 'OFF'::text])))
 );
+
+
+--
+-- Name: COLUMN chat_room_user_state.notification_level; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.chat_room_user_state.notification_level IS 'ALL: push for every message from others; MENTIONS: only @mentions and replies to you; OFF: no pushes (unread counts still show).';
 
 
 --
@@ -6493,7 +6577,7 @@ CREATE TABLE public.chat_room_user_state (
 
 CREATE TABLE public.chat_rooms (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    community_id uuid NOT NULL,
+    community_id uuid,
     name text DEFAULT 'General Chat'::text NOT NULL,
     room_type text DEFAULT 'GENERAL'::text NOT NULL,
     description text,
@@ -6501,9 +6585,36 @@ CREATE TABLE public.chat_rooms (
     last_message_seq bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid,
+    members_can_add boolean DEFAULT true NOT NULL,
+    admins_only_send boolean DEFAULT false NOT NULL,
     CONSTRAINT chat_rooms_last_message_seq_check CHECK ((last_message_seq >= 0)),
-    CONSTRAINT chat_rooms_room_type_check CHECK ((room_type = ANY (ARRAY['GENERAL'::text, 'ANNOUNCEMENTS'::text])))
+    CONSTRAINT chat_rooms_room_type_check CHECK ((room_type = ANY (ARRAY['GENERAL'::text, 'ANNOUNCEMENTS'::text, 'GROUP'::text]))),
+    CONSTRAINT ck_chat_rooms_group_description CHECK (((room_type <> 'GROUP'::text) OR (description IS NULL) OR (char_length(description) <= 300))),
+    CONSTRAINT ck_chat_rooms_group_name CHECK (((room_type <> 'GROUP'::text) OR (((char_length(name) >= 1) AND (char_length(name) <= 60)) AND (btrim(name) <> ''::text)))),
+    CONSTRAINT ck_chat_rooms_group_without_community CHECK (((room_type = 'GROUP'::text) = (community_id IS NULL)))
 );
+
+
+--
+-- Name: COLUMN chat_rooms.created_by; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.chat_rooms.created_by IS 'GROUP rooms: the member who created the group (NULL for community rooms and erased creators).';
+
+
+--
+-- Name: COLUMN chat_rooms.members_can_add; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.chat_rooms.members_can_add IS 'GROUP rooms: whether members who are not admins may add people (their adds follow the same addMode rules).';
+
+
+--
+-- Name: COLUMN chat_rooms.admins_only_send; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.chat_rooms.admins_only_send IS 'GROUP rooms: only admins may send messages.';
 
 
 --
@@ -12922,8 +13033,16 @@ CREATE TABLE public.user_privacy_settings (
     allow_matchmaking_discovery boolean DEFAULT false NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     show_premium_badge boolean DEFAULT true NOT NULL,
+    allow_group_add_by_following boolean DEFAULT true NOT NULL,
     CONSTRAINT user_privacy_settings_dm_permission_check CHECK ((dm_permission = ANY (ARRAY['NONE'::text, 'MUTUAL_FOLLOWERS'::text, 'COMMUNITY_MEMBERS'::text, 'INTERACTED_USERS'::text, 'EVERYONE'::text])))
 );
+
+
+--
+-- Name: COLUMN user_privacy_settings.allow_group_add_by_following; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.user_privacy_settings.allow_group_add_by_following IS 'People this user follows can add them to a group straight away. Off: they get an invite instead.';
 
 
 --
@@ -14120,6 +14239,14 @@ ALTER TABLE ONLY public.business_saves
 
 
 --
+-- Name: chat_group_invite_blocks chat_group_invite_blocks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_group_invite_blocks
+    ADD CONSTRAINT chat_group_invite_blocks_pkey PRIMARY KEY (user_id, blocked_inviter_id);
+
+
+--
 -- Name: chat_message_media chat_message_media_message_id_sort_order_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -14157,6 +14284,14 @@ ALTER TABLE ONLY public.chat_messages
 
 ALTER TABLE ONLY public.chat_messages
     ADD CONSTRAINT chat_messages_room_id_sequence_no_key UNIQUE (room_id, sequence_no);
+
+
+--
+-- Name: chat_room_members chat_room_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_room_members
+    ADD CONSTRAINT chat_room_members_pkey PRIMARY KEY (room_id, user_id);
 
 
 --
@@ -18246,10 +18381,45 @@ CREATE INDEX ix_chat_messages_room_created ON public.chat_messages USING btree (
 
 
 --
+-- Name: ix_chat_messages_room_sender_seq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_chat_messages_room_sender_seq ON public.chat_messages USING btree (room_id, sender_id, sequence_no DESC);
+
+
+--
+-- Name: ix_chat_messages_sender_time; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_chat_messages_sender_time ON public.chat_messages USING btree (sender_id, created_at DESC);
+
+
+--
+-- Name: ix_chat_room_members_inviter; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_chat_room_members_inviter ON public.chat_room_members USING btree (invited_by, invited_at DESC) WHERE (invited_by IS NOT NULL);
+
+
+--
+-- Name: ix_chat_room_members_user; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_chat_room_members_user ON public.chat_room_members USING btree (user_id, status);
+
+
+--
 -- Name: ix_chat_room_user_state_user; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX ix_chat_room_user_state_user ON public.chat_room_user_state USING btree (user_id, room_id);
+
+
+--
+-- Name: ix_chat_rooms_group_creator; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_chat_rooms_group_creator ON public.chat_rooms USING btree (created_by, created_at DESC) WHERE (room_type = 'GROUP'::text);
 
 
 --
@@ -22761,6 +22931,13 @@ CREATE TRIGGER trg_chat_message_reply_integrity BEFORE INSERT OR UPDATE OF room_
 
 
 --
+-- Name: chat_room_members trg_chat_room_members_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_chat_room_members_updated_at BEFORE UPDATE ON public.chat_room_members FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
 -- Name: chat_room_user_state trg_chat_room_read_cursor; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -24947,6 +25124,22 @@ ALTER TABLE ONLY public.business_saves
 
 
 --
+-- Name: chat_group_invite_blocks chat_group_invite_blocks_blocked_inviter_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_group_invite_blocks
+    ADD CONSTRAINT chat_group_invite_blocks_blocked_inviter_id_fkey FOREIGN KEY (blocked_inviter_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: chat_group_invite_blocks chat_group_invite_blocks_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_group_invite_blocks
+    ADD CONSTRAINT chat_group_invite_blocks_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
 -- Name: chat_message_media chat_message_media_media_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -25003,6 +25196,38 @@ ALTER TABLE ONLY public.chat_messages
 
 
 --
+-- Name: chat_room_members chat_room_members_added_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_room_members
+    ADD CONSTRAINT chat_room_members_added_by_fkey FOREIGN KEY (added_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: chat_room_members chat_room_members_invited_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_room_members
+    ADD CONSTRAINT chat_room_members_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: chat_room_members chat_room_members_room_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_room_members
+    ADD CONSTRAINT chat_room_members_room_id_fkey FOREIGN KEY (room_id) REFERENCES public.chat_rooms(id) ON DELETE CASCADE;
+
+
+--
+-- Name: chat_room_members chat_room_members_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_room_members
+    ADD CONSTRAINT chat_room_members_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
 -- Name: chat_room_user_state chat_room_user_state_room_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -25024,6 +25249,14 @@ ALTER TABLE ONLY public.chat_room_user_state
 
 ALTER TABLE ONLY public.chat_rooms
     ADD CONSTRAINT chat_rooms_community_id_fkey FOREIGN KEY (community_id) REFERENCES public.communities(id) ON DELETE CASCADE;
+
+
+--
+-- Name: chat_rooms chat_rooms_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_rooms
+    ADD CONSTRAINT chat_rooms_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
 
 
 --

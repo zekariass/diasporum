@@ -107,11 +107,34 @@ class IdentityApiAndSettingsTest {
         assertEquals("INTERACTED_USERS", p.dmPermission());
         var up = settings.updatePrivacySettings(id,
                 new com.diasporum.backend.identity.internal.api.rest.UpdatePrivacySettingsRequest(
-                        false, null, null, null, null, null, "NONE", null, null, false));
+                        false, null, null, null, null, null, "NONE", null, null, false, null));
         assertEquals(false, up.profileDiscoverable());
         assertEquals("NONE", up.dmPermission());
         assertEquals(true, p.showPremiumBadge());
         assertEquals(false, up.showPremiumBadge());
+        assertEquals(true, p.allowGroupAddByFollowing());
+        assertEquals(true, up.allowGroupAddByFollowing());
+    }
+
+    @Test
+    void groupAddPrivacyRoundTripsOverHttp() throws Exception {
+        UUID id = user("sub-group-add");
+        var auth = authentication(new UsernamePasswordAuthenticationToken(new DiasporumUserPrincipal(
+                id, UUID.randomUUID(), "test@test.com", List.of()), null, List.of()));
+        mvc.perform(get("/api/v1/me/privacy-settings").with(auth))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.allowGroupAddByFollowing").value(true));
+        mvc.perform(patch("/api/v1/me/privacy-settings").with(auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"allowGroupAddByFollowing\":false,\"showPremiumBadge\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.allowGroupAddByFollowing").value(false))
+                .andExpect(jsonPath("$.showPremiumBadge").value(false));
+        assertEquals(Boolean.FALSE, jdbc.queryForObject("SELECT allow_group_add_by_following"
+                + " FROM user_privacy_settings WHERE user_id=?", Boolean.class, id));
+        mvc.perform(get("/api/v1/me/privacy-settings").with(auth))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.allowGroupAddByFollowing").value(false));
     }
 
     @Test
