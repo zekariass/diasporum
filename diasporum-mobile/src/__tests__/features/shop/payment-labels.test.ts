@@ -58,6 +58,7 @@ describe("payment labels", () => {
     expect(checkoutIssueMessage("Already a sentence.")).toBe("Already a sentence.");
     expect(checkoutErrorMessage("INVALID_PHONE", "fallback")).toMatch(/international format/);
     expect(checkoutErrorMessage("OUT_OF_STOCK:Jacket", "fallback")).toBe("“Jacket” is out of stock.");
+    expect(checkoutErrorMessage("DISCOUNT_ALREADY_USED", "fallback")).toMatch(/awaiting payment/);
     expect(checkoutErrorMessage("SOMETHING_UNKNOWN", "fallback")).toBe("fallback");
     expect(checkoutErrorMessage(undefined, "fallback")).toBe("fallback");
   });

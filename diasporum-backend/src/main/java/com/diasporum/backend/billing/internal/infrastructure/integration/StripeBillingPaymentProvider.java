@@ -251,7 +251,7 @@ public class StripeBillingPaymentProvider implements PaymentProvider {
             return new RefundResult(!"FAILED".equals(status), str(refund.get("id")), status,
                     str(refund.get("failure_reason")));
         } catch (StripeApiException e) {
-            return StripeErrors.uncertain(e.status())
+            return StripeErrors.uncertain(e.status(), e.body())
                     ? new RefundResult(true, null, "PENDING", StripeErrors.UNCERTAIN)
                     : new RefundResult(false, null, "FAILED", StripeErrors.failureCode(e.status(), e.body()));
         } catch (ResponseStatusException e) {

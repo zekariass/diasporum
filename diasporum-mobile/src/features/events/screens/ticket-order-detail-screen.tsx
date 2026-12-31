@@ -28,6 +28,7 @@ import { TextStyles } from "@/shared/theme/text-styles";
 import { formatAmount } from "@/features/billing/utils/billing-format";
 import { createEventApi } from "../services/event-api";
 import { useTicketApi } from "../hooks/use-ticket-api";
+import { handOffTicketCheckout } from "../hooks/use-ticket-hold";
 import { useCountdown } from "../hooks/use-countdown";
 import { EventsHeader } from "../components/events-header";
 import {
@@ -150,14 +151,8 @@ export default function TicketOrderDetailScreen() {
           void load();
           return;
         }
-        const params = new URLSearchParams({
-          eventId: held.eventId,
-          expiresAt: held.expiresAt,
-          ticketTypeId: held.ticketTypeId,
-          quantity: String(held.quantity),
-          orderId: order.id,
-        });
-        router.push(`/(app)/events/checkout/${held.id}?${params.toString()}` as never);
+        // The hold goes to checkout in memory; the route carries ids only.
+        router.push(handOffTicketCheckout(held, order.id) as never);
       } catch (e) {
         setActionError(friendlyTicketMessage(e, "Couldn't reopen your order. Please try again."));
       }

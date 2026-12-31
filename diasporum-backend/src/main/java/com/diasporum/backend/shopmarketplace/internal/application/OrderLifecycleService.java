@@ -87,8 +87,17 @@ public class OrderLifecycleService {
     /** Disputed amounts the provider took from the platform balance (DISPUTE_OPENED). */
     static final String DISPUTE_LOSSES = "PLATFORM.DISPUTE_LOSSES";
     /** Seller share of a seller order's chargebacks that is held or charged (reduces what is paid out). */
-    private static final String CHARGEBACK_SHARE_SQL = "COALESCE((SELECT sum(ca.seller_share_minor) FROM "
+    static final String CHARGEBACK_SHARE_SQL = "COALESCE((SELECT sum(ca.seller_share_minor) FROM "
             + "marketplace_chargeback_allocations ca WHERE ca.seller_order_id=so.id AND ca.status IN ('HELD','CHARGED')),0)";
+    /** Seller share of seller order {@code so}'s refunds that are booked (reduces what is paid out). */
+    static final String REFUND_SHARE_SQL = "COALESCE((SELECT sum(r.seller_share_minor) FROM marketplace_refunds r "
+            + "WHERE r.seller_order_id=so.id AND r.status IN ('REQUESTED','PENDING','SUCCEEDED')),0)";
+    /**
+     * Failure codes of a transfer attempt whose outcome is unknown: the provider may have executed it
+     * (PROVIDER_UNCERTAIN covers timeouts, 409/429/5xx and Stripe's idempotency_error), or an earlier
+     * attempt may have (AMOUNT_CHANGED_AFTER_ATTEMPT). Any other failure code is a definite rejection.
+     */
+    private static final Set<String> UNKNOWN_OUTCOME = Set.of(StripeErrors.UNCERTAIN, "AMOUNT_CHANGED_AFTER_ATTEMPT");
     private static final Set<String> SETTLED = Set.of("SUCCEEDED", "PARTIALLY_REFUNDED", "REFUNDED");
     /** Seller-order states in which nothing has been dispatched yet. */
     private static final Set<String> NOT_YET_SHIPPED = Set.of("PLACED", "ACCEPTED", "PROCESSING");
@@ -405,9 +414,10 @@ public class OrderLifecycleService {
 
     private void redeemDiscounts(UUID orderId, UUID sessionId) {
         UUID userId = jdbc.queryForObject("SELECT customer_user_id FROM orders WHERE id=?", UUID.class, orderId);
-        for (Object[] row : jdbc.query("SELECT DISTINCT ci.attributes_snapshot->>'code' AS code,ci.shop_id,"
+        // Codes are stored upper-case; quotes made before codes were normalised may hold the typed form.
+        for (Object[] row : jdbc.query("SELECT upper(btrim(ci.attributes_snapshot->>'code')) AS code,ci.shop_id,"
                 + "sum(ci.discount_amount_minor) FROM checkout_items ci WHERE ci.checkout_session_id=? "
-                + "AND ci.attributes_snapshot->>'code'<>'' GROUP BY 1,2", (rs, i) -> new Object[] {rs.getString(1),
+                + "AND btrim(ci.attributes_snapshot->>'code')<>'' GROUP BY 1,2", (rs, i) -> new Object[] {rs.getString(1),
                         rs.getObject(2, UUID.class), rs.getLong(3)}, sessionId)) {
             UUID codeId = jdbc.query("SELECT id FROM discount_codes WHERE shop_id=? AND code=?",
                     rs -> rs.next() ? rs.getObject(1, UUID.class) : null, row[1], row[0]);
@@ -1156,10 +1166,22 @@ public class OrderLifecycleService {
     }
 
     /**
-     * Reduces/cancels an unsent transfer, or reverses the seller share from a sent one.
+     * A transfer without a provider id that was already attempted under its current key and not
+     * definitely rejected: the provider may have executed it (the answer was lost, a 5xx, an
+     * idempotency_error). Until a resend under the same key says what happened it counts as sent.
+     */
+    private static boolean mayHaveBeenSent(String status, int attempts, String failureCode) {
+        return attempts > 0 && !("FAILED".equals(status) && failureCode != null
+                && !UNKNOWN_OUTCOME.contains(failureCode));
+    }
+
+    /**
+     * Reduces/cancels an unsent transfer, or reverses the seller share from a sent one. A transfer
+     * whose attempt may have been executed is left alone: its seller share stays owed by the seller.
+     * Earnings still waiting for finance on the manual rail are reduced like an unsent transfer.
      *
      * @param ref ledger key suffix of the reversal ({@code reversal-<ref>})
-     * @param cause reservation-release cause for a reduced unsent transfer
+     * @param cause reservation-release cause for a reduced unsent transfer or manual payout
      * @param label human description ("refund …", "chargeback …")
      * @param maxReversal most that may be reversed from a sent transfer (a lost chargeback reverses only
      *     what netting has not already recovered)
@@ -1171,18 +1193,33 @@ public class OrderLifecycleService {
             UUID sellerOrderId, UUID paymentId, UUID sellerId, UUID orderId, String currency, long sellerShare,
             long maxReversal) {
         Object[] transfer = jdbc.query("SELECT id,transfer_amount_minor,reversed_amount_minor,provider_transfer_id,status,"
-                + "adjustment_amount_minor,ledger_reserved FROM seller_transfers WHERE seller_order_id=? AND payment_id=? "
-                + "FOR UPDATE", rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getLong(2), rs.getLong(3),
-                        rs.getString(4), rs.getString(5), rs.getLong(6), rs.getBoolean(7)} : null, sellerOrderId, paymentId);
+                + "adjustment_amount_minor,ledger_reserved,attempt_count,failure_code FROM seller_transfers "
+                + "WHERE seller_order_id=? AND payment_id=? FOR UPDATE", rs -> rs.next() ? new Object[] {
+                        rs.getObject(1, UUID.class), rs.getLong(2), rs.getLong(3), rs.getString(4), rs.getString(5),
+                        rs.getLong(6), rs.getBoolean(7), rs.getInt(8), rs.getString(9)} : null, sellerOrderId, paymentId);
         String reversalStatus = "NOT_REQUIRED";
         long reversalAmount = 0;
+        if ((transfer == null || "CANCELLED".equals(transfer[4])) && sellerShare > 0) {
+            // No live transfer (one seller order never has both): the earnings may be waiting for finance.
+            reduceAwaitingManualPayout(sellerOrderId, cause, sellerId, currency, sellerShare);
+        }
         if (transfer != null && sellerShare > 0) {
             UUID transferId = (UUID) transfer[0];
             long transferAmount = (Long) transfer[1];
             long reversed = (Long) transfer[2];
             String providerTransferId = (String) transfer[3];
             String status = (String) transfer[4];
-            if (providerTransferId == null && Set.of("PENDING", "FAILED").contains(status)) {
+            if (providerTransferId == null && Set.of("PENDING", "FAILED").contains(status)
+                    && mayHaveBeenSent(status, (Integer) transfer[7], (String) transfer[8])) {
+                // The provider may already have made this transfer, so it is never re-amounted: the retry must
+                // resend the very same request under the same key (a different amount is refused as an
+                // idempotency_error; a new key could pay twice). The seller share already left SELLER.PAYABLE
+                // (the refund, or the chargeback hold), so it stays the seller's receivable, netted from later
+                // payouts. FAILED lists it for admins, like a reversal that could not be made.
+                log.warn("Transfer {} outcome unknown; {} of {} stays a receivable of seller {}", transferId,
+                        sellerShare, label, sellerId);
+                reversalStatus = "FAILED";
+            } else if (providerTransferId == null && Set.of("PENDING", "FAILED").contains(status)) {
                 long newAmount = Math.max(0, transferAmount - sellerShare);
                 long adjustment = (Long) transfer[5] + (transferAmount - newAmount);
                 jdbc.update("UPDATE seller_transfers SET transfer_amount_minor=?,adjustment_amount_minor=?,"
@@ -1210,6 +1247,38 @@ public class OrderLifecycleService {
             }
         }
         return new Reversal(reversalStatus, reversalAmount);
+    }
+
+    /**
+     * Manual rail: a seller order's earnings waiting for finance (AWAITING_MANUAL_PAYMENT) are treated
+     * like an unsent transfer. The payout drops by the seller share, or is cancelled when nothing is left,
+     * and that part of its reservation goes back to SELLER.PAYABLE (where the refund or chargeback hold
+     * took the share from), so finance can only pay what is still due. A payout already marked paid is
+     * not touched: the share is then the seller's receivable, netted from later payouts.
+     */
+    private void reduceAwaitingManualPayout(UUID sellerOrderId, String cause, UUID sellerId, String currency,
+            long sellerShare) {
+        Object[] payout = jdbc.query("SELECT id,amount_minor FROM marketplace_payouts WHERE idempotency_key=? "
+                + "AND payout_type='SELLER_ORDER' AND status='AWAITING_MANUAL_PAYMENT' FOR UPDATE",
+                rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getLong(2)} : null,
+                "seller-order:" + sellerOrderId);
+        if (payout == null) {
+            return;
+        }
+        UUID payoutId = (UUID) payout[0];
+        long amount = (Long) payout[1];
+        long newAmount = Math.max(0, amount - sellerShare);
+        if (newAmount == 0) {
+            jdbc.update("UPDATE marketplace_payouts SET status='CANCELLED',updated_at=now() WHERE id=?", payoutId);
+        } else {
+            jdbc.update("UPDATE marketplace_payouts SET amount_minor=?,updated_at=now() WHERE id=?", newAmount, payoutId);
+            jdbc.update("UPDATE marketplace_payout_items SET amount_minor=? WHERE payout_id=? AND seller_order_id=?",
+                    newAmount, payoutId, sellerOrderId);
+        }
+        ledger.postForPayout("PAYOUT_RESERVATION_RELEASE", "unreserve-payout-" + payoutId + "-" + cause, payoutId,
+                currency, "Reservation released (" + cause + ")",
+                List.of(Entry.seller(LedgerService.SELLER_RESERVED, "DEBIT", sellerId, amount - newAmount),
+                        Entry.seller(LedgerService.SELLER_PAYABLE, "CREDIT", sellerId, amount - newAmount)));
     }
 
     /** Outcome of reversing a seller share from a sent transfer; {@code amount} is what was sent. */
@@ -1730,12 +1799,13 @@ public class OrderLifecycleService {
 
     /**
      * Dispatches queued seller transfers. Rows are claimed with SKIP LOCKED (safe across
-     * instances). Each transfer is re-validated against its seller order first: a cancelled or
-     * fully refunded order is never paid, and refunds since queueing reduce the amount.
+     * instances). Each transfer not yet attempted is re-validated against its seller order first: a
+     * cancelled or fully refunded order is never paid, and refunds since queueing reduce the amount.
      *
      * <p>Failures are classified: a definite provider rejection stays FAILED for review; an
-     * uncertain outcome (timeout, 5xx) is retried with the <em>same</em> idempotency key inside
-     * the provider's key-retention window, so it can never transfer twice.
+     * uncertain outcome (timeout, 409/429/5xx, idempotency_error) is retried unchanged with the
+     * <em>same</em> idempotency key inside the provider's key-retention window, so it can never
+     * transfer twice.
      */
     public int processPendingTransfers() {
         // A transfer waits while its seller order has a chargeback hold (decided on win/loss), while
@@ -1794,7 +1864,14 @@ public class OrderLifecycleService {
         String currency = (String) t[1];
         boolean reserved = (Boolean) t[15];
         long due = Math.max(0, (Long) t[10] - (Long) t[13]);
-        if ("CANCELLED".equals(t[8]) || "REFUNDED".equals(t[9]) || due == 0) {
+        // A transfer already attempted under this key (its outcome is unknown: it is only picked up again as
+        // FAILED / PROVIDER_UNCERTAIN) may have been executed by the provider. It is resent exactly as it was,
+        // never re-amounted (the provider refuses a key reused with other parameters, and a new key could pay
+        // twice) and never cancelled here (that would release money that may already be gone). Whatever the
+        // seller order lost since (a refund, a lost chargeback) already left SELLER.PAYABLE and stays the
+        // seller's receivable (applySellerShareToTransfer), netted from later payouts.
+        boolean attempted = attempts > 0;
+        if (!attempted && ("CANCELLED".equals(t[8]) || "REFUNDED".equals(t[9]) || due == 0)) {
             jdbc.update("UPDATE seller_transfers SET status='CANCELLED',cancelled_at=now(),updated_at=now() WHERE id=?",
                     transferId);
             if (reserved && amount > 0) {
@@ -1802,14 +1879,7 @@ public class OrderLifecycleService {
             }
             return;
         }
-        if (due < amount) {
-            if (attempts > 0) {
-                // An earlier attempt may have reached the provider with the old amount; never re-send a
-                // different amount under the same key. Leave for review (money stays reserved).
-                jdbc.update("UPDATE seller_transfers SET status='FAILED',failure_code='AMOUNT_CHANGED_AFTER_ATTEMPT',"
-                        + "updated_at=now() WHERE id=?", transferId);
-                return;
-            }
+        if (!attempted && due < amount) {
             jdbc.update("UPDATE seller_transfers SET transfer_amount_minor=?,adjustment_amount_minor=?,updated_at=now() "
                     + "WHERE id=?", due, (Long) t[14] + (amount - due), transferId);
             if (reserved) {
@@ -1889,22 +1959,29 @@ public class OrderLifecycleService {
     /**
      * Admin re-queue of a transfer that failed DEFINITELY (provider rejected it; nothing moved).
      * Re-reserves the amount and bumps the idempotency generation so the provider does not replay
-     * the cached rejection. Uncertain failures are never re-queued this way: they retry with the
-     * same key automatically.
+     * the cached rejection.
+     *
+     * <p>A transfer whose earlier attempt may have succeeded is refused (TRANSFER_NOT_REQUEUEABLE),
+     * never re-queued: a new key generation would be a second, independent transfer. That is any
+     * uncertain outcome (PROVIDER_UNCERTAIN, which includes Stripe's idempotency_error;
+     * AMOUNT_CHANGED_AFTER_ATTEMPT) and any transfer whose money is still reserved, since only a
+     * definite rejection releases the reservation. Those are resolved by the same-key retry only.
      */
     @Transactional
     public void requeueFailedTransfer(UUID transferId) {
         Object[] t = jdbc.query("SELECT st.status,st.failure_code,st.provider_transfer_id,st.transfer_amount_minor,"
-                + "st.currency_code::text,so.id,so.seller_id,so.order_id,st.payment_id,st.idempotency_generation "
-                + "FROM seller_transfers st JOIN seller_orders so ON so.id=st.seller_order_id WHERE st.id=? FOR UPDATE OF st",
+                + "st.currency_code::text,so.id,so.seller_id,so.order_id,st.payment_id,st.idempotency_generation,"
+                + "st.ledger_reserved FROM seller_transfers st JOIN seller_orders so ON so.id=st.seller_order_id "
+                + "WHERE st.id=? FOR UPDATE OF st",
                 rs -> rs.next() ? new Object[] {rs.getString(1), rs.getString(2), rs.getString(3), rs.getLong(4),
                         rs.getString(5).trim(), rs.getObject(6, UUID.class), rs.getObject(7, UUID.class),
-                        rs.getObject(8, UUID.class), rs.getObject(9, UUID.class), rs.getInt(10)} : null, transferId);
+                        rs.getObject(8, UUID.class), rs.getObject(9, UUID.class), rs.getInt(10), rs.getBoolean(11)}
+                        : null, transferId);
         if (t == null) {
             throw notFound("TRANSFER_NOT_FOUND");
         }
-        if (!"FAILED".equals(t[0]) || t[2] != null || "PROVIDER_UNCERTAIN".equals(t[1])
-                || "AMOUNT_CHANGED_AFTER_ATTEMPT".equals(t[1])) {
+        if (!"FAILED".equals(t[0]) || t[2] != null || t[1] == null || UNKNOWN_OUTCOME.contains((String) t[1])
+                || (Boolean) t[10]) {
             throw conflict("TRANSFER_NOT_REQUEUEABLE");
         }
         int generation = (Integer) t[9] + 1;

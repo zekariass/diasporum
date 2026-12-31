@@ -9,18 +9,27 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import TicketCheckoutScreen from "@/features/events/screens/ticket-checkout-screen";
 import type { TicketOrder } from "@/features/events/types/ticket-types";
+import { handOffTicketCheckout } from "@/features/events/hooks/use-ticket-hold";
+import { handedOffPaymentPage, resetPaymentPagesForTests } from "@/shared/payments/payment-page-handoff";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true) };
 const mockClient = { get: jest.fn(), post: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 const mockPay = jest.fn();
 let mockStripe: "ready" | "no-key" | "no-native-module" = "ready";
+// The route carries ids (and an editable promo prefill) only; the hold comes from the server.
 const defaultParams = {
   reservationId: "res-1",
   eventId: "event-1",
-  expiresAt: "2099-01-01T00:00:00Z",
-  ticketTypeId: "type-1",
-  quantity: "2",
   promo: "EARLY",
+};
+/** The hold as the server returned it (reserve / resume), handed to checkout by the event page. */
+const HOLD = {
+  id: "res-1",
+  eventId: "event-1",
+  ticketTypeId: "type-1",
+  quantity: 2,
+  status: "ACTIVE",
+  expiresAt: "2099-01-01T00:00:00Z",
 };
 let mockParams: Record<string, string | undefined> = { ...defaultParams };
 
@@ -87,6 +96,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockStripe = "ready";
   mockParams = { ...defaultParams };
+  resetPaymentPagesForTests();
+  handOffTicketCheckout(HOLD, null);
   mockClient.get.mockImplementation((url: string) => {
     if (url === "/api/v1/events/event-1/ticket-types") {
       return Promise.resolve({
@@ -298,9 +309,12 @@ describe("Ticket checkout", () => {
     const pay = await screen.findByLabelText("Pay ETB 50.50");
     await fireEvent.press(pay);
     expect(mockPay).not.toHaveBeenCalled();
-    expect(mockRouter.push).toHaveBeenCalledWith(
-      expect.stringMatching(/^\/\(app\)\/events\/pay\/order-1\?url=https%3A%2F%2Fcheckout\.arifpay\.net%2FS-1/),
-    );
+    // Only the order id goes in the route; the page is handed to the payment screen in memory.
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/events/pay/order-1");
+    expect(handedOffPaymentPage("ticket", "order-1")).toEqual({
+      url: "https://checkout.arifpay.net/S-1",
+      returnUrlPrefix: "https://api.diasporum.test/api/v1/webhooks/ticket-payments/arifpay/return",
+    });
     expect(screen.queryByText(/aren't switched on/)).toBeNull();
   });
   it("shows the server's price for the held tickets before the order exists", async () => {
@@ -342,7 +356,8 @@ describe("Ticket checkout", () => {
   });
 
   it("shows the expired screen straight away when the hold has already run out", async () => {
-    mockParams = { ...defaultParams, expiresAt: "2000-01-01T00:00:00Z" };
+    resetPaymentPagesForTests();
+    handOffTicketCheckout({ ...HOLD, expiresAt: "2000-01-01T00:00:00Z" }, null);
     await renderCheckout();
     expect(await screen.findByText("Your ticket hold expired")).toBeTruthy();
     expect(screen.getByLabelText("Back to event")).toBeTruthy();
@@ -410,5 +425,70 @@ describe("Ticket checkout", () => {
     await renderCheckout();
 
     expect(await screen.findByText("That promo code isn't valid.")).toBeTruthy();
+  });
+});
+
+describe("Where the ticket hold comes from", () => {
+  const RESUME = "/api/v1/events/event-1/tickets/resume";
+
+  /** No hand-off (the screen was opened by a link); the server answers resume with `resume`. */
+  function openedFromLink(resume: () => Promise<unknown>) {
+    resetPaymentPagesForTests();
+    const baseGet = mockClient.get.getMockImplementation() as (u: string) => Promise<unknown>;
+    mockClient.get.mockImplementation((url: string) => (url === RESUME ? resume() : baseGet(url)));
+  }
+
+  it("prices the server's hold, not a quantity, type or expiry named in the link", async () => {
+    openedFromLink(() => Promise.resolve({ reservation: HOLD, orderId: null }));
+    mockParams = {
+      ...defaultParams,
+      quantity: "10",
+      ticketTypeId: "type-9",
+      expiresAt: "2000-01-01T00:00:00Z",
+    };
+    await renderCheckout();
+
+    expect(await screen.findByText("2 × General admission")).toBeTruthy();
+    expect(screen.queryByText(/^10 ×/)).toBeNull();
+    expect(screen.queryByText("Your ticket hold expired")).toBeNull();
+    await waitFor(() =>
+      expect(mockClient.get).toHaveBeenCalledWith(
+        expect.stringMatching(/^\/api\/v1\/events\/event-1\/tickets\/quote\?ticketTypeId=type-1&quantity=2/),
+        { authenticated: true },
+      ),
+    );
+    expect(mockClient.get).not.toHaveBeenCalledWith(expect.stringContaining("quantity=10"), expect.anything());
+  });
+
+  it("says the hold is gone when the server has none, whatever the link says", async () => {
+    openedFromLink(() => Promise.resolve({ reservation: null, orderId: null }));
+    mockParams = { ...defaultParams, quantity: "2", ticketTypeId: "type-1", expiresAt: "2099-01-01T00:00:00Z" };
+    await renderCheckout();
+
+    expect(await screen.findByText("Your ticket hold expired")).toBeTruthy();
+    expect(screen.queryByLabelText("Continue")).toBeNull();
+  });
+
+  it("does not take another reservation's hold", async () => {
+    openedFromLink(() => Promise.resolve({ reservation: { ...HOLD, id: "res-2" }, orderId: null }));
+    await renderCheckout();
+
+    expect(await screen.findByText("Your ticket hold expired")).toBeTruthy();
+    expect(screen.queryByLabelText("Continue")).toBeNull();
+  });
+
+  it("explains when the hold can't be loaded, with a way back", async () => {
+    openedFromLink(() => Promise.reject(new Error("offline")));
+    await renderCheckout();
+
+    expect(await screen.findByText("We couldn't load your ticket hold. Go back to the event and try again.")).toBeTruthy();
+    expect(screen.queryByLabelText("Continue")).toBeNull();
+    expect(screen.getByLabelText("Back to event")).toBeTruthy();
+  });
+
+  it("uses the hold the event page handed over without asking again", async () => {
+    await renderCheckout();
+    expect(await screen.findByText("2 × General admission")).toBeTruthy();
+    expect(mockClient.get).not.toHaveBeenCalledWith(RESUME, expect.anything());
   });
 });

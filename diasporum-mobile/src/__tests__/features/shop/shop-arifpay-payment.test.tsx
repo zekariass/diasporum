@@ -1,10 +1,12 @@
 /**
  * ArifPay shop payments: the hosted page opens inside the app, our return page closes it, and the
  * order is fetched again (the backend asks ArifPay). The redirect alone never shows an order as paid.
+ * The page comes from the server (handed off by the screen that received it, else fetched), never
+ * from the route, and only https loads inside it.
  */
 import React from "react";
 import { Linking } from "react-native";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import ShopPayScreen from "@/app/(app)/shop/pay/[orderId]";
@@ -19,11 +21,20 @@ import {
 } from "@/features/shop/utils/hosted-checkout";
 import { paymentMethodLabel, refundStatusLabel } from "@/features/shop/utils/payment-labels";
 import { isPaymentReturnUrl, paymentReturnHint } from "@/shared/payments/hosted-payment";
+import {
+  handedOffPaymentPage,
+  handOffPaymentPage,
+  resetPaymentPagesForTests,
+} from "@/shared/payments/payment-page-handoff";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
 const mockClient = { get: jest.fn(), post: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 let mockParams: Record<string, string> = {};
-let mockWebViewProps: { onShouldStartLoadWithRequest: (r: { url: string }) => boolean } | null = null;
+let mockWebViewProps: {
+  source: { uri: string };
+  originWhitelist: string[];
+  onShouldStartLoadWithRequest: (r: { url: string }) => boolean;
+} | null = null;
 
 jest.mock("@/global.css", () => ({}));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
@@ -85,7 +96,10 @@ beforeEach(() => {
   jest.clearAllMocks();
   resetChosenMarketForTests();
   mockWebViewProps = null;
-  mockParams = { orderId: "o1", url: PAGE, returnUrlPrefix: RETURN };
+  resetPaymentPagesForTests();
+  // As checkout leaves it when the order is placed: the route itself carries only the order id.
+  handOffPaymentPage("shop", "o1", { paymentUrl: PAGE, paymentReturnUrlPrefix: RETURN });
+  mockParams = { orderId: "o1" };
 });
 
 describe("ArifPay shop payment helpers", () => {
@@ -95,10 +109,9 @@ describe("ArifPay shop payment helpers", () => {
     expect(opensInAppPaymentPage(null)).toBe(false);
   });
 
-  it("builds the payment screen route with the page and return prefix", () => {
-    expect(shopPaymentRoute("o1", PAGE, RETURN)).toBe(
-      `/(app)/shop/pay/o1?url=${encodeURIComponent(PAGE)}&returnUrlPrefix=${encodeURIComponent(RETURN)}`);
-    expect(shopPaymentRoute("o1", PAGE)).toBe(`/(app)/shop/pay/o1?url=${encodeURIComponent(PAGE)}`);
+  it("builds the payment screen route from the order id only", () => {
+    expect(shopPaymentRoute("o1")).toBe("/(app)/shop/pay/o1");
+    expect(shopPaymentRoute("a/b")).toBe("/(app)/shop/pay/a%2Fb");
   });
 
   it("recognises the shop return page even without the prefix", () => {
@@ -215,11 +228,61 @@ describe("Shop ArifPay payment screen", () => {
     expect(open).toHaveBeenCalledWith("telebirr://pay?id=1");
   });
 
-  it("refuses a non-https payment link", async () => {
-    mockParams = { orderId: "o1", url: "http://checkout.evil.test" };
+  it("refuses a non-https page, even from the server", async () => {
+    resetPaymentPagesForTests();
+    handOffPaymentPage("shop", "o1", { paymentUrl: "http://checkout.evil.test", paymentReturnUrlPrefix: RETURN });
+    mockClient.get.mockResolvedValue(order("PAYMENT_PENDING", { paymentUrl: "http://checkout.evil.test" }));
     await mount(<ShopPayScreen />);
+    expect(await screen.findByText("Checkout unavailable")).toBeTruthy();
     expect(screen.queryByTestId("webview")).toBeNull();
-    expect(screen.getByText("Checkout unavailable")).toBeTruthy();
+  });
+});
+
+describe("Where the shop payment page comes from", () => {
+  const FAKE = "https://fake-arifpay.example/pay";
+
+  // Opened from a link, or after the app restarted: nothing was handed off.
+  beforeEach(() => resetPaymentPagesForTests());
+
+  it("loads the order's page from the server, never a page named in the link", async () => {
+    mockParams = { orderId: "o1", url: FAKE, returnUrlPrefix: "https://fake-arifpay.example/" };
+    mockClient.get.mockResolvedValue(order("PAYMENT_PENDING"));
+    await mount(<ShopPayScreen />);
+    await waitFor(() => expect(screen.getByTestId("webview")).toBeTruthy());
+    expect(mockWebViewProps!.source).toEqual({ uri: PAGE });
+    expect(mockClient.get).toHaveBeenCalledWith("/api/v1/shop/me/orders/o1", { authenticated: true });
+  });
+
+  it("says checkout is unavailable when the server has no page for the order, whatever the link says", async () => {
+    mockParams = { orderId: "o1", url: FAKE };
+    mockClient.get.mockResolvedValue(order("PLACED"));
+    await mount(<ShopPayScreen />);
+    expect(await screen.findByText("Checkout unavailable")).toBeTruthy();
+    expect(screen.queryByTestId("webview")).toBeNull();
+    await fireEvent.press(screen.getByText("View order"));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/shop/orders/o1");
+  });
+
+  it("sends the buyer back to the order when the page can't be fetched", async () => {
+    mockParams = { orderId: "o1", url: FAKE };
+    mockClient.get.mockRejectedValue(new Error("offline"));
+    await mount(<ShopPayScreen />);
+    expect(await screen.findByText("Checkout unavailable")).toBeTruthy();
+    expect(screen.queryByTestId("webview")).toBeNull();
+  });
+
+  it("refuses plain http pages inside the checkout but follows https across hosts", async () => {
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined as never);
+    mockClient.get.mockResolvedValue(order("PAYMENT_PENDING"));
+    await mount(<ShopPayScreen />);
+    await waitFor(() => expect(screen.getByTestId("webview")).toBeTruthy());
+    expect(mockWebViewProps!.originWhitelist).not.toContain("http://*");
+    expect(mockWebViewProps!.onShouldStartLoadWithRequest({ url: "http://checkout.arifpay.net/SS-1" })).toBe(false);
+    expect(mockWebViewProps!.onShouldStartLoadWithRequest({ url: "http://fake-arifpay.example/pay" })).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+    // Providers and banks' 3-D Secure pages redirect across hosts.
+    expect(mockWebViewProps!.onShouldStartLoadWithRequest({ url: "https://acs.bank.example/3ds?tx=1" })).toBe(true);
+    expect(screen.queryByText("Checking your payment…")).toBeNull();
   });
 });
 
@@ -243,19 +306,49 @@ describe("Opening the ArifPay page", () => {
     mockClient.post.mockImplementation((url: string) => Promise.resolve(url === "/api/v1/shop/me/checkout/quote" ? quote
       : { orderId: "o1", orderNumber: "DS-1", status: "PAYMENT_PENDING", paymentStatus: "CREATED", paymentUrl: PAGE,
         paymentProvider: "ARIFPAY", paymentReturnUrlPrefix: RETURN }));
+    resetPaymentPagesForTests();
     await mount(<CheckoutScreen />);
     await fireEvent.press(await screen.findByLabelText(/^Pay /));
-    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(shopPaymentRoute("o1", PAGE, RETURN)));
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/shop/pay/o1"));
+    expect(handedOffPaymentPage("shop", "o1")).toEqual({ url: PAGE, returnUrlPrefix: RETURN });
     expect(openOrderPayment).not.toHaveBeenCalled();
   });
 
   it("the order's Complete payment button opens the ArifPay page in the app", async () => {
     mockParams = { id: "o1" };
     mockClient.get.mockResolvedValue(order("PAYMENT_PENDING"));
+    resetPaymentPagesForTests();
     await mount(<OrderDetailScreen />);
     await fireEvent.press(await screen.findByText("Complete payment"));
-    expect(mockRouter.push).toHaveBeenCalledWith(shopPaymentRoute("o1", PAGE, RETURN));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/shop/pay/o1");
+    expect(handedOffPaymentPage("shop", "o1")).toEqual({ url: PAGE, returnUrlPrefix: RETURN });
     expect(openOrderPayment).not.toHaveBeenCalled();
+  });
+
+  it("opens the page checkout handed off, by order id only, without asking the server again", async () => {
+    resetPaymentPagesForTests();
+    mockParams = { market: "et" };
+    mockClient.get.mockImplementation((url: string) => {
+      if (url === "/api/v1/shop/markets") return Promise.resolve([MARKET]);
+      if (url.startsWith("/api/v1/taxonomy/countries")) return Promise.resolve({ items: [] });
+      if (url === "/api/v1/shop/me/addresses") return Promise.resolve([{ id: "a1", formatted: "9 Piassa" }]);
+      return Promise.resolve({ items: [] });
+    });
+    mockClient.post.mockImplementation((url: string) => Promise.resolve(url === "/api/v1/shop/me/checkout/quote" ? quote
+      : { orderId: "o1", orderNumber: "DS-1", status: "PAYMENT_PENDING", paymentStatus: "CREATED", paymentUrl: PAGE,
+        paymentProvider: "ARIFPAY", paymentReturnUrlPrefix: RETURN }));
+    await mount(<CheckoutScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Pay /));
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/shop/pay/o1"));
+    await cleanup();
+
+    // Whatever else a link might add to the route is ignored.
+    mockParams = { orderId: "o1", url: "https://fake-arifpay.example/pay" };
+    mockClient.get.mockClear();
+    await mount(<ShopPayScreen />);
+    expect(screen.getByTestId("webview")).toBeTruthy();
+    expect(mockWebViewProps!.source).toEqual({ uri: PAGE });
+    expect(mockClient.get).not.toHaveBeenCalled();
   });
 
   it("shows a refund that is still being sent as being processed", async () => {
@@ -273,5 +366,17 @@ describe("Opening the ArifPay page", () => {
     }));
     await mount(<OrderDetailScreen />);
     expect(await screen.findByText("Being processed")).toBeTruthy();
+  });
+});
+
+describe("Back on the order from a payment redirect", () => {
+  it("does not say the payment was received on the link's word", async () => {
+    // diasporummobile://shop/orders/o1?payment=success can be opened by anyone; the server says unpaid.
+    mockParams = { id: "o1", payment: "success" };
+    mockClient.get.mockResolvedValue(order("PAYMENT_PENDING"));
+    await mount(<OrderDetailScreen />);
+
+    expect(await screen.findByText("Checking your payment…")).toBeTruthy();
+    expect(screen.queryByText(/Payment received/)).toBeNull();
   });
 });

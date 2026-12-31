@@ -184,7 +184,7 @@ public class StripeTaxProvider implements TaxProvider {
             reversal = ProviderHttp.send("POST", config.base() + "/v1/tax/transactions/create_reversal", headers,
                     "application/x-www-form-urlencoded", ProviderHttp.form(form));
         } catch (ProviderHttp.ProviderException e) {
-            if (StripeErrors.uncertain(e.status())) {
+            if (StripeErrors.uncertain(e.status(), e.body())) {
                 throw e;
             }
             throw new ReversalRejected(StripeErrors.failureCode(e.status(), e.body()));

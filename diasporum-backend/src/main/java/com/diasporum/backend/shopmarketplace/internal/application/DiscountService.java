@@ -22,10 +22,28 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Seller-managed discount codes. Codes are scoped to one shop; funding is always SELLER,
  * so a code can never reduce the platform's commission. Redemption is recorded once per
- * order (discount_redemptions unique key).
+ * order (discount_redemptions unique key) when its payment settles; usage limits also count
+ * orders still awaiting payment.
  */
 @Service
 public class DiscountService {
+    /**
+     * Uses of a code that count against its limits: settled redemptions, plus orders still awaiting
+     * payment whose checkout carries the code (the redemption row is written only when the payment
+     * settles). An unpaid order stops counting once it is cancelled, fails or expires, and becomes a
+     * redemption in the transaction that marks it paid; one statement reads both, so an order
+     * paid meanwhile is counted once. Columns: all uses, the buyer's uses. Parameters: buyer, code
+     * id, code id.
+     */
+    private static final String USES = "SELECT count(*),count(*) FILTER (WHERE u.user_id=?) FROM ("
+            + "SELECT r.user_id FROM discount_redemptions r WHERE r.discount_code_id=? "
+            + "UNION ALL SELECT o.customer_user_id FROM orders o JOIN discount_codes dc ON dc.id=? "
+            + "WHERE o.status='PAYMENT_PENDING' AND EXISTS(SELECT 1 FROM checkout_items ci "
+            + "WHERE ci.checkout_session_id=o.checkout_session_id AND ci.shop_id=dc.shop_id "
+            + "AND upper(btrim(ci.attributes_snapshot->>'code'))=dc.code) "
+            + "AND NOT EXISTS(SELECT 1 FROM discount_redemptions r WHERE r.order_id=o.id AND r.discount_code_id=dc.id)"
+            + ") u";
+
     private final JdbcTemplate jdbc;
     private final SellerAccessPolicy policy;
     private final AmountPrecision precision;
@@ -145,20 +163,8 @@ public class DiscountService {
         if (minimum != null && shopSubtotalMinor < minimum) {
             throw badRequest("DISCOUNT_MINIMUM_NOT_MET");
         }
-        if (row[5] != null) {
-            Integer used = jdbc.queryForObject("SELECT count(*) FROM discount_redemptions WHERE discount_code_id=?",
-                    Integer.class, row[0]);
-            if (used != null && used >= (Integer) row[5]) {
-                throw badRequest("DISCOUNT_EXHAUSTED");
-            }
-        }
-        if (row[6] != null) {
-            Integer used = jdbc.queryForObject("SELECT count(*) FROM discount_redemptions WHERE discount_code_id=? AND user_id=?",
-                    Integer.class, row[0], actor);
-            if (used != null && used >= (Integer) row[6]) {
-                throw badRequest("DISCOUNT_ALREADY_USED");
-            }
-        }
+        // Advisory at quote time; placing the order re-checks under the code's lock.
+        requireWithinLimits(actor, (UUID) row[0], (Integer) row[5], (Integer) row[6], false);
         String type = (String) row[1];
         if ("FREE_SHIPPING".equals(type)) {
             return 0; // handled by the shipping step: selected option becomes free
@@ -193,6 +199,44 @@ public class DiscountService {
             return true;
         } catch (org.springframework.web.server.ResponseStatusException e) {
             throw e;
+        }
+    }
+
+    private void requireWithinLimits(UUID actor, UUID codeId, Integer totalLimit, Integer perUserLimit,
+            boolean placing) {
+        if (totalLimit == null && perUserLimit == null) {
+            return;
+        }
+        long[] uses = jdbc.query(USES, rs -> {
+            rs.next();
+            return new long[] {rs.getLong(1), rs.getLong(2)};
+        }, actor, codeId, codeId);
+        if (totalLimit != null && uses[0] >= totalLimit) {
+            throw placing ? conflict("DISCOUNT_EXHAUSTED") : badRequest("DISCOUNT_EXHAUSTED");
+        }
+        if (perUserLimit != null && uses[1] >= perUserLimit) {
+            throw placing ? conflict("DISCOUNT_ALREADY_USED") : badRequest("DISCOUNT_ALREADY_USED");
+        }
+    }
+
+    /**
+     * Re-checks, as the order is placed, the usage limits of every code its checkout carries.
+     * Each limited code row is locked first, so checkouts using the same code are placed one at a
+     * time and the later one counts the earlier one's unpaid order. Uses are counted afterwards,
+     * in a new statement whose snapshot is taken once the lock is held: under READ COMMITTED a row
+     * the other checkout only locked comes back with the locking statement's own older snapshot,
+     * which would miss that order. NO KEY UPDATE serialises placements without blocking the
+     * redemption insert of an order being paid (its foreign key takes only a KEY SHARE lock).
+     */
+    void lockAndCheckLimits(UUID actor, UUID checkoutSessionId) {
+        List<Object[]> codes = jdbc.query("SELECT dc.id,dc.total_usage_limit,dc.per_user_usage_limit FROM discount_codes dc "
+                + "WHERE (dc.total_usage_limit IS NOT NULL OR dc.per_user_usage_limit IS NOT NULL) "
+                + "AND EXISTS(SELECT 1 FROM checkout_items ci WHERE ci.checkout_session_id=? AND ci.shop_id=dc.shop_id "
+                + "AND upper(btrim(ci.attributes_snapshot->>'code'))=dc.code) ORDER BY dc.id FOR NO KEY UPDATE OF dc",
+                (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getObject(2, Integer.class),
+                        rs.getObject(3, Integer.class)}, checkoutSessionId);
+        for (Object[] c : codes) {
+            requireWithinLimits(actor, (UUID) c[0], (Integer) c[1], (Integer) c[2], true);
         }
     }
 

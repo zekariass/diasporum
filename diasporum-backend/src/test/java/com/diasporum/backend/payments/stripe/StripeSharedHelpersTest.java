@@ -28,6 +28,22 @@ class StripeSharedHelpersTest {
         assertEquals("provider_error_404", StripeErrors.failureCode(404, Map.of()));
     }
 
+    /**
+     * A key reused with other parameters: Stripe answers 400 idempotency_error (a type, no code). The
+     * first request under that key may have been executed, so this is never a definite failure.
+     */
+    @Test
+    void anIdempotencyErrorIsUncertainNotADefiniteFailure() {
+        Map<String, Object> idempotencyError = Map.of("error", Map.of("type", "idempotency_error",
+                "message", "Keys for idempotent requests can only be used with the same parameters they were first "
+                        + "used with."));
+        assertEquals(StripeErrors.UNCERTAIN, StripeErrors.failureCode(400, idempotencyError));
+        assertEquals(true, StripeErrors.uncertain(400, idempotencyError));
+        assertEquals(false, StripeErrors.uncertain(400, Map.of("error", Map.of("type", "invalid_request_error"))));
+        assertEquals("parameter_invalid_integer", StripeErrors.failureCode(400, Map.of("error",
+                Map.of("type", "invalid_request_error", "code", "parameter_invalid_integer"))));
+    }
+
     @Test
     void platformAndConnectSecretsAreBothAccepted() {
         String payload = "{\"id\":\"evt_1\"}";

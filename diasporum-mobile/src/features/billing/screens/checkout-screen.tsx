@@ -22,7 +22,7 @@ import type {
   CheckoutResult,
 } from "../types/billing-types";
 import { friendlyBillingMessage } from "../utils/billing-errors";
-import { hostedCheckoutUrl } from "../utils/hosted-checkout";
+import { handOffHostedCheckout } from "../utils/hosted-checkout";
 import { STORE_PROVIDER_KEY, providerLabel, storeName } from "../utils/store";
 import {
   arrangementLabel,
@@ -103,27 +103,13 @@ export default function CheckoutScreen() {
       router.replace("/(app)/billing" as never);
       return;
     }
-    const hostedUrl = hostedCheckoutUrl(result);
-    if (hostedUrl) {
-      const prefix = result.details?.returnUrlPrefix;
-      router.replace({
-        pathname: "/(app)/billing/hosted/[paymentId]",
-        params: {
-          paymentId: result.paymentId,
-          url: hostedUrl,
-          returnUrlPrefix: typeof prefix === "string" ? prefix : "",
-          provider: result.providerKey,
-        },
-      } as never);
-      return;
-    }
-    router.replace({
+    // The route carries the payment id only: the hosted page is handed off in memory, and the
+    // transfer screen loads its details from the server.
+    const hosted = handOffHostedCheckout(result);
+    router.replace((hosted ?? {
       pathname: "/(app)/billing/payment/[paymentId]",
-      params: {
-        paymentId: result.paymentId,
-        result: JSON.stringify(result),
-      },
-    } as never);
+      params: { paymentId: result.paymentId },
+    }) as never);
   };
 
   const onConfirm = async () => {

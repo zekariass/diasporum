@@ -17,6 +17,8 @@ import com.diasporum.backend.shopmarketplace.internal.application.CartService;
 import com.diasporum.backend.shopmarketplace.internal.application.DiscountService;
 import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceAdminService;
 import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceAdminService.MarketUpdate;
+import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceFinanceAdminService;
+import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceFinanceAdminService.AdjustmentInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.DiscountCodeInput;
 import com.diasporum.backend.shopmarketplace.internal.application.CatalogQueryService;
 import com.diasporum.backend.shopmarketplace.internal.application.CheckoutService;
@@ -104,6 +106,7 @@ class ShopCountryCoverageIntegrationTest {
     @Autowired ShopPaymentLifecycleIntegrationTest.OtherPaymentProvider otherProvider;
     @Autowired PaymentsAdminService paymentsAdmin;
     @Autowired ManualPayoutSettlementService manualPayouts;
+    @Autowired MarketplaceFinanceAdminService finance;
     @Autowired BalanceSweepService sweeps;
     @Autowired EarningsService earnings;
     @Autowired ApplicationContext ctx;
@@ -583,6 +586,63 @@ class ShopCountryCoverageIntegrationTest {
         assertEquals(null, sweeps.createSweep(sellerId, "USD"));
         assertEquals(3500, balance("SELLER.PAYABLE"), "the money waits for new details");
         assertFalse(catalog.shop(buyerUser, shopId).purchasable());
+    }
+
+    String refusedPayout(UUID admin, UUID payoutId) {
+        return assertThrows(ResponseStatusException.class, () -> manualPayouts.markPaid(admin, payoutId, "FT26009",
+                null)).getReason();
+    }
+
+    @Test
+    void aChargebackHoldsTheManualPayoutAndALossTakesTheSellersShareOutOfIt() {
+        UUID admin = admin();
+        manualOnlySeller(admin);
+        UUID so = releasedOrder();
+        UUID payoutId = awaitingPayout();
+        UUID dispute = jdbc.queryForObject("INSERT INTO marketplace_disputes(payment_id,provider_dispute_id,dispute_type,"
+                + "amount_minor,currency_code,status) SELECT mp.id,'dp_manual','CHARGEBACK',1000,'USD','OPEN' FROM "
+                + "marketplace_payments mp JOIN seller_orders so ON so.order_id=mp.order_id WHERE so.id=? RETURNING id",
+                UUID.class, so);
+        lifecycle.holdForChargeback(dispute);
+        assertEquals(-1000, balance("SELLER.PAYABLE"), "the seller's share is held from the available balance");
+        assertEquals("MANUAL_PAYOUT_CHARGEBACK_OPEN", refusedPayout(admin, payoutId));
+
+        jdbc.update("UPDATE marketplace_disputes SET status='LOST',resolved_at=now() WHERE id=?", dispute);
+        lifecycle.settleChargeback(dispute, false);
+        assertEquals(2500L, jdbc.queryForObject("SELECT amount_minor FROM marketplace_payouts WHERE id=?", Long.class,
+                payoutId), "the lost chargeback comes out of the payout finance has not sent yet");
+        assertEquals(2500, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+
+        manualPayouts.markPaid(admin, payoutId, "FT26010", null);
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+    }
+
+    @Test
+    void aBalancePayoutIsNotMarkedPaidOnceTheSellerOwesPartOfIt() {
+        UUID admin = admin();
+        manualOnlySeller(admin);
+        releasedOrder();
+        manualPayouts.markFailed(admin, awaitingPayout(), "Bank returned the transfer", false);
+        UUID sweep = sweeps.createSweep(sellerId, "USD");
+        assertEquals(3500, balance("SELLER.RESERVED"));
+
+        // After the balance payout was queued the seller came to owe 5.00 (an admin correction here; a refund
+        // of an order already paid out does the same), so 35.00 is more than the seller is owed.
+        finance.adjust(admin, sellerId, new AdjustmentInput("USD", 500L, "DEBIT", "Overpaid shipping refund",
+                "manual-sweep-debit"));
+        assertEquals("MANUAL_PAYOUT_AMOUNT_NOT_DUE", refusedPayout(admin, sweep));
+
+        // Finance marks it failed; the next balance payout pays what is owed.
+        manualPayouts.markFailed(admin, sweep, "Amount no longer due", false);
+        jdbc.update("UPDATE marketplace_payouts SET updated_at=now()-interval '2 days' WHERE id=?", sweep);
+        UUID next = sweeps.createSweep(sellerId, "USD");
+        assertEquals(3000L, jdbc.queryForObject("SELECT amount_minor FROM marketplace_payouts WHERE id=?", Long.class,
+                next));
+        manualPayouts.markPaid(admin, next, "FT26011", null);
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
     }
 
     // ------------------------------------------------------------------ amount precision

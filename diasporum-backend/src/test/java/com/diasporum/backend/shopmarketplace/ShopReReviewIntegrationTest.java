@@ -254,6 +254,58 @@ class ShopReReviewIntegrationTest {
     }
 
     @Test
+    void pausingAListingAwaitingReReviewDoesNotLetItsUnreviewedContentGoLive() {
+        UUID image = media("PRODUCT");
+        Draft base = new Draft("Denim Jacket", "Nice jacket", "Levis", categoryId, List.of("denim"), List.of(image), 4000);
+        SellerProduct product = approvedProduct(base);
+
+        // The approved listing is rewritten, which sends it back to review; pausing it there and publishing
+        // again must still go through the moderator, not straight back to PUBLISHED.
+        products.update(sellerUser, shopId, product.id(), input(product, new Draft("Something else entirely",
+                "Unreviewed text", base.brand(), base.category(), base.tags(), base.media(), 4000)));
+        assertEquals("PENDING_REVIEW", status(product.id()));
+        assertEquals("PAUSED", products.pause(sellerUser, shopId, product.id()).status());
+        assertEquals("PENDING_REVIEW", products.publish(sellerUser, shopId, product.id()).status());
+        assertEquals(0, visibleProducts());
+        assertEquals(1, queued(product.id()));
+        admin.moderateProduct(moderator, product.id(), "APPROVE", "ok");
+        assertEquals("PUBLISHED", status(product.id()));
+        assertEquals(1, visibleProducts());
+
+        // Approval is remembered again: a later pause and publish without edits needs no review.
+        products.pause(sellerUser, shopId, product.id());
+        assertEquals("PUBLISHED", products.publish(sellerUser, shopId, product.id()).status());
+    }
+
+    @Test
+    void aRejectedReReviewCannotGoLiveByResubmittingAndPausing() {
+        UUID image = media("PRODUCT");
+        Draft base = new Draft("Denim Jacket", "Nice jacket", "Levis", categoryId, List.of("denim"), List.of(image), 4000);
+        SellerProduct product = approvedProduct(base);
+
+        products.update(sellerUser, shopId, product.id(), input(product, new Draft(base.name(), "Prohibited goods",
+                base.brand(), base.category(), base.tags(), base.media(), 4000)));
+        admin.moderateProduct(moderator, product.id(), "REJECT", "Not allowed");
+        assertEquals("REJECTED", status(product.id()));
+        // Resubmitting the rejected content and pausing it while it waits must not count as approved.
+        assertEquals("PENDING_REVIEW", products.publish(sellerUser, shopId, product.id()).status());
+        products.pause(sellerUser, shopId, product.id());
+        assertEquals("PENDING_REVIEW", products.publish(sellerUser, shopId, product.id()).status());
+        assertEquals(0, visibleProducts());
+    }
+
+    @Test
+    void pausingANewSubmissionWithdrawsItAndPublishingResubmitsIt() {
+        SellerProduct created = products.create(sellerUser, shopId, input(null, new Draft("Denim Jacket", "Nice jacket",
+                "Levis", categoryId, List.of("denim"), List.of(media("PRODUCT")), 4000)));
+        assertEquals("PENDING_REVIEW", products.publish(sellerUser, shopId, created.id()).status());
+        assertEquals("PAUSED", products.pause(sellerUser, shopId, created.id()).status());
+        assertEquals(0, queued(created.id()));
+        assertEquals("PENDING_REVIEW", products.publish(sellerUser, shopId, created.id()).status());
+        assertEquals(1, queued(created.id()));
+    }
+
+    @Test
     void editingAnApprovedShopsNameDescriptionOrImagesSendsItBackToReviewAndHidesIt() {
         approvedProduct(new Draft("Denim Jacket", "Nice jacket", "Levis", categoryId, List.of("denim"),
                 List.of(media("PRODUCT")), 4000));

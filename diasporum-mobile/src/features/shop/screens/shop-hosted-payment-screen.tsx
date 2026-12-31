@@ -1,28 +1,29 @@
 /**
  * ShopHostedPaymentScreen — pays a shop order on the provider's hosted page (ArifPay) inside
- * the app. Route: /(app)/shop/pay/[orderId]?url&returnUrlPrefix
+ * the app. Route: /(app)/shop/pay/[orderId]
+ *
+ * The route carries only the order id: the page comes from the server (handed off by the screen
+ * that just received it, else GET /me/orders/{id}), never from a link. Inside it, only https pages
+ * load (any host: providers and banks' 3-D Secure pages redirect across hosts).
  *
  * When ArifPay sends the buyer back to our return page the WebView closes and the order is
  * fetched again; the backend asks ArifPay before it answers, so the order shows as paid only
  * once ArifPay has confirmed it. The redirect alone never marks anything paid.
  */
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewNavigation } from "react-native-webview";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import {
-  isPaymentReturnUrl,
-  opensOutsidePaymentWebView,
-  paymentReturnHint,
-  safePaymentUrl,
-} from "@/shared/payments/hosted-payment";
+import { allowPaymentNavigation, paymentOriginWhitelist } from "@/shared/payments/hosted-payment";
+import { usePaymentPage } from "@/shared/payments/payment-page-handoff";
 import { Spacing } from "@/shared/theme/spacing";
 import { createShopApi } from "../services/shop-api";
 import type { OrderDetail } from "../types/shop-types";
@@ -41,7 +42,7 @@ type Phase =
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export default function ShopHostedPaymentScreen() {
-  const params = useLocalSearchParams<{ orderId: string; url: string; returnUrlPrefix?: string }>();
+  const params = useLocalSearchParams<{ orderId: string }>();
   const { apiClient } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
   const router = useRouter();
@@ -49,7 +50,8 @@ export default function ShopHostedPaymentScreen() {
   const insets = useSafeAreaInsets();
   const [phase, setPhase] = useState<Phase>({ kind: "paying" });
   const finishing = useRef(false);
-  const url = safePaymentUrl(params.url);
+  const page = usePaymentPage("shop", params.orderId, api.order);
+  const returnUrlPrefix = page.kind === "ready" ? page.returnUrlPrefix : null;
 
   const finish = useCallback(
     async (hint: Hint) => {
@@ -71,28 +73,19 @@ export default function ShopHostedPaymentScreen() {
     [api, params.orderId],
   );
 
+  // telebirr, CBE Birr and other wallet apps open outside the page; plain http never loads.
   const onNavigate = useCallback(
-    (request: WebViewNavigation) => {
-      if (isPaymentReturnUrl(request.url, params.returnUrlPrefix)) {
-        void finish(paymentReturnHint(request.url));
-        return false;
-      }
-      if (opensOutsidePaymentWebView(request.url)) {
-        // telebirr, CBE Birr and other wallet apps open outside the page.
-        Linking.openURL(request.url).catch(() => undefined);
-        return false;
-      }
-      return true;
-    },
-    [finish, params.returnUrlPrefix],
+    (request: WebViewNavigation) =>
+      allowPaymentNavigation(request.url, returnUrlPrefix, (hint) => void finish(hint)),
+    [finish, returnUrlPrefix],
   );
 
-  const toOrder = () => router.replace(`/(app)/shop/orders/${params.orderId}` as never);
+  const toOrder = () => router.replace(`/(app)/shop/orders/${encodeURIComponent(params.orderId ?? "")}` as never);
   const toShop = () => router.replace("/(app)/shop" as never);
 
   const close = () => {
     // The buyer may have paid before closing: always check before leaving.
-    if (phase.kind === "paying" && url) void finish("cancelled");
+    if (phase.kind === "paying" && page.kind === "ready") void finish("cancelled");
     else toOrder();
   };
 
@@ -113,11 +106,17 @@ export default function ShopHostedPaymentScreen() {
         <View style={styles.headerSpacer} />
       </View>
 
-      {phase.kind === "paying" && url ? (
+      {phase.kind === "paying" && page.kind === "loading" ? (
+        <View style={styles.center}>
+          <ActivityIndicator color={theme.brand} accessibilityLabel={t("paymentPage.opening")} />
+        </View>
+      ) : null}
+
+      {phase.kind === "paying" && page.kind === "ready" ? (
         <WebView
-          source={{ uri: url }}
+          source={{ uri: page.url }}
           onShouldStartLoadWithRequest={onNavigate}
-          originWhitelist={["https://*", "http://*"]}
+          originWhitelist={paymentOriginWhitelist(returnUrlPrefix)}
           startInLoadingState
           renderLoading={() => (
             <View style={styles.center}>
@@ -135,10 +134,10 @@ export default function ShopHostedPaymentScreen() {
         />
       ) : null}
 
-      {phase.kind === "paying" && !url ? (
+      {phase.kind === "paying" && page.kind === "unavailable" ? (
         <Outcome
           title="Checkout unavailable"
-          body="This payment link isn't valid. Open your order to pay."
+          body={t(page.reason === "failed" ? "paymentPage.loadFailed" : "paymentPage.nothingToPay")}
           action="View order"
           onPress={toOrder}
         />

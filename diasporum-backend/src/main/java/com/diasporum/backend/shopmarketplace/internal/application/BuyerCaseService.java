@@ -26,8 +26,10 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>Flow: the buyer opens a case on one of their seller orders (NEEDS_RESPONSE); the seller
  * answers once (UNDER_REVIEW); a marketplace moderator for the order's market resolves it with a
  * refund through {@link OrderLifecycleService#refundSellerOrder} or declines it (CLOSED). The buyer
- * may withdraw while it is open. A case can be opened until the order is delivered and then for
- * {@code diasporum.shop.fulfilment.case-window} after delivery, whether or not the seller's earnings
+ * may withdraw while it is open. One case per seller order can be open; none can be opened once a
+ * moderator decided one (declined or refunded), and after a withdrawal only one more (at most
+ * {@link #MAX_WITHDRAWN_CASES} withdrawn). A case can be opened until the order is delivered and
+ * then for {@code diasporum.shop.fulfilment.case-window} after delivery, whether or not the seller's earnings
  * were released meanwhile. An open case keeps unreleased earnings held (see
  * {@link OrderLifecycleService#releaseDueEarnings}); after release, its refund is taken back from the
  * seller (transfer reversal, or a receivable netted from later payouts).
@@ -44,6 +46,17 @@ public class BuyerCaseService {
      * configured window ago (bind the window in seconds).
      */
     static final String CASE_WINDOW_OPEN = "(so.delivered_at IS NULL OR so.delivered_at+make_interval(secs=>?)>now())";
+    /** Cases on seller order {@code so} a buyer may withdraw before no new one can be opened. */
+    static final int MAX_WITHDRAWN_CASES = 2;
+    /** A moderator already decided a case on seller order {@code so} (declined or refunded): that is final. */
+    static final String CASE_DECIDED = "EXISTS(SELECT 1 FROM marketplace_disputes pd WHERE pd.seller_order_id=so.id "
+            + "AND pd.dispute_type='BUYER_SELLER_CASE' AND pd.resolution IN ('DECLINED','REFUNDED'))";
+    /** The buyer withdrew {@link #MAX_WITHDRAWN_CASES} cases on seller order {@code so}. */
+    static final String CASE_LIMIT_REACHED = "((SELECT count(*) FROM marketplace_disputes pd WHERE "
+            + "pd.seller_order_id=so.id AND pd.dispute_type='BUYER_SELLER_CASE' AND pd.resolution='WITHDRAWN')>="
+            + MAX_WITHDRAWN_CASES + ")";
+    /** No earlier case on seller order {@code so} rules out a new one. */
+    static final String NEW_CASE_ALLOWED = "(NOT " + CASE_DECIDED + " AND NOT " + CASE_LIMIT_REACHED + ")";
 
     private static final String VIEW_SQL = "SELECT d.id,so.order_id,d.seller_order_id,so.seller_order_number,so.shop_id,"
             + "s.name AS shop_name,d.reason_code,d.buyer_statement,d.seller_response,d.seller_responded_at,"
@@ -82,12 +95,15 @@ public class BuyerCaseService {
         if (text == null || text.length() > 5000) {
             throw badRequest("INVALID_CASE_STATEMENT");
         }
+        // The seller order row lock serialises opens, so the earlier-case checks below cannot race.
         Object[] so = jdbc.query("SELECT so.order_id,so.status,so.refund_status,NOT " + CASE_WINDOW_OPEN + ","
                 + "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor+so.tax_amount_minor"
-                + "-so.refunded_amount_minor,so.currency_code::text,so.shop_id FROM seller_orders so "
+                + "-so.refunded_amount_minor,so.currency_code::text,so.shop_id," + CASE_DECIDED + ","
+                + CASE_LIMIT_REACHED + " FROM seller_orders so "
                 + "JOIN orders o ON o.id=so.order_id WHERE so.id=? AND o.customer_user_id=? FOR UPDATE OF so",
                 rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
-                        rs.getBoolean(4), rs.getLong(5), rs.getString(6).trim(), rs.getObject(7, UUID.class)} : null,
+                        rs.getBoolean(4), rs.getLong(5), rs.getString(6).trim(), rs.getObject(7, UUID.class),
+                        rs.getBoolean(8), rs.getBoolean(9)} : null,
                 (double) properties.fulfilment().caseWindow().toSeconds(), sellerOrderId, actor);
         if (so == null) {
             throw notFound("SELLER_ORDER_NOT_FOUND");
@@ -97,6 +113,14 @@ public class BuyerCaseService {
         }
         if ((Boolean) so[3]) {
             throw conflict("CASE_WINDOW_CLOSED");
+        }
+        // A moderator's decision is final: another case would hold the earnings and queue the order again.
+        // After withdrawing, the buyer may open one more (the seller may not keep a promise), not endlessly.
+        if ((Boolean) so[7]) {
+            throw conflict("CASE_ALREADY_DECIDED");
+        }
+        if ((Boolean) so[8]) {
+            throw conflict("CASE_LIMIT_REACHED");
         }
         UUID paymentId = jdbc.query("SELECT id FROM marketplace_payments WHERE order_id=? AND status IN "
                 + "('SUCCEEDED','PARTIALLY_REFUNDED') ORDER BY created_at DESC LIMIT 1",

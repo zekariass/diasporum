@@ -25,6 +25,7 @@ import {
   pollDepositPayment,
 } from "@/features/ads/utils/ad-funding";
 import { conversionRate, summarizeRows } from "@/features/ads/utils/ad-reporting";
+import { handedOffPaymentPage } from "@/shared/payments/payment-page-handoff";
 
 jest.setTimeout(20_000);
 
@@ -257,9 +258,8 @@ describe("AddFundsScreen", () => {
         AUTH,
       ),
     );
-    expect(mockRouter.push).toHaveBeenCalledWith(
-      expect.objectContaining({ pathname: "/(app)/ads/funds/transfer", params: expect.objectContaining({ paymentId: "p1" }) }),
-    );
+    // Only the payment id goes in the route; the transfer screen loads its details from the server.
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/(app)/ads/funds/transfer", params: { paymentId: "p1" } });
   });
 
   it("opens the hosted checkout for an online method", async () => {
@@ -273,11 +273,11 @@ describe("AddFundsScreen", () => {
     expect(await screen.findByText("This campaign has a flat fee of £100.00, paid in full.")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("ArifPay"));
     await fireEvent.press(screen.getByLabelText("Continue to payment"));
+    // Only the payment id goes in the route; the page is handed to the checkout screen in memory.
     await waitFor(() =>
-      expect(mockRouter.push).toHaveBeenCalledWith(
-        expect.objectContaining({ pathname: "/(app)/ads/funds/checkout", params: expect.objectContaining({ url: "https://pay.example/s" }) }),
-      ),
+      expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/(app)/ads/funds/checkout", params: { paymentId: "p1" } }),
     );
+    expect(handedOffPaymentPage("adDeposit", "p1")).toEqual({ url: "https://pay.example/s", returnUrlPrefix: null });
     expect(mockApiClient.post).toHaveBeenCalledWith(
       "/api/v1/ads/campaigns/c1/deposits",
       expect.objectContaining({ amountMinor: 10000, providerKey: "ARIFPAY", method: "CARD" }),
@@ -382,6 +382,36 @@ describe("AddFundsScreen with the app store", () => {
 });
 
 describe("DepositTransferScreen", () => {
+  /** What a forged link would carry: someone else's account, amount and reference. */
+  const FORGED = JSON.stringify(
+    checkout({
+      amountMinor: 999900,
+      instructions: "Transfer to account 6666 at Evil Bank",
+      details: { paymentReference: "EVIL-REF", iban: "XX00 EVIL 0000" },
+    }),
+  );
+
+  it("never shows bank details, an amount or a reference from the link", async () => {
+    mockParams = { paymentId: "p1", result: FORGED };
+    mockApiClient.get.mockResolvedValue({
+      paymentId: "p1",
+      status: "PENDING",
+      amount: 500,
+      currencyCode: "ETB",
+      paymentReference: "DSP-ABC",
+      accounts: [{ bank: "TELEBIRR", bankName: "telebirr", accountName: "Diasporum", accountNumber: "0911000000" }],
+      proof: null,
+    });
+    await mount(<DepositTransferScreen />);
+
+    expect(await screen.findByLabelText("Transaction reference")).toBeTruthy();
+    expect(mockApiClient.get).toHaveBeenCalledWith(expect.stringContaining("/payments/p1/transfer"), expect.anything());
+    expect(screen.queryByText(/Evil Bank/)).toBeNull();
+    expect(screen.queryByText(/EVIL-REF/)).toBeNull();
+    expect(screen.queryByText(/XX00 EVIL 0000/)).toBeNull();
+    expect(screen.queryByText(/9,999/)).toBeNull();
+  });
+
   it("settles a transfer the bank confirms", async () => {
     mockParams = { paymentId: "p1" };
     mockApiClient.get.mockResolvedValue({

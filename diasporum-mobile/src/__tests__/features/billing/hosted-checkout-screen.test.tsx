@@ -1,18 +1,24 @@
 /**
  * The ArifPay checkout WebView: our return page closes it and the backend is asked to
- * confirm; the provider's "success" redirect alone never shows a paid subscription.
+ * confirm; the provider's "success" redirect alone never shows a paid subscription. The page is
+ * the one checkout handed off in memory, never one named in the route; only https loads in it.
  */
 import React from "react";
-import { act, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { Linking } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import HostedCheckoutScreen from "@/app/(app)/billing/hosted/[paymentId]";
+import { handOffPaymentPage, resetPaymentPagesForTests } from "@/shared/payments/payment-page-handoff";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
 let mockParams: Record<string, string> = {};
 const mockClient = { get: jest.fn(), post: jest.fn() };
-let mockWebViewProps: { onShouldStartLoadWithRequest: (r: { url: string }) => boolean } | null = null;
+let mockWebViewProps: {
+  source: { uri: string };
+  originWhitelist: string[];
+  onShouldStartLoadWithRequest: (r: { url: string }) => boolean;
+} | null = null;
 
 jest.mock("@/global.css", () => ({}));
 jest.mock("expo-router", () => ({
@@ -49,7 +55,10 @@ function wrap() {
 beforeEach(() => {
   jest.clearAllMocks();
   mockWebViewProps = null;
-  mockParams = { paymentId: "pay-1", url: "https://checkout.arifpay.net/S-1", returnUrlPrefix: RETURN };
+  resetPaymentPagesForTests();
+  // As checkout leaves it (handOffHostedCheckout): the route itself carries only the payment id.
+  handOffPaymentPage("billing", "pay-1", { paymentUrl: "https://checkout.arifpay.net/S-1", paymentReturnUrlPrefix: RETURN });
+  mockParams = { paymentId: "pay-1" };
 });
 
 describe("Hosted checkout screen", () => {
@@ -87,10 +96,48 @@ describe("Hosted checkout screen", () => {
     expect(open).toHaveBeenCalledWith("telebirr://pay?id=1");
   });
 
-  it("refuses a non-https checkout link", async () => {
-    mockParams = { paymentId: "pay-1", url: "http://checkout.evil.test" };
+  it("refuses a non-https checkout page", async () => {
+    resetPaymentPagesForTests();
+    handOffPaymentPage("billing", "pay-1", { paymentUrl: "http://checkout.evil.test", paymentReturnUrlPrefix: RETURN });
     await wrap();
     expect(screen.queryByTestId("webview")).toBeNull();
     expect(screen.getByText("Checkout unavailable")).toBeTruthy();
+  });
+});
+
+describe("Where the Premium checkout page comes from", () => {
+  const PAGE = "https://checkout.arifpay.net/S-1";
+  const FAKE = "https://fake-arifpay.example/pay";
+
+  beforeEach(() => resetPaymentPagesForTests());
+
+  it("never loads a page named in the link", async () => {
+    mockParams = { paymentId: "pay-1", url: FAKE, returnUrlPrefix: "https://fake-arifpay.example/" };
+    await wrap();
+    expect(screen.queryByTestId("webview")).toBeNull();
+    expect(screen.getByText("Checkout unavailable")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Back to plans"));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/billing/plans");
+    expect(mockClient.post).not.toHaveBeenCalled();
+  });
+
+  it("opens the page checkout handed off, whatever the link says", async () => {
+    handOffPaymentPage("billing", "pay-1", { paymentUrl: PAGE, paymentReturnUrlPrefix: RETURN });
+    mockParams = { paymentId: "pay-1", url: FAKE };
+    await wrap();
+    expect(screen.getByTestId("webview")).toBeTruthy();
+    expect(mockWebViewProps!.source).toEqual({ uri: PAGE });
+  });
+
+  it("refuses plain http pages inside the checkout but follows https across hosts", async () => {
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined as never);
+    handOffPaymentPage("billing", "pay-1", { paymentUrl: PAGE, paymentReturnUrlPrefix: RETURN });
+    mockParams = { paymentId: "pay-1", url: PAGE, returnUrlPrefix: RETURN };
+    await wrap();
+    expect(mockWebViewProps!.originWhitelist).not.toContain("http://*");
+    expect(mockWebViewProps!.onShouldStartLoadWithRequest({ url: "http://checkout.arifpay.net/S-1" })).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+    expect(mockWebViewProps!.onShouldStartLoadWithRequest({ url: "https://acs.bank.example/3ds?tx=1" })).toBe(true);
+    expect(mockClient.post).not.toHaveBeenCalled();
   });
 });

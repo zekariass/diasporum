@@ -14,6 +14,7 @@ import com.diasporum.backend.shopmarketplace.internal.application.BalanceSweepSe
 import com.diasporum.backend.shopmarketplace.internal.application.BuyerCaseService;
 import com.diasporum.backend.shopmarketplace.internal.application.CartService;
 import com.diasporum.backend.shopmarketplace.internal.application.FulfilmentService;
+import com.diasporum.backend.shopmarketplace.internal.application.LedgerService;
 import com.diasporum.backend.shopmarketplace.internal.application.ShopCommunityService;
 import com.diasporum.backend.shopmarketplace.internal.application.ShopSupport;
 import com.diasporum.backend.shopmarketplace.internal.application.TaxProvider;
@@ -715,6 +716,200 @@ class ShopPaymentLifecycleIntegrationTest {
         assertEquals(0, balance("SELLER.RESERVED"));
     }
 
+    // ------------------------------------------------------------------ transfers whose outcome is unknown
+
+    /** Everything the provider transferred to the seller, over all idempotency keys. */
+    private long providerTransferred() {
+        return provider.transferAmountByKey.values().stream().mapToLong(Long::longValue).sum();
+    }
+
+    /** Everything the ledger says was transferred to the seller (SELLER_TRANSFER, out of PLATFORM.CASH). */
+    private long postedTransfers() {
+        return jdbc.queryForObject("SELECT COALESCE(sum(e.amount_minor),0) FROM marketplace_ledger_entries e "
+                + "JOIN marketplace_ledger_transactions t ON t.id=e.ledger_transaction_id WHERE t.event_type="
+                + "'SELLER_TRANSFER' AND e.ledger_account_code='PLATFORM.CASH'", Long.class);
+    }
+
+    private String transferColumn(String column) {
+        return jdbc.queryForObject("SELECT " + column + "::text FROM seller_transfers", String.class);
+    }
+
+    /** Releases a 4500 order and attempts its transfer; the provider executes it but the answer is lost. */
+    private UUID transferWithUnknownOutcome(UUID so) {
+        lifecycle.releaseSellerOrder(so);
+        provider.transferTimeouts.set(1);
+        lifecycle.processPendingTransfers();
+        assertEquals("PROVIDER_UNCERTAIN", transferColumn("failure_code"));
+        assertEquals(Map.of("transfer-" + transferColumn("id"), 4500L), provider.transferAmountByKey);
+        return UUID.fromString(transferColumn("id"));
+    }
+
+    /** An admin re-queue that may be refused; returns the refusal code (null when it was re-queued). */
+    private String tryRequeue(UUID admin, UUID transferId) {
+        try {
+            finance.requeueTransfer(admin, transferId);
+            return null;
+        } catch (ResponseStatusException e) {
+            return e.getReason();
+        }
+    }
+
+    @Test
+    void aRefundWhileATransferOutcomeIsUnknownNeverLeadsToASecondPayout() {
+        UUID orderId = placeOrder(1); // 4500, no commission: the seller's net is 4500
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        UUID transferId = transferWithUnknownOutcome(so);
+        UUID admin = admin();
+
+        lifecycle.refundSellerOrder(so, 1000, "GOODWILL", null, "goodwill:unknown-transfer");
+        lifecycle.processPendingTransfers();
+        tryRequeue(admin, transferId);
+        lifecycle.processPendingTransfers();
+        tryRequeue(admin, transferId);
+        lifecycle.processPendingTransfers();
+
+        assertEquals(4500, providerTransferred(), "the seller is paid once: " + provider.transferAmountByKey);
+        assertEquals(providerTransferred(), postedTransfers(), "the ledger records what the provider did");
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(-1000, balance("SELLER.PAYABLE"), "the refund's seller share is owed by the seller");
+    }
+
+    @Test
+    void aTransferThatMayHaveBeenSentIsNeverReAmountedByARefundAndIsResolvedUnderItsKey() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        UUID transferId = transferWithUnknownOutcome(so);
+
+        UUID refundId = lifecycle.refundSellerOrder(so, 1000, "GOODWILL", null, "goodwill:unknown-transfer");
+        // The provider may already hold the transfer: its amount and reservation are left alone, and the
+        // seller share is taken from the available balance (a receivable) instead.
+        assertEquals("4500", transferColumn("transfer_amount_minor"));
+        assertEquals("0", transferColumn("adjustment_amount_minor"));
+        assertEquals("FAILED", transferColumn("status"));
+        assertEquals(4500, balance("SELLER.RESERVED"));
+        assertEquals(-1000, balance("SELLER.PAYABLE"));
+        assertEquals("FAILED", jdbc.queryForObject("SELECT transfer_reversal_status FROM marketplace_refunds WHERE id=?",
+                String.class, refundId), "listed for admins: the seller share was not taken from the transfer");
+        UUID admin = admin();
+        assertEquals("TRANSFER_NOT_REQUEUEABLE", tryRequeue(admin, transferId));
+
+        // The retry resends the very same request under the same key; the provider answers with the transfer
+        // it already made.
+        lifecycle.processPendingTransfers();
+        assertEquals("SUCCEEDED", transferColumn("status"));
+        assertEquals("tr_transfer-" + transferId, transferColumn("provider_transfer_id"));
+        assertEquals(Map.of("transfer-" + transferId, 4500L), provider.transferAmountByKey);
+        assertEquals(4500, postedTransfers());
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(-1000, balance("SELLER.PAYABLE"));
+        assertEquals(1, ((List<?>) finance.failures(admin).get("sellerReceivables")).size());
+    }
+
+    @Test
+    void aFullRefundWhileATransferOutcomeIsUnknownNeverCancelsItBehindTheProvidersBack() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        UUID transferId = transferWithUnknownOutcome(so);
+
+        lifecycle.refundSellerOrder(so, 4500, "GOODWILL", null, "goodwill:unknown-transfer-full");
+        assertEquals("FAILED", transferColumn("status"));
+        assertEquals(4500, balance("SELLER.RESERVED"));
+        lifecycle.processPendingTransfers();
+
+        // Cancelling it locally would release money the provider already paid out; it is resolved instead.
+        assertEquals("SUCCEEDED", transferColumn("status"));
+        assertEquals(Map.of("transfer-" + transferId, 4500L), provider.transferAmountByKey);
+        assertEquals(4500, postedTransfers());
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(-4500, balance("SELLER.PAYABLE"), "the seller owes the refunded order back");
+    }
+
+    /** A chargeback on the order's payment, held from the sellers (as the dispute webhook does). */
+    private UUID heldChargeback(UUID orderId, long amount) {
+        UUID dispute = jdbc.queryForObject("INSERT INTO marketplace_disputes(payment_id,provider_dispute_id,dispute_type,"
+                + "amount_minor,currency_code,status) SELECT id,?,'CHARGEBACK',?,'USD','OPEN' FROM marketplace_payments "
+                + "WHERE order_id=? RETURNING id", UUID.class, "dp_" + UUID.randomUUID(), amount, orderId);
+        lifecycle.holdForChargeback(dispute);
+        return dispute;
+    }
+
+    private void lostChargeback(UUID dispute) {
+        jdbc.update("UPDATE marketplace_disputes SET status='LOST',resolved_at=now() WHERE id=?", dispute);
+        lifecycle.settleChargeback(dispute, false);
+    }
+
+    @Test
+    void aChargebackLostWhileATransferOutcomeIsUnknownLeavesTheTransferToItsKey() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        UUID transferId = transferWithUnknownOutcome(so);
+
+        UUID dispute = heldChargeback(orderId, 4500);
+        assertEquals(-4500, balance("SELLER.PAYABLE"));
+        lostChargeback(dispute);
+        assertEquals("4500", transferColumn("transfer_amount_minor"));
+        assertEquals("FAILED", transferColumn("status"));
+        assertEquals(4500, balance("SELLER.RESERVED"));
+        assertEquals("FAILED", jdbc.queryForObject("SELECT transfer_reversal_status FROM "
+                + "marketplace_chargeback_allocations", String.class));
+
+        lifecycle.processPendingTransfers();
+        assertEquals("SUCCEEDED", transferColumn("status"));
+        assertEquals(Map.of("transfer-" + transferId, 4500L), provider.transferAmountByKey);
+        assertEquals(4500, postedTransfers());
+        assertEquals(-4500, balance("SELLER.PAYABLE"), "the lost chargeback is the seller's receivable");
+    }
+
+    @Test
+    void aTransferKeyRefusedForOtherParametersStaysUncertainAndIsNeverRequeuedUnderANewKey() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        UUID transferId = transferWithUnknownOutcome(so);
+        // A row whose amount changed after its attempt (as refunds did before they left attempted transfers
+        // alone): the provider refuses the key for other parameters (idempotency_error).
+        jdbc.update("UPDATE seller_transfers SET transfer_amount_minor=3500,adjustment_amount_minor=1000 WHERE id=?",
+                transferId);
+        lifecycle.processPendingTransfers();
+        assertEquals("FAILED", transferColumn("status"));
+        assertEquals("PROVIDER_UNCERTAIN", transferColumn("failure_code"));
+        assertEquals("true", transferColumn("ledger_reserved"));
+        assertEquals(4500, balance("SELLER.RESERVED"), "the reservation is kept: the money may be gone");
+
+        UUID admin = admin();
+        assertEquals("TRANSFER_NOT_REQUEUEABLE", tryRequeue(admin, transferId));
+        lifecycle.processPendingTransfers();
+        assertEquals(4500, providerTransferred(), "never paid again: " + provider.transferAmountByKey);
+        assertEquals("0", transferColumn("idempotency_generation"));
+    }
+
+    @Test
+    void aDefinitelyRejectedTransferIsRequeuedOnceUnderANewKeyGeneration() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        lifecycle.releaseSellerOrder(sellerOrder(orderId));
+        UUID transferId = UUID.fromString(transferColumn("id"));
+        provider.transferRejections.set(1);
+        lifecycle.processPendingTransfers();
+        assertEquals("account_invalid", transferColumn("failure_code"));
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(4500, balance("SELLER.PAYABLE"));
+
+        UUID admin = admin();
+        assertEquals(null, tryRequeue(admin, transferId));
+        assertEquals("TRANSFER_NOT_REQUEUEABLE", tryRequeue(admin, transferId), "only a failed transfer is re-queued");
+        assertEquals(4500, balance("SELLER.RESERVED"));
+        lifecycle.processPendingTransfers();
+        assertEquals("SUCCEEDED", transferColumn("status"));
+        assertEquals(Map.of("transfer-" + transferId + "-g1", 4500L), provider.transferAmountByKey);
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+    }
+
     @Test
     void disputeIsBookedAgainstThePlatformAndReversedWhenWon() {
         UUID orderId = placeOrder(1);
@@ -887,6 +1082,227 @@ class ShopPaymentLifecycleIntegrationTest {
         assertEquals(0, balance("SELLER.PAYABLE"));
         assertEquals(0, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers WHERE seller_order_id=?",
                 Integer.class, so2));
+    }
+
+    // ------------------------------------------------------------------ chargebacks: a failed step is redone
+
+    /**
+     * A crash at one step of a webhook handler (deploy, dropped connection, lock timeout), injected
+     * as a trigger that fails the matching writes until {@link #stopFailing} drops it.
+     */
+    private void failWrites(String table, String operation, String when) {
+        jdbc.execute("CREATE OR REPLACE FUNCTION test_injected_failure() RETURNS trigger LANGUAGE plpgsql AS "
+                + "$$ BEGIN RAISE EXCEPTION 'injected failure'; END $$");
+        jdbc.execute("CREATE TRIGGER test_injected_failure BEFORE " + operation + " ON " + table + " FOR EACH ROW "
+                + (when == null ? "" : "WHEN (" + when + ") ") + "EXECUTE FUNCTION test_injected_failure()");
+    }
+
+    private void stopFailing(String table) {
+        jdbc.execute("DROP TRIGGER IF EXISTS test_injected_failure ON " + table);
+    }
+
+    private int ledgerCount(String eventType) {
+        return jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions WHERE event_type=?",
+                Integer.class, eventType);
+    }
+
+    private String webhookStatus(String eventId) {
+        return jdbc.queryForObject("SELECT processing_status FROM marketplace_webhook_events WHERE external_event_id=?",
+                String.class, eventId);
+    }
+
+    @Test
+    void aChargebackWhoseHoldFailedIsHeldWhenTheEventIsRedelivered() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        failWrites("marketplace_chargeback_allocations", "INSERT", null);
+        try {
+            assertThrows(DataAccessException.class, () -> openChargeback(orderId, "dp_hold_crash", 4500));
+        } finally {
+            stopFailing("marketplace_chargeback_allocations");
+        }
+        assertEquals("RETRY", webhookStatus("evt_open_dp_hold_crash"));
+
+        payments.handleWebhook("evt_open_dp_hold_crash", "valid"); // the provider redelivers
+        assertEquals("PROCESSED", webhookStatus("evt_open_dp_hold_crash"));
+        assertEquals("HELD", jdbc.queryForObject("SELECT status FROM marketplace_chargeback_allocations", String.class));
+        assertEquals(1, ledgerCount("DISPUTE_OPENED"));
+        assertEquals(1, ledgerCount("CHARGEBACK_HOLD"));
+        assertEquals(4500, balance("PLATFORM.DISPUTE_LOSSES"));
+        assertEquals(4500, balance(CHARGEBACK_RECOVERY));
+        assertEquals(0, balance("SELLER.PENDING")); // the seller's share is held
+    }
+
+    @Test
+    void aChargebackWhoseOpeningEntryFailedIsBookedAndHeldWhenTheEventIsRedelivered() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        failWrites("marketplace_ledger_transactions", "INSERT", "NEW.event_type = 'DISPUTE_OPENED'");
+        try {
+            assertThrows(DataAccessException.class, () -> openChargeback(orderId, "dp_open_crash", 4500));
+        } finally {
+            stopFailing("marketplace_ledger_transactions");
+        }
+
+        payments.handleWebhook("evt_open_dp_open_crash", "valid");
+        assertEquals(1, ledgerCount("DISPUTE_OPENED"));
+        assertEquals(1, ledgerCount("CHARGEBACK_HOLD"));
+        assertEquals(4500, balance("PLATFORM.DISPUTE_LOSSES"));
+        assertEquals(4500, balance(CHARGEBACK_RECOVERY));
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM marketplace_disputes", Integer.class));
+    }
+
+    @Test
+    void aChargebackWhoseSettlementFailedIsSettledWhenTheEventIsRedeliveredAndThePausedTransferGoesOut() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        lifecycle.releaseSellerOrder(sellerOrder(orderId)); // transfer queued, not yet sent
+        openChargeback(orderId, "dp_settle_crash", 4500);
+        failWrites("marketplace_chargeback_allocations", "UPDATE", null);
+        try {
+            assertThrows(DataAccessException.class, () -> closeChargeback("dp_settle_crash", "won"));
+        } finally {
+            stopFailing("marketplace_chargeback_allocations");
+        }
+        assertEquals("RETRY", webhookStatus("evt_close_dp_settle_crash"));
+
+        payments.handleWebhook("evt_close_dp_settle_crash", "valid");
+        assertEquals("WON", jdbc.queryForObject("SELECT status FROM marketplace_disputes", String.class));
+        assertEquals("RETURNED", jdbc.queryForObject("SELECT status FROM marketplace_chargeback_allocations",
+                String.class));
+        assertEquals(1, ledgerCount("CHARGEBACK_HOLD_RETURNED"));
+        assertEquals(1, ledgerCount("DISPUTE_WON"));
+        assertEquals(0, balance(CHARGEBACK_RECOVERY));
+        assertEquals(0, balance("PLATFORM.DISPUTE_LOSSES"));
+        lifecycle.processPendingTransfers(); // no longer waits on a hold that is never settled
+        assertEquals(1, provider.transferCalls.get());
+        assertEquals(0, balance("SELLER.RESERVED"));
+    }
+
+    @Test
+    void aWonChargebackWhoseLedgerEntryFailedIsBookedWhenTheEventIsRedelivered() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        openChargeback(orderId, "dp_won_crash", 4500);
+        failWrites("marketplace_ledger_transactions", "INSERT", "NEW.event_type = 'DISPUTE_WON'");
+        try {
+            assertThrows(DataAccessException.class, () -> closeChargeback("dp_won_crash", "won"));
+        } finally {
+            stopFailing("marketplace_ledger_transactions");
+        }
+
+        payments.handleWebhook("evt_close_dp_won_crash", "valid");
+        assertEquals(1, ledgerCount("DISPUTE_WON"));
+        assertEquals(1, ledgerCount("CHARGEBACK_HOLD_RETURNED")); // the hold is returned once
+        assertEquals(0, balance("PLATFORM.DISPUTE_LOSSES"));
+        assertEquals(0, balance(CHARGEBACK_RECOVERY));
+        assertEquals(4500, balance("SELLER.PENDING"));
+    }
+
+    @Test
+    void aDisputeLeftHalfDoneByAnEarlierAttemptIsCompletedByTheRetriedEvents() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID paymentId = jdbc.queryForObject("SELECT id FROM marketplace_payments WHERE order_id=?", UUID.class, orderId);
+        // What a failed non-atomic attempt committed: the dispute row, but neither its entry nor the hold.
+        jdbc.update("INSERT INTO marketplace_disputes(payment_id,provider_dispute_id,dispute_type,amount_minor,"
+                + "currency_code,status) VALUES(?,'dp_half','CHARGEBACK',4500,'USD','OPEN')", paymentId);
+        openChargeback(orderId, "dp_half", 4500);
+        assertEquals(1, ledgerCount("DISPUTE_OPENED"));
+        assertEquals("HELD", jdbc.queryForObject("SELECT status FROM marketplace_chargeback_allocations", String.class));
+        assertEquals(4500, balance(CHARGEBACK_RECOVERY));
+
+        // Then the outcome committed, but neither the settlement nor DISPUTE_WON.
+        jdbc.update("UPDATE marketplace_disputes SET status='WON',resolved_at=now() WHERE provider_dispute_id='dp_half'");
+        closeChargeback("dp_half", "won");
+        assertEquals("RETURNED", jdbc.queryForObject("SELECT status FROM marketplace_chargeback_allocations",
+                String.class));
+        assertEquals(1, ledgerCount("DISPUTE_WON"));
+        assertEquals(0, balance("PLATFORM.DISPUTE_LOSSES"));
+        assertEquals(0, balance(CHARGEBACK_RECOVERY));
+        assertEquals(4500, balance("SELLER.PENDING"));
+    }
+
+    @Test
+    void aChargebackClosedBeforeItsOpeningEventIsHeldAndChargedOnce() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        String charge = jdbc.queryForObject("SELECT provider_charge_id FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId);
+        // Providers do not promise order: the closed event (which carries the whole dispute) comes first.
+        provider.registerEvent("evt_early_close", "charge.dispute.closed", null, Map.of("id", "dp_early",
+                "charge", charge, "amount", 4500, "currency", "usd", "status", "lost"));
+        payments.handleWebhook("evt_early_close", "valid");
+        openChargeback(orderId, "dp_early", 4500);
+
+        assertEquals("LOST", jdbc.queryForObject("SELECT status FROM marketplace_disputes", String.class));
+        assertEquals("CHARGED", jdbc.queryForObject("SELECT status FROM marketplace_chargeback_allocations",
+                String.class));
+        assertEquals(1, ledgerCount("DISPUTE_OPENED"));
+        assertEquals(1, ledgerCount("CHARGEBACK_HOLD"));
+        assertEquals(0, ledgerCount("DISPUTE_WON"));
+        assertEquals(4500, balance("PLATFORM.DISPUTE_LOSSES"));
+        assertEquals(0, balance("SELLER.PENDING")); // charged, never paid out
+    }
+
+    @Test
+    void aLedgerPostRacingTheSameKeyReturnsTheOriginalAndLeavesTheCallersTransactionUsable() throws Exception {
+        UUID orderId = placeOrder(1);
+        LedgerService ledger = ctx.getBean(LedgerService.class);
+        List<LedgerService.Entry> lines = List.of(
+                new LedgerService.Entry("PLATFORM.DISPUTE_FEES", "PLATFORM", null, "DEBIT", 100),
+                new LedgerService.Entry("PLATFORM.CASH", "PLATFORM", null, "CREDIT", 100));
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+
+        // Twice in one transaction: the second post returns the first.
+        String sequential = "test-ledger-sequential-" + UUID.randomUUID();
+        tx.executeWithoutResult(s -> assertEquals(
+                ledger.post("DISPUTE_FEE", sequential, orderId, null, null, "USD", "fee", lines),
+                ledger.post("DISPUTE_FEE", sequential, orderId, null, null, "USD", "fee", lines)));
+
+        // Concurrently: the second insert waits on the first transaction's uncommitted key.
+        String key = "test-ledger-race-" + UUID.randomUUID();
+        var firstPosted = new java.util.concurrent.CountDownLatch(1);
+        var releaseFirst = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> tx.execute(s -> {
+                UUID id = ledger.post("DISPUTE_FEE", key, orderId, null, null, "USD", "fee", lines);
+                firstPosted.countDown();
+                try {
+                    assertTrue(releaseFirst.await(30, java.util.concurrent.TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                return id;
+            }));
+            assertTrue(firstPosted.await(30, java.util.concurrent.TimeUnit.SECONDS));
+            var second = pool.submit(() -> tx.execute(s -> {
+                UUID id = ledger.post("DISPUTE_FEE", key, orderId, null, null, "USD", "fee", lines);
+                // The caller's transaction must still be usable after the duplicate.
+                jdbc.update("UPDATE orders SET updated_at=now() WHERE id=?", orderId);
+                return id;
+            }));
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+            while (jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
+                    + "AND wait_event_type='Lock' AND query LIKE 'INSERT INTO marketplace_ledger_transactions%'",
+                    Integer.class) == 0) {
+                assertFalse(second.isDone(), "the second post should wait on the first transaction's key");
+                assertTrue(System.nanoTime() < deadline, "the second post never waited on the first");
+                Thread.sleep(20);
+            }
+            releaseFirst.countDown();
+            UUID original = first.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(original, second.get(30, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            releaseFirst.countDown();
+            pool.shutdownNow();
+        }
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions "
+                + "WHERE idempotency_key=?", Integer.class, key));
+        assertEquals(2, (int) jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_entries e "
+                + "JOIN marketplace_ledger_transactions t ON t.id=e.ledger_transaction_id WHERE t.idempotency_key=?",
+                Integer.class, key));
     }
 
     @Test
@@ -1744,6 +2160,134 @@ class ShopPaymentLifecycleIntegrationTest {
         assertFalse(orders.detail(buyerUser, orderId).sellerOrders().getFirst().canOpenCase());
         assertEquals("CASE_WINDOW_CLOSED", assertThrows(ResponseStatusException.class,
                 () -> cases.open(buyerUser, so, "OTHER", "Late complaint")).getReason());
+    }
+
+    @Test
+    void noNewCaseOnceAModeratorDecidedOneAndOnlyOneReopenAfterAWithdrawal() {
+        UUID moderator = moderator();
+        // Declined: the buyer cannot open the same case again (it would re-hold the earnings and re-queue it).
+        UUID declinedOrder = dispatchedOrder();
+        UUID declined = sellerOrder(declinedOrder);
+        BuyerCaseView first = cases.open(buyerUser, declined, "NOT_AS_DESCRIBED", "Wrong colour");
+        cases.resolve(moderator, first.id(), "DECLINE", null, "Matches the listing photos");
+        assertFalse(orders.detail(buyerUser, declinedOrder).sellerOrders().getFirst().canOpenCase());
+        assertEquals("CASE_ALREADY_DECIDED", assertThrows(ResponseStatusException.class,
+                () -> cases.open(buyerUser, declined, "NOT_AS_DESCRIBED", "Still the wrong colour")).getReason());
+        assertTrue(cases.openCases(moderator, null, null).items().stream().noneMatch(c -> c.sellerOrderId()
+                .equals(declined)));
+
+        // Partly refunded: also decided, even though money is still refundable.
+        UUID refundedOrder = dispatchedOrder();
+        UUID refunded = sellerOrder(refundedOrder);
+        cases.resolve(moderator, cases.open(buyerUser, refunded, "DAMAGED", "Cracked").id(), "REFUND", 1000L, "Part");
+        assertFalse(orders.detail(buyerUser, refundedOrder).sellerOrders().getFirst().canOpenCase());
+        assertEquals("CASE_ALREADY_DECIDED", assertThrows(ResponseStatusException.class,
+                () -> cases.open(buyerUser, refunded, "OTHER", "Want the rest")).getReason());
+
+        // Withdrawn: one more case is allowed (the seller may not have kept a promise), but not a third.
+        UUID withdrawnOrder = dispatchedOrder();
+        UUID withdrawn = sellerOrder(withdrawnOrder);
+        cases.withdraw(buyerUser, cases.open(buyerUser, withdrawn, "NOT_RECEIVED", "Nothing yet").id());
+        assertTrue(orders.detail(buyerUser, withdrawnOrder).sellerOrders().getFirst().canOpenCase());
+        BuyerCaseView reopened = cases.open(buyerUser, withdrawn, "NOT_RECEIVED", "Still nothing");
+        assertEquals("CASE_ALREADY_OPEN", assertThrows(ResponseStatusException.class,
+                () -> cases.open(buyerUser, withdrawn, "OTHER", "Again")).getReason());
+        cases.withdraw(buyerUser, reopened.id());
+        assertFalse(orders.detail(buyerUser, withdrawnOrder).sellerOrders().getFirst().canOpenCase());
+        assertEquals("CASE_LIMIT_REACHED", assertThrows(ResponseStatusException.class,
+                () -> cases.open(buyerUser, withdrawn, "NOT_RECEIVED", "Third time")).getReason());
+    }
+
+    // ------------------------------------------------------------------ returns before delivery
+
+    private boolean statusHistory(UUID sellerOrderId, String from, String to) {
+        return jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM seller_order_status_history WHERE seller_order_id=? "
+                + "AND from_status=? AND to_status=?)", Boolean.class, sellerOrderId, from, to);
+    }
+
+    @Test
+    void aReturnCanOnlyBeRequestedOnceTheOrderIsDelivered() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        assertFalse(orders.detail(buyerUser, orderId).sellerOrders().getFirst().canRequestReturn());
+        assertEquals("RETURN_NOT_ELIGIBLE", assertThrows(ResponseStatusException.class,
+                () -> orders.requestReturn(buyerUser, so, "DAMAGED", "Torn",
+                        List.of(new OrderService.ReturnItemInput(itemOf(so), 1, "REFUND")), List.of())).getReason());
+        assertEquals("DISPATCHED", soStatus(so));
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM return_requests WHERE seller_order_id=?", Long.class,
+                so));
+    }
+
+    @Test
+    void rejectingAReturnPutsTheOrderBackInTheStatusItHadWithAHistoryRow() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        orders.confirmDelivery(buyerUser, so);
+        java.sql.Timestamp deliveredAt = jdbc.queryForObject("SELECT delivered_at FROM seller_orders WHERE id=?",
+                java.sql.Timestamp.class, so);
+        var request = orders.requestReturn(buyerUser, so, "DAMAGED", "Torn",
+                List.of(new OrderService.ReturnItemInput(itemOf(so), 1, "REFUND")), List.of());
+        sellerOrders.decideReturn(sellerUser, shopId, request.id(), false, "Not damaged in the photos");
+        assertEquals("DELIVERED", soStatus(so));
+        assertEquals(deliveredAt, jdbc.queryForObject("SELECT delivered_at FROM seller_orders WHERE id=?",
+                java.sql.Timestamp.class, so));
+        assertEquals("FULFILLED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, orderId));
+        assertTrue(statusHistory(so, "RETURN_REQUESTED", "DELIVERED"));
+        assertTrue(statusHistory(so, "DELIVERED", "RETURN_REQUESTED"));
+
+        // An order that already had part of it returned goes back to PARTIALLY_RETURNED, not DELIVERED.
+        UUID twoUnits = placeOrder(2);
+        pay(twoUnits);
+        UUID so2 = sellerOrder(twoUnits);
+        sellerOrders.accept(sellerUser, shopId, so2);
+        Shipment shipment = sellerOrders.createShipment(sellerUser, shopId, so2, new ShipmentInput("EXTERNAL",
+                List.of(new ShipmentLineInput(itemOf(so2), 2)), List.of(), "Test Carrier", null, "TRK-2U", null, null));
+        sellerOrders.dispatch(sellerUser, shopId, so2, shipment.id());
+        orders.confirmDelivery(buyerUser, so2);
+        var firstReturn = orders.requestReturn(buyerUser, so2, "DAMAGED", "One torn",
+                List.of(new OrderService.ReturnItemInput(itemOf(so2), 1, "REFUND")), List.of());
+        sellerOrders.decideReturn(sellerUser, shopId, firstReturn.id(), true, null);
+        sellerOrders.receiveReturn(sellerUser, shopId, firstReturn.id(), null);
+        assertEquals("PARTIALLY_RETURNED", soStatus(so2));
+        var secondReturn = orders.requestReturn(buyerUser, so2, "CHANGED_MIND", "Other one too",
+                List.of(new OrderService.ReturnItemInput(itemOf(so2), 1, "REFUND")), List.of());
+        sellerOrders.decideReturn(sellerUser, shopId, secondReturn.id(), false, "Outside the returns policy");
+        assertEquals("PARTIALLY_RETURNED", soStatus(so2));
+        assertTrue(statusHistory(so2, "RETURN_REQUESTED", "PARTIALLY_RETURNED"));
+    }
+
+    @Test
+    void rejectingAReturnRequestedBeforeDeliveryLetsTheOrderBeDeliveredAndClosesTheCaseWindow() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        // A return request on a dispatched, not yet delivered order, as the API used to accept.
+        UUID returnId = UUID.randomUUID();
+        jdbc.update("INSERT INTO return_requests(id,seller_order_id,customer_user_id,reason_code,description) "
+                + "VALUES(?,?,?,'DAMAGED','Torn')", returnId, so, buyerUser);
+        jdbc.update("INSERT INTO return_request_items(return_request_id,order_item_id,quantity,requested_resolution) "
+                + "VALUES(?,?,1,'REFUND')", returnId, itemOf(so));
+        jdbc.update("UPDATE seller_orders SET status='RETURN_REQUESTED' WHERE id=?", so);
+        jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,to_status,reason,actor_user_id) "
+                + "VALUES(?,'RETURN_REQUESTED','Customer return request',?)", so, buyerUser);
+
+        sellerOrders.decideReturn(sellerUser, shopId, returnId, false, "Not damaged in the photos");
+        // Never delivered: back to DISPATCHED, so delivery can still be confirmed and the case window starts then.
+        assertEquals("DISPATCHED", soStatus(so));
+        assertNull(jdbc.queryForObject("SELECT delivered_at FROM seller_orders WHERE id=?", java.sql.Timestamp.class, so));
+        assertTrue(statusHistory(so, "RETURN_REQUESTED", "DISPATCHED"));
+        assertEquals("PARTIALLY_FULFILLED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class,
+                orderId));
+        assertTrue(orders.detail(buyerUser, orderId).sellerOrders().getFirst().canConfirmDelivery());
+
+        jdbc.update("UPDATE seller_orders SET dispatched_at=now()-interval '90 days' WHERE id=?", so);
+        assertEquals(1, lifecycle.autoConfirmDeliveries());
+        assertEquals("DELIVERED", soStatus(so));
+        assertNotNull(jdbc.queryForObject("SELECT delivered_at FROM seller_orders WHERE id=?", java.sql.Timestamp.class,
+                so));
+        jdbc.update("UPDATE seller_orders SET delivered_at=now()-interval '31 days' WHERE id=?", so);
+        assertFalse(orders.detail(buyerUser, orderId).sellerOrders().getFirst().canOpenCase());
+        assertEquals("CASE_WINDOW_CLOSED", assertThrows(ResponseStatusException.class,
+                () -> cases.open(buyerUser, so, "OTHER", "Months later")).getReason());
     }
 
     // ------------------------------------------------------------------ tax reversals

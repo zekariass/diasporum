@@ -684,6 +684,104 @@ class ShopArifPayIntegrationTest {
                 + "AND item_type='REFUND'", String.class, withStatements.get("runId")));
     }
 
+    // ------------------------------------------------------------------ manual payouts after refunds
+
+    /** An order paid with ArifPay and released: its earnings wait for finance as a manual payout. */
+    UUID releasedOrder() throws Exception {
+        UUID orderId = place(shop).orderId();
+        String sessionId = session(orderId);
+        STATUS.put(sessionId, "SUCCESS");
+        notifyArifPay(sessionId, null);
+        UUID so = jdbc.queryForObject("SELECT id FROM seller_orders WHERE order_id=?", UUID.class, orderId);
+        lifecycle.releaseSellerOrder(so);
+        return so;
+    }
+
+    UUID awaitingPayout() {
+        return jdbc.queryForObject("SELECT id FROM marketplace_payouts WHERE status='AWAITING_MANUAL_PAYMENT'",
+                UUID.class);
+    }
+
+    long payoutAmount(UUID payoutId) {
+        return count("SELECT amount_minor FROM marketplace_payouts WHERE id=?", payoutId);
+    }
+
+    long paidOut(UUID payoutId) {
+        return count("SELECT COALESCE(sum(e.amount_minor),0) FROM marketplace_ledger_entries e JOIN "
+                + "marketplace_ledger_transactions t ON t.id=e.ledger_transaction_id WHERE t.event_type='PAYOUT_COMPLETED' "
+                + "AND t.marketplace_payout_id=? AND e.ledger_account_code='PLATFORM.CASH'", payoutId);
+    }
+
+    String refusal(UUID payoutId, String reference) {
+        return assertThrows(ResponseStatusException.class, () -> manualPayouts.markPaid(admin, payoutId, reference,
+                null)).getReason();
+    }
+
+    @Test
+    void aReturnRefundTakesTheSellersShareOutOfTheQueuedManualPayout() throws Exception {
+        UUID so = releasedOrder(); // 35.00 ETB, 10% commission: 31.50 queued for finance
+        UUID payoutId = awaitingPayout();
+        assertEquals(3150, payoutAmount(payoutId));
+        assertEquals(3150, balance("SELLER.RESERVED"));
+
+        // A return refunds 20.00: the seller bears 18.00 of it, the platform gives back 2.00 of commission.
+        lifecycle.refundSellerOrder(so, 2000, "RETURN", shop.owner(), "return:test-" + so);
+        assertEquals(1350, payoutAmount(payoutId), "the queued payout drops by the seller's share");
+        assertEquals(1350L, count("SELECT amount_minor FROM marketplace_payout_items WHERE payout_id=?", payoutId));
+        assertEquals("AWAITING_MANUAL_PAYMENT", jdbc.queryForObject("SELECT status FROM marketplace_payouts WHERE id=?",
+                String.class, payoutId));
+        assertEquals(1350, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"), "the seller owes nothing and is owed nothing else");
+
+        manualPayouts.markPaid(admin, payoutId, "CBE-FT-002", null);
+        assertEquals(1350, paidOut(payoutId), "finance pays only what is still due");
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertLedgerBalanced();
+    }
+
+    @Test
+    void aFullRefundCancelsTheQueuedManualPayout() throws Exception {
+        UUID so = releasedOrder();
+        UUID payoutId = awaitingPayout();
+
+        lifecycle.refundSellerOrder(so, 3500, "RETURN", shop.owner(), "return:test-" + so);
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM marketplace_payouts WHERE id=?", String.class,
+                payoutId));
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertTrue(manualPayouts.awaiting(admin).isEmpty());
+        assertEquals("MANUAL_PAYOUT_NOT_AWAITING", refusal(payoutId, "CBE-FT-003"));
+        assertEquals(0, paidOut(payoutId));
+        assertLedgerBalanced();
+    }
+
+    @Test
+    void financeCannotMarkAPayoutPaidOnceTheSellerOrItsAccountLostStandingOrItIsNoLongerDue() throws Exception {
+        UUID so = releasedOrder();
+        UUID payoutId = awaitingPayout();
+        UUID account = jdbc.queryForObject("SELECT payee_payout_account_id FROM marketplace_payouts WHERE id=?",
+                UUID.class, payoutId);
+
+        jdbc.update("UPDATE marketplace_sellers SET status='SUSPENDED' WHERE id=?", shop.sellerId());
+        assertEquals("MANUAL_PAYOUT_SELLER_NOT_PAYABLE", refusal(payoutId, "CBE-FT-004"));
+        jdbc.update("UPDATE marketplace_sellers SET status='ACTIVE' WHERE id=?", shop.sellerId());
+
+        paymentsAdmin.setPayeeAccountStatus(admin, account, "SUSPENDED", "Bank flagged the account");
+        assertEquals("MANUAL_PAYOUT_ACCOUNT_NOT_VERIFIED", refusal(payoutId, "CBE-FT-004"));
+        paymentsAdmin.setPayeeAccountStatus(admin, account, "VERIFIED", "Bank cleared the account");
+
+        // A payout left at its old amount after a refund (as payouts queued before refunds reduced them were).
+        lifecycle.refundSellerOrder(so, 2000, "RETURN", shop.owner(), "return:test-" + so);
+        jdbc.update("UPDATE marketplace_payouts SET amount_minor=3150 WHERE id=?", payoutId);
+        assertEquals("MANUAL_PAYOUT_AMOUNT_NOT_DUE", refusal(payoutId, "CBE-FT-004"));
+        assertEquals("AWAITING_MANUAL_PAYMENT", jdbc.queryForObject("SELECT status FROM marketplace_payouts WHERE id=?",
+                String.class, payoutId));
+        assertEquals(0, paidOut(payoutId));
+        assertEquals(0L, count("SELECT count(*) FROM audit_logs WHERE action_key='SHOP_MANUAL_PAYOUT_PAID' "
+                + "AND target_id=?", payoutId));
+    }
+
     @Test
     void taxIsTheSellersAndNeverFiledWhenArifPayCollects() throws Exception {
         jdbc.update("UPDATE tax_provider_configurations SET provider_key=?,non_secret_configuration='{}'::jsonb "

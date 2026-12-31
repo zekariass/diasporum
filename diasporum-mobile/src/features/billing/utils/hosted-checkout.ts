@@ -4,13 +4,11 @@
  * app then asks the backend to confirm the payment with the provider. The return URL and its
  * `result` parameter are only a cue to ask; they never decide whether the payment succeeded.
  */
+import { handOffPaymentPage } from "@/shared/payments/payment-page-handoff";
 import type { CheckoutResult, PaymentState } from "../types/billing-types";
 
 /** Providers whose subscription checkout is a hosted page (not an app-store purchase). */
 export const HOSTED_CHECKOUT_PROVIDERS = ["ARIFPAY"] as const;
-
-/** Path of the backend's hosted-checkout return page (GET /api/v1/billing/checkout/return). */
-export const RETURN_PATH = "/api/v1/billing/checkout/return";
 
 export function isHostedCheckoutProvider(providerKey: string): boolean {
   return (HOSTED_CHECKOUT_PROVIDERS as readonly string[]).includes(providerKey);
@@ -23,33 +21,22 @@ export function hostedCheckoutUrl(result: CheckoutResult): string | null {
   return typeof url === "string" && url.startsWith("https://") ? url : null;
 }
 
-export function isReturnUrl(url: string, returnUrlPrefix?: string | null): boolean {
-  if (returnUrlPrefix && url.startsWith(returnUrlPrefix)) return true;
-  try {
-    return new URL(url).pathname.endsWith(RETURN_PATH);
-  } catch {
-    return false;
-  }
-}
-
-/** What the provider told the customer on the way back: a hint for wording only. */
-export function returnHint(url: string): "success" | "cancelled" | "error" {
-  try {
-    const result = new URL(url).searchParams.get("result")?.toLowerCase();
-    return result === "cancelled" || result === "error" ? result : "success";
-  } catch {
-    return "success";
-  }
-}
-
 /**
- * Wallet and banking apps (telebirr, CBE Birr…) are opened through their own URL schemes;
- * those must leave the WebView and go to the OS.
+ * Leaves a checkout result's hosted page for the hosted-checkout screen and returns that screen's
+ * route, or null when the provider asked for no hosted page. The route carries the payment id
+ * only: any route can be opened by a link, so the page never goes in it.
  */
-export function opensOutsideWebView(url: string): boolean {
-  const scheme = url.split(":", 1)[0]?.toLowerCase() ?? "";
-  return scheme !== "https" && scheme !== "http" && scheme !== "about" && scheme !== "data"
-    && scheme !== "blob";
+export function handOffHostedCheckout(
+  result: CheckoutResult,
+): { pathname: "/(app)/billing/hosted/[paymentId]"; params: { paymentId: string } } | null {
+  const url = hostedCheckoutUrl(result);
+  if (!url) return null;
+  const prefix = result.details?.returnUrlPrefix;
+  handOffPaymentPage("billing", result.paymentId, {
+    paymentUrl: url,
+    paymentReturnUrlPrefix: typeof prefix === "string" && prefix ? prefix : null,
+  });
+  return { pathname: "/(app)/billing/hosted/[paymentId]", params: { paymentId: result.paymentId } };
 }
 
 /**
