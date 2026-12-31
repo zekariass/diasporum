@@ -46,8 +46,11 @@ const mount = (node: React.ReactElement) =>
     </SafeAreaProvider>,
   );
 
+const PLATFORMS = "EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS";
+
 beforeEach(() => {
   jest.clearAllMocks();
+  process.env[PLATFORMS] = "ios,android";
   mockClient.post.mockResolvedValue({ id: "campaign-1" });
 });
 
@@ -91,6 +94,21 @@ describe("BoostScreen", () => {
         { authenticated: true },
       ),
     );
+  });
+
+  it("keeps the free boost and hides paid ones where the app may not take payment", async () => {
+    delete process.env[PLATFORMS];
+    mockClient.get.mockResolvedValue(options());
+    const premium = await mount(<BoostScreen />);
+    expect(await screen.findByText("Use your free boost")).toBeTruthy();
+    expect(screen.queryByText("Set your own budget")).toBeNull();
+    await premium.unmount();
+
+    mockClient.get.mockResolvedValue(options({ free: { included: false, remaining: 0, limit: null, views: 0, days: 0 } }));
+    await mount(<BoostScreen />);
+    expect(await screen.findByText("Boost for free with Premium")).toBeTruthy();
+    expect(screen.queryByText("BUDGET")).toBeNull();
+    expect(screen.queryByText("Total")).toBeNull();
   });
 
   it("offers nothing to press when neither way is open", async () => {

@@ -19,17 +19,16 @@ import { formatMinor, toMinor } from "./ad-money";
 import { friendlyAdsMessage } from "./ads-errors";
 
 /**
- * App-store rules may treat paying for ad promotion inside the app as a digital purchase
- * that needs the store's in-app purchase. This switch hides in-app funding per platform
- * without a backend change: EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS="android,ios"
- * (default), "android", or "" (off everywhere). Hidden platforms keep the old flow: the
- * Diasporum team sends payment details.
+ * Where members can pay for ads and boosts in the app with a card, bank transfer or ArifPay.
+ * Off by default: Apple requires in-app purchase for ads and boosts shown in the same app
+ * (guideline 3.1.3(g)), and Google Play requires its own billing for digital services. Turn on
+ * per platform with EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS="android,ios". Where it is off,
+ * free Premium boosts still work and the Diasporum team sends campaigns their payment details.
  */
 export function adFundingPlatforms(
   raw: string | undefined = process.env.EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS,
 ): string[] {
-  if (raw === undefined) return ["android", "ios"];
-  return raw
+  return (raw ?? "")
     .split(",")
     .map((p) => p.trim().toLowerCase())
     .filter(Boolean);

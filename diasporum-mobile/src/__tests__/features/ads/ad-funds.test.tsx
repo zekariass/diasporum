@@ -140,12 +140,15 @@ function campaign(over: Partial<CampaignView> = {}): CampaignView {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  process.env.EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS = "ios,android";
   mockParams = {};
 });
 
 describe("funding helpers", () => {
   it("gates in-app funding per platform", () => {
-    expect(adFundingPlatforms(undefined)).toEqual(["android", "ios"]);
+    expect(adFundingPlatforms()).toEqual(["ios", "android"]);
+    delete process.env.EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS;
+    expect(adFundingPlatforms()).toEqual([]);
     expect(adFundingPlatforms(" Android ,")).toEqual(["android"]);
     expect(adFundingPlatforms("")).toEqual([]);
     expect(inAppFundingEnabled("ios", ["android"])).toBe(false);
@@ -292,6 +295,13 @@ describe("AddFundsScreen", () => {
     );
   });
 
+  it("asks for no payment where the app may not take it", async () => {
+    delete process.env.EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS;
+    await mount(<AddFundsScreen />);
+    expect(await screen.findByText(/isn't available in this version of the app/)).toBeTruthy();
+    expect(mockApiClient.get).not.toHaveBeenCalled();
+  });
+
   it("explains why a campaign cannot be funded", async () => {
     mockParams = { campaignId: "c1" };
     mockApiClient.get.mockResolvedValue(funding({ fundable: false, reason: "AD_NO_PAYMENT_METHOD", methods: [] }));
@@ -356,7 +366,7 @@ describe("AdsBillingScreen", () => {
     });
     await mount(<AdsBillingScreen />);
 
-    expect(await screen.findByText(/Funds you add in the app appear here/)).toBeTruthy();
+    expect(await screen.findByText(/Funds you add appear here/)).toBeTruthy();
     expect(screen.queryByText(/not currently available/)).toBeNull();
     const row = await screen.findByLabelText("£50.00 · Diwali offers");
     expect(screen.getByText(/Proof rejected — Unreadable receipt/)).toBeTruthy();
