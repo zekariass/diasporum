@@ -10,6 +10,7 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import type { BillingOption } from "../types/billing-types";
 import { arrangementLabel, formatAmount } from "../utils/billing-format";
+import { providerLabel } from "../utils/store";
 import type { BenefitLine } from "../utils/plan-benefits";
 import { byTerm, perMonth, savingPercent, termMonths, termName } from "../utils/plan-terms";
 import { BenefitList } from "./benefit-list";
@@ -64,7 +65,7 @@ export function PlanCard({
           const each = months && months > 1 && monthly != null
             ? t("premium.perMonthPrice", { price: formatAmount(monthly, o.currencyCode) })
             : null;
-          const how = sameWay ? null : `${arrangementLabel(o.billingArrangement)} · ${o.providerDisplayName}`;
+          const how = sameWay ? null : `${arrangementLabel(o.billingArrangement)} · ${providerLabel(o.providerKey, o.providerDisplayName)}`;
           return (
             <Pressable
               key={optionKey(o)}

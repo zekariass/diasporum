@@ -13,6 +13,7 @@ export function ChoiceRow({
   title,
   detail,
   note,
+  price,
   selected,
   onPress,
 }: {
@@ -21,6 +22,8 @@ export function ChoiceRow({
   detail: string;
   /** Small highlighted line under the detail. */
   note?: string | null;
+  /** Shown before the radio button. */
+  price?: string;
   selected: boolean;
   onPress: () => void;
 }) {
@@ -30,7 +33,7 @@ export function ChoiceRow({
       onPress={onPress}
       accessibilityRole="radio"
       accessibilityState={{ selected, checked: selected }}
-      accessibilityLabel={[title, detail, note].filter(Boolean).join(". ")}
+      accessibilityLabel={[title, detail, note, price].filter(Boolean).join(". ")}
       style={({ pressed }) => [
         styles.option,
         {
@@ -48,6 +51,7 @@ export function ChoiceRow({
           <ThemedText style={[TextStyles.labelSmall, { color: theme.premium }]}>{note}</ThemedText>
         ) : null}
       </View>
+      {price ? <ThemedText style={TextStyles.headline}>{price}</ThemedText> : null}
       <View
         style={[
           styles.radio,

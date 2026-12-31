@@ -4,6 +4,7 @@ import com.diasporum.backend.billing.BillingPurchasesApi;
 import com.diasporum.backend.billing.internal.domain.BillingModels.CheckoutCommand;
 import com.diasporum.backend.billing.internal.domain.BillingModels.CountryBillingSettings;
 import com.diasporum.backend.billing.internal.domain.BillingModels.ProviderCapability;
+import com.diasporum.backend.billing.internal.domain.CheckoutRoute;
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProvider;
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProvider.PaymentInitiation;
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProviderRegistry;
@@ -37,8 +38,8 @@ import tools.jackson.databind.ObjectMapper;
  * billing country is the profile's current country (never client-chosen), a provider is
  * offered only when its country capability is enabled, supports one-time payments in the
  * currency, its registry row is active and operational and its adapter is configured.
- * App-store (SDK_RECEIPT) providers are never offered: they sell catalogue products, not
- * arbitrary amounts.
+ * Which of them an app sees follows {@link CheckoutRoute}. The app store sells products rather
+ * than amounts, in its own currency, so country currencies do not apply to it.
  *
  * <p>Settlement is not here: the existing confirmation paths settle the payment and
  * {@link BillingOrderFulfilment} publishes the paid event.
@@ -74,22 +75,25 @@ public class BillingOneTimePurchaseService implements BillingPurchasesApi {
 
     @Override
     @Transactional(readOnly = true)
-    public List<PaymentOption> oneTimePaymentOptions(UUID userId, String currencyCode) {
+    public List<PaymentOption> oneTimePaymentOptions(UUID userId, String currencyCode, String platform) {
         String currency = normalized(currencyCode);
         UUID countryId = identity.profileSummary(userId).map(ProfileSummary::currentCountryId)
                 .orElse(null);
         if (currency == null || countryId == null || !taxonomy.isCountryActive(countryId)) {
             return List.of();
         }
-        Optional<CountryBillingSettings> settings = config.settings(countryId)
-                .filter(s -> s.active() && s.billingEnabled() && s.supportsCurrency(currency));
-        if (settings.isEmpty()) {
+        Optional<CountryBillingSettings> settings = config.settings(countryId);
+        CheckoutRoute route = CheckoutRoute.of(platform, settings.orElse(null));
+        boolean store = route == CheckoutRoute.STORE;
+        if (!settings.map(s -> s.active() && s.billingEnabled()
+                && (store || s.supportsCurrency(currency))).orElse(store)) {
             return List.of();
         }
-        return config.capabilities(countryId).stream()
-                .filter(c -> usable(c, currency))
+        String iso2 = countryIso2(countryId);
+        return config.offeredCapabilities(countryId).stream()
+                .filter(c -> c.store() == store && usable(c, currency, iso2))
                 .map(c -> new PaymentOption(c.providerKey(), c.displayName(), c.supportedMethods(),
-                        c.manual()))
+                        c.manual(), c.store()))
                 .toList();
     }
 
@@ -119,20 +123,31 @@ public class BillingOneTimePurchaseService implements BillingPurchasesApi {
         UUID userId = command.userId();
         requireActiveProfile(userId);
         UUID countryId = billingCountry(userId);
-        CountryBillingSettings settings = config.settings(countryId).orElseThrow(
-                () -> error(HttpStatus.CONFLICT, "BILLING_COUNTRY_NOT_CONFIGURED"));
+        boolean store = command.storeProductId() != null;
+        CountryBillingSettings settings = config.settings(countryId)
+                .or(() -> store ? Optional.of(CountryBillingSettings.storeOnly(countryId)) : Optional.empty())
+                .orElseThrow(() -> error(HttpStatus.CONFLICT, "BILLING_COUNTRY_NOT_CONFIGURED"));
         if (!settings.active() || !settings.billingEnabled()) {
             throw error(HttpStatus.CONFLICT, "BILLING_NOT_ENABLED_IN_COUNTRY");
         }
-        if (!settings.supportsCurrency(currency)) {
+        if (!store && !settings.supportsCurrency(currency)) {
             throw error(HttpStatus.CONFLICT, "BILLING_CURRENCY_NOT_SUPPORTED");
         }
         ProviderCapability capability = requireCapability(command.providerKey(), countryId,
-                currency, command.method());
+                currency, command.method(), store,
+                CheckoutRoute.of(command.platform(), config.settings(countryId).orElse(null)));
         BigDecimal due = amount.setScale(2);
         String description = command.description() == null || command.description().isBlank()
                 ? null : truncate(command.description().trim(), 200);
 
+        if (store) {
+            Optional<UUID> open = orders.openStoreOrder(userId, purpose, command.referenceId(),
+                    command.storeProductId(), due, currency);
+            if (open.isPresent()) {
+                return reinitiate(orders.order(open.get()).orElseThrow(), countryId, capability,
+                        command, description);
+            }
+        }
         Optional<UUID> replayed = purchases.orderByIdempotencyKey(userId, key);
         if (replayed.isPresent()) {
             PurposeOrder existing = orders.order(replayed.get()).orElseThrow();
@@ -140,14 +155,16 @@ public class BillingOneTimePurchaseService implements BillingPurchasesApi {
                     || !command.referenceId().equals(existing.referenceId())
                     || existing.totalAmount().compareTo(due) != 0
                     || !currency.equals(existing.currencyCode())
-                    || !capability.providerKey().equals(existing.providerKey())) {
+                    || !capability.providerKey().equals(existing.providerKey())
+                    || !java.util.Objects.equals(command.storeProductId(), existing.storeProductId())) {
                 throw error(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED");
             }
             return reinitiate(existing, countryId, capability, command, description);
         }
 
         UUID orderId = orders.insertOrder(userId, countryId, currency, due,
-                capability.providerKey(), purpose, command.referenceId(), description, key);
+                capability.providerKey(), purpose, command.referenceId(), description, key,
+                command.storeProductId());
         UUID paymentId = purchases.insertPayment(orderId, null, capability.providerKey(), due,
                 currency);
         purchases.audit(userId, "BILLING_ONE_TIME_CHECKOUT_STARTED", "BILLING_ORDER", orderId,
@@ -157,8 +174,7 @@ public class BillingOneTimePurchaseService implements BillingPurchasesApi {
         PaymentInitiation initiation = initiate(userId, countryId, capability, orderId, paymentId,
                 due, currency, command, description);
         return new Checkout(orderId, paymentId, capability.providerKey(), initiation.status(),
-                initiation.instructions(),
-                initiation.details() == null ? Map.of() : initiation.details());
+                initiation.instructions(), details(initiation, command.storeProductId()));
     }
 
     @Override
@@ -196,8 +212,16 @@ public class BillingOneTimePurchaseService implements BillingPurchasesApi {
         PaymentInitiation initiation = initiate(order.userId(), countryId, capability, order.id(),
                 paymentId, order.totalAmount(), order.currencyCode(), command, description);
         return new Checkout(order.id(), paymentId, order.providerKey(), initiation.status(),
-                initiation.instructions(),
+                initiation.instructions(), details(initiation, order.storeProductId()));
+    }
+
+    private static Map<String, Object> details(PaymentInitiation initiation, String storeProductId) {
+        var details = new java.util.LinkedHashMap<String, Object>(
                 initiation.details() == null ? Map.of() : initiation.details());
+        if (storeProductId != null) {
+            details.put("storeProductId", storeProductId);
+        }
+        return details;
     }
 
     private PaymentInitiation initiate(UUID userId, UUID countryId, ProviderCapability capability,
@@ -221,29 +245,35 @@ public class BillingOneTimePurchaseService implements BillingPurchasesApi {
         return initiation;
     }
 
-    private boolean usable(ProviderCapability c, String currency) {
-        return c.enabled() && c.providerActive() && c.supportsOneTime()
-                && !"SDK_RECEIPT".equals(c.integrationType())
-                && c.supportedCurrencies().contains(currency)
+    /**
+     * {@code supportsOneTime} on a store row means prepaid Premium terms, which stores do not
+     * sell; its one-time products are always allowed.
+     */
+    private boolean usable(ProviderCapability c, String currency, String iso2) {
+        return c.enabled() && c.providerActive()
+                && (c.store() || c.supportsOneTime() && c.supportedCurrencies().contains(currency))
                 && payments.providerOperational(c.providerKey())
                 && registry.find(c.providerKey())
-                        .map(p -> p.available(providerConfig(c.providerKey()))).orElse(false);
+                        .map(p -> p.available(providerConfig(c.providerKey()), iso2)).orElse(false);
     }
 
     private ProviderCapability requireCapability(String providerKey, UUID countryId,
-            String currency, String method) {
+            String currency, String method, boolean store, CheckoutRoute route) {
         String key = normalized(providerKey);
         if (key == null) {
             throw error(HttpStatus.BAD_REQUEST, "PAYMENT_PROVIDER_REQUIRED");
         }
-        ProviderCapability capability = config.capability(key, countryId).orElseThrow(
+        ProviderCapability capability = config.offeredCapability(key, countryId).orElseThrow(
                 () -> error(HttpStatus.CONFLICT, "PAYMENT_PROVIDER_NOT_AVAILABLE"));
-        if (!capability.enabled() || !capability.providerActive()
+        if (!capability.enabled() || !capability.providerActive() || !route.offers(capability)
                 || !payments.providerOperational(capability.providerKey())) {
             throw error(HttpStatus.CONFLICT, "PAYMENT_PROVIDER_NOT_AVAILABLE");
         }
-        if (!capability.supportsOneTime() || "SDK_RECEIPT".equals(capability.integrationType())) {
+        if (capability.store() != store || !store && !capability.supportsOneTime()) {
             throw error(HttpStatus.CONFLICT, "PAYMENT_PROVIDER_ONE_TIME_UNSUPPORTED");
+        }
+        if (store) {
+            return capability;
         }
         if (!capability.supportedCurrencies().contains(currency)) {
             throw error(HttpStatus.CONFLICT, "BILLING_CURRENCY_NOT_SUPPORTED");

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -208,20 +209,19 @@ public class BillingCountryAdminService {
         if (!"PENDING".equals(proof.status())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "BILLING_PROOF_NOT_PENDING");
         }
-        if (purchases.verifyProof(proofId, actor) == 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "BILLING_PROOF_NOT_PENDING");
+        // Same order as the automatic check (payment first), so the two cannot both settle it.
+        purchases.paymentForUpdate(proof.paymentId());
+        try {
+            if (purchases.verifyProof(proofId, actor) == 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "BILLING_PROOF_NOT_PENDING");
+            }
+        } catch (DuplicateKeyException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "BILLING_PROOF_REFERENCE_USED");
         }
         var payment = purchases.payment(proof.paymentId()).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "BILLING_PAYMENT_NOT_FOUND"));
-        // Only the call that wins the PENDING -> SUCCEEDED claim fulfils the order.
-        if ("PENDING".equals(payment.status())
-                && purchases.markPaymentSucceeded(payment.id(), null) > 0) {
-            if (payment.orderId() != null) {
-                purchases.markOrderPaid(payment.orderId());
-                fulfilment.fulfil(payment.orderId(), payment.id());
-            }
-        }
+        fulfilment.settle(payment.id());
         purchases.audit(actor, "BILLING_PAYMENT_PROOF_VERIFIED", "BILLING_PAYMENT_PROOF",
                 proofId, BillingSubscriptionService.json("paymentId", payment.id().toString(),
                         "orderId", payment.orderId() == null ? null

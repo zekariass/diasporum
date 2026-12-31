@@ -12,10 +12,8 @@ import java.util.Map;
  * {@code payment_provider_country_capabilities}, so adding a provider to a
  * country is configuration rather than a code change.
  *
- * <p>Only {@code BANK_TRANSFER} has an adapter today
- * ({@link ManualPaymentProvider}). Every other registry row is seeded
- * {@code is_active=false}: a capability row expresses intended country
- * capability, never that an integration exists.
+ * <p>A capability row expresses intended country capability, never that an
+ * integration exists or is connected.
  */
 public interface PaymentProvider {
 
@@ -37,6 +35,11 @@ public interface PaymentProvider {
      * adapter missing credentials or account details fails closed.
      */
     boolean available(Map<String, Object> providerConfig);
+
+    /** Like {@link #available(Map)}, for a provider that is set up country by country. */
+    default boolean available(Map<String, Object> providerConfig, String countryIso2) {
+        return available(providerConfig);
+    }
 
     /**
      * Starts collection for an order whose {@code billing_orders} and
@@ -63,6 +66,20 @@ public interface PaymentProvider {
     default java.util.Optional<PaymentConfirmation> retrieve(BillingPaymentView payment,
             Map<String, Object> providerConfig) {
         return java.util.Optional.empty();
+    }
+
+    /**
+     * {@link #retrieve} for a one-time purchase. The app stores report those per product rather
+     * than per payment, so the adapter is told what was bought and which of the store's
+     * transactions already paid for something else.
+     */
+    default java.util.Optional<PaymentConfirmation> retrieveOneTime(BillingPaymentView payment,
+            OneTimePurchase purchase, Map<String, Object> providerConfig) {
+        return retrieve(payment, providerConfig);
+    }
+
+    record OneTimePurchase(java.util.UUID userId, String storeProductId,
+            java.util.function.Predicate<String> alreadyUsed) {
     }
 
     /** Requests a refund. Adapters that cannot refund return a rejection. */

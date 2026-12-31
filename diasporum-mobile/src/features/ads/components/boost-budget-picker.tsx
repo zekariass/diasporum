@@ -64,12 +64,15 @@ export function BoostBudgetPicker({
                   styles.amount,
                   active && { color: theme.brand },
                 ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
               >
-                {option.label}
+                {option.label.replace(/[.,]00$/, "")}
               </ThemedText>
               <ThemedText
-                style={[TextStyles.caption, { color: active ? theme.brand : theme.textSecondary }]}
-                numberOfLines={1}
+                style={[TextStyles.caption, styles.reach, { color: active ? theme.brand : theme.textSecondary }]}
+                numberOfLines={2}
               >
                 {option.reach}
               </ThemedText>
@@ -142,7 +145,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 100,
     paddingVertical: Spacing.three,
-    paddingHorizontal: Spacing.two + 4,
+    paddingHorizontal: Spacing.two,
     borderRadius: BorderRadius.lg,
     borderWidth: 1.5,
     alignItems: "center",
@@ -153,6 +156,7 @@ const styles = StyleSheet.create({
     fontSize: 20,
     lineHeight: 26,
   },
+  reach: { textAlign: "center" },
   customToggle: {
     paddingVertical: Spacing.three - 2,
     paddingHorizontal: Spacing.three,

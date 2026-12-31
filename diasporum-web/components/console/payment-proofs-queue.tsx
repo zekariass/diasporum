@@ -3,14 +3,14 @@
 import { useActionState, useState } from "react";
 import { rejectProof, verifyProof } from "@/app/admin-console/(dashboard)/billing/payment-proofs/actions";
 import { formatDateTime, humanize } from "@/lib/ads/format";
-import { formatMajor, PROOF_REJECTION_MAX, purposeLabel } from "@/lib/billing/proofs";
+import { checkSummary, formatMajor, PROOF_REJECTION_MAX, purposeLabel } from "@/lib/billing/proofs";
 import type { PaymentProofView } from "@/lib/billing/types";
 import type { FinanceState } from "@/lib/shop-finance/state";
 import { Badge, Mono } from "./ui";
 import { BTN_DANGER, BTN_GHOST, BTN_PRIMARY, FIELD, FormMessage } from "./finance-ui";
 
 /**
- * Manual bank-transfer proofs, for Premium subscriptions and ad campaign funds alike.
+ * Manual transfer proofs, for Premium subscriptions and ad campaign funds alike.
  * `adsBase` is the console's ads path, resolved on the server (the slug is server-only).
  */
 export function PaymentProofsQueue({
@@ -36,6 +36,7 @@ export function PaymentProofsQueue({
 function ProofCard({ proof: p, reviewable, adsBase }: { proof: PaymentProofView; reviewable: boolean; adsBase: string }) {
   const [mode, setMode] = useState<"verify" | "reject" | null>(null);
   const isAd = p.purpose === "AD_DEPOSIT";
+  const check = checkSummary(p.checkStatus, p.checkDetail);
 
   return (
     <article className="space-y-4 rounded-2xl border border-line bg-white p-5">
@@ -43,7 +44,7 @@ function ProofCard({ proof: p, reviewable, adsBase }: { proof: PaymentProofView;
         <div className="min-w-0">
           <p className="text-lg font-semibold text-ink">{formatMajor(p.amount, p.currencyCode)}</p>
           <p className="text-sm text-ink-soft">
-            {purposeLabel(p.purpose)} · {humanize(p.providerKey ?? "BANK_TRANSFER")}
+            {purposeLabel(p.purpose)} · Manual transfer
           </p>
           {isAd && p.purposeReferenceId ? (
             <p className="mt-0.5 text-sm">
@@ -56,7 +57,7 @@ function ProofCard({ proof: p, reviewable, adsBase }: { proof: PaymentProofView;
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone={isAd ? "info" : "neutral"}>{isAd ? "Ads" : "Premium"}</Badge>
           <Badge tone={p.status === "VERIFIED" ? "success" : p.status === "REJECTED" ? "danger" : "warning"}>
-            {humanize(p.status)}
+            {p.verifiedAutomatically ? "Verified automatically" : humanize(p.status)}
           </Badge>
         </div>
       </div>
@@ -68,6 +69,20 @@ function ProofCard({ proof: p, reviewable, adsBase }: { proof: PaymentProofView;
         <div>
           <dt className="text-xs text-muted">Receipt</dt>
           <dd className="text-ink">{p.mediaObjectId ? <Mono>{p.mediaObjectId}</Mono> : "None attached"}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted">Paid into</dt>
+          <dd className="text-ink">{p.bank ? bankLabel(p.bank) : "—"}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted">Payer&apos;s account or phone</dt>
+          <dd className="text-ink">{p.payerDetail ?? "—"}</dd>
+        </div>
+        <div className="sm:col-span-2">
+          <dt className="text-xs text-muted">Automatic check</dt>
+          <dd className="mt-0.5">
+            <Badge tone={check.tone}>{check.text}</Badge>
+          </dd>
         </div>
         {p.notes ? (
           <div className="sm:col-span-2">
@@ -112,6 +127,19 @@ function ProofCard({ proof: p, reviewable, adsBase }: { proof: PaymentProofView;
       ) : null}
     </article>
   );
+}
+
+/** Checked banks come as keys (CBE_BIRR), others by the name an admin gave them. */
+function bankLabel(bank: string): string {
+  const names: Record<string, string> = {
+    CBE: "Commercial Bank of Ethiopia",
+    TELEBIRR: "telebirr",
+    CBE_BIRR: "CBE Birr",
+    DASHEN: "Dashen Bank",
+    ABYSSINIA: "Bank of Abyssinia",
+    MPESA: "M-Pesa",
+  };
+  return names[bank] ?? bank;
 }
 
 function VerifyForm({ proof: p }: { proof: PaymentProofView }) {

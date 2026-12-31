@@ -8,6 +8,7 @@ import com.diasporum.backend.ads.internal.domain.AdModels;
 import com.diasporum.backend.ads.internal.domain.AdModels.BoostAudience;
 import com.diasporum.backend.ads.internal.domain.AdModels.BoostInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.BoostOptions;
+import com.diasporum.backend.ads.internal.domain.AdModels.BoostPackView;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignView;
 import com.diasporum.backend.ads.internal.domain.AdModels.CreativeInput;
@@ -45,22 +46,33 @@ public class AdBoostService {
     private final AdRateCardService rateCards;
     private final AdsProperties properties;
     private final BillingApi billing;
+    private final AdBoostPackService boostPacks;
 
     public AdBoostService(AdsRepository repository, AdCampaignService campaigns, AdRateCardService rateCards,
-            AdsProperties properties, BillingApi billing) {
+            AdsProperties properties, BillingApi billing, AdBoostPackService boostPacks) {
         this.repository = repository;
         this.campaigns = campaigns;
         this.rateCards = rateCards;
         this.properties = properties;
         this.billing = billing;
+        this.boostPacks = boostPacks;
     }
 
     @Transactional
     public BoostOptions options(UUID actor, UUID postId) {
+        return options(actor, postId, null);
+    }
+
+    /** {@code platform}: IOS, ANDROID or WEB as the client reports it. */
+    @Transactional
+    public BoostOptions options(UUID actor, UUID postId, String platform) {
         UUID communityId = boostablePost(actor, postId);
         var community = repository.boostCommunity(communityId).orElseThrow(() -> bad("AD_SOURCE_NOT_PROMOTABLE"));
         RateCardRow rate = rateOrNull(actor);
-        boolean paid = rate != null && (properties.autoFund()
+        var pay = rate == null ? null : boostPacks.payWith(actor, rate.currencyCode(), platform);
+        // AUTO_FUND (local development) needs no payment, so any budget works.
+        String payWith = pay == null ? null : properties.autoFund() ? AdBoostPackService.LOCAL : pay.route();
+        boolean paid = payWith != null && (properties.autoFund()
                 || billing.preview(actor, null, "AD_CAMPAIGN_CREATE", "AD_CAMPAIGN", null, 1).allowed());
         return new BoostOptions(postId, community.name(), List.of(
                 new BoostAudience("COMMUNITY", community.name(), 1, community.members()),
@@ -69,7 +81,8 @@ public class AdBoostService {
                 new BoostAudience("COUNTRY", community.destination(), community.destinationCommunities(),
                         community.destinationMembers())),
                 rate == null ? null : rate.rateMinor(), rate == null ? null : rate.currencyCode(), paid,
-                free(actor), repository.openBoost(actor, postId).orElse(null));
+                free(actor), repository.openBoost(actor, postId).orElse(null), paid ? payWith : null,
+                paid && AdBoostPackService.STORE.equals(payWith) ? pay.packs() : List.of());
     }
 
     @Transactional
@@ -88,6 +101,10 @@ public class AdBoostService {
             RateCardRow rate = rateCards.resolve(actor, "CPM");
             budget = Math.max(1, Math.ceilDiv(free.views() * rate.rateMinor(), 1000));
             days = free.days();
+        } else if (input.packId() != null) {
+            BoostPackView pack = boostPacks.require(input.packId());
+            budget = AdBoostPackService.worthMinor(pack, rateCards.resolve(actor, "CPM").rateMinor());
+            days = pack.days();
         } else {
             if (input.budgetMinor() == null) throw bad("AD_BUDGET_REQUIRED");
             budget = input.budgetMinor();
@@ -99,6 +116,7 @@ public class AdBoostService {
                 "AWARENESS", "PREPAID_BUDGET", "CPM", null, null, null, budget, null, now,
                 now.plus(Duration.ofDays(days)), "UTC", VIEWS_PER_PERSON, 24, List.of("FEED_NATIVE"),
                 List.of(target)));
+        repository.markBoost(campaign.id());
         campaigns.addCreative(actor, campaign.id(), new CreativeInput("Boosted post", "PROMOTED_CONTENT",
                 "NATIVE_CARD", null, null, null, null, null, null, Map.of(), List.of(),
                 new SourceInput("FEED_POST", input.postId())));

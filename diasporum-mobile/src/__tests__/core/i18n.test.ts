@@ -171,7 +171,7 @@ describe.each([
   });
 
   it("covers common and every area moved to keys in this change", () => {
-    const areas = ["common", "tabs", "auth", "onboarding", "home", "settings", "premium"];
+    const areas = ["common", "tabs", "auth", "onboarding", "home", "settings", "premium", "transfer"];
     for (const [key] of english) {
       if (areas.includes(key.split(".")[0])) expect([key, translated.has(key)]).toEqual([key, true]);
     }

@@ -109,7 +109,19 @@ public final class AdModels {
     // ------------------------------------------------------------------ boosts
 
     /** {@code audience} is COMMUNITY, ORIGIN or COUNTRY, seen from the post's own community. */
-    public record BoostInput(UUID postId, String audience, boolean free, Long budgetMinor, Integer days) {
+    public record BoostInput(UUID postId, String audience, boolean free, Long budgetMinor, Integer days,
+            UUID packId) {
+
+        public BoostInput(UUID postId, String audience, boolean free, Long budgetMinor, Integer days) {
+            this(postId, audience, free, budgetMinor, days, null);
+        }
+    }
+
+    /** Views and days sold as one App Store / Google Play product, which carries the price. */
+    public record BoostPackView(UUID id, int views, int days, String storeProductId, boolean active) {
+    }
+
+    public record BoostPackInput(int views, int days, String storeProductId, boolean active) {
     }
 
     /** {@code communities} counts the active communities the audience covers. */
@@ -120,9 +132,10 @@ public final class AdModels {
     public record FreeBoostView(boolean included, Long remaining, Long limit, int views, int days) {
     }
 
+    /** {@code payWith}: STORE (choose one of {@code packs}), LOCAL (choose a budget) or null. */
     public record BoostOptions(UUID postId, String communityName, List<BoostAudience> audiences,
             Long rateMinor, String currencyCode, boolean paidAvailable, FreeBoostView free,
-            UUID runningCampaignId) {
+            UUID runningCampaignId, String payWith, List<BoostPackView> packs) {
     }
 
     // ------------------------------------------------------------------ self-serve funding
@@ -132,11 +145,12 @@ public final class AdModels {
      * machine {@code reason} when they cannot (campaign state, already funded, no payment
      * method for the currency in their billing country). A FLAT campaign must be paid in full
      * ({@code minAmountMinor == maxAmountMinor}); a prepaid budget accepts any amount up to
-     * what the budget limit still needs.
+     * what the budget limit still needs. {@code payWith} STORE means buying one of
+     * {@code packs} through the app store instead of paying an amount.
      */
     public record FundingView(UUID campaignId, String status, String chargeModel, String currencyCode,
             long fundedMinor, long amountDueMinor, long minAmountMinor, long maxAmountMinor, boolean fundable,
-            String reason, List<FundingMethodView> methods) {
+            String reason, List<FundingMethodView> methods, String payWith, List<BoostPackView> packs) {
     }
 
     public record FundingMethodView(String providerKey, String displayName, List<String> methods,
@@ -145,7 +159,12 @@ public final class AdModels {
 
     /** Advertiser deposit request; the price is never client-supplied, only the amount to add. */
     public record DepositRequest(Long amountMinor, String providerKey, String method, String payerPhone,
-            String idempotencyKey) {
+            String idempotencyKey, UUID packId) {
+
+        public DepositRequest(Long amountMinor, String providerKey, String method, String payerPhone,
+                String idempotencyKey) {
+            this(amountMinor, providerKey, method, payerPhone, idempotencyKey, null);
+        }
     }
 
     /**

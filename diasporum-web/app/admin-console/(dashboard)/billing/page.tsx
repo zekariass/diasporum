@@ -65,12 +65,20 @@ async function Plans({ searchParams }: Pick<PageProps<"/admin-console/billing">,
 
   return (
     <>
-      <Link
-        href={consolePath("/billing/payment-proofs")}
-        className="float-right rounded-xl bg-white px-4 py-2 text-sm font-semibold text-brand-700 ring-1 ring-line transition hover:bg-slate-50"
-      >
-        Payment proofs
-      </Link>
+      <div className="float-right flex gap-2">
+        {[
+          { path: "/billing/payment-methods", label: "Payment methods" },
+          { path: "/billing/payment-proofs", label: "Payment proofs" },
+        ].map((l) => (
+          <Link
+            key={l.path}
+            href={consolePath(l.path)}
+            className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-brand-700 ring-1 ring-line transition hover:bg-slate-50"
+          >
+            {l.label}
+          </Link>
+        ))}
+      </div>
       <nav aria-label="Plans" className="flex flex-wrap gap-x-8 gap-y-3">
         <Tabs title="Members" plans={plans.filter((p) => p.accountType === "PERSONAL")} active={showBusinesses ? null : plan.planKey} />
         <Tabs title="Businesses" plans={businessPlans} active={showBusinesses ? null : plan.planKey}>

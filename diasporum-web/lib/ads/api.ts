@@ -1,6 +1,6 @@
 import "server-only";
 import { apiFetch } from "@/lib/api/server";
-import type { CampaignView, ChargeModel, LedgerEntryView, NetworkFillSetting, RateCardView } from "./types";
+import type { BoostPackView, CampaignView, ChargeModel, LedgerEntryView, NetworkFillSetting, RateCardView } from "./types";
 
 /** `AdsAdminController` — `/api/v1/admin/ads/**`. PLATFORM_ADMIN is enforced by the backend. */
 
@@ -58,6 +58,22 @@ export function updateRateCard(
 /** Deletes a rate row (global defaults can be re-added; deletion is audited). */
 export function deleteRateCard(id: string): Promise<void> {
   return apiFetch<void>(`/admin/ads/rate-cards/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function getBoostPacks(): Promise<BoostPackView[]> {
+  return (await apiFetch<{ items: BoostPackView[] }>("/admin/ads/boost-packs")).items;
+}
+
+/** Creates a pack, or replaces the one with this id. */
+export function saveBoostPack(id: string | null, input: Omit<BoostPackView, "id">): Promise<BoostPackView> {
+  return apiFetch<BoostPackView>(`/admin/ads/boost-packs${id ? `/${encodeURIComponent(id)}` : ""}`, {
+    method: id ? "PUT" : "POST",
+    body: input,
+  });
+}
+
+export function deleteBoostPack(id: string): Promise<void> {
+  return apiFetch<void>(`/admin/ads/boost-packs/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 /** Whether feed ad slots that members' campaigns leave empty may show Google ads. */

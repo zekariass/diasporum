@@ -11,6 +11,8 @@
  *  - Request timeout (10 s default)
  */
 
+import { Platform } from 'react-native';
+
 import { appConfig } from '@/core/config/env';
 import { ApiError, type BackendErrorBody } from './api-error';
 import type { AuthContextValue } from '@/core/auth/auth-provider';
@@ -66,6 +68,8 @@ async function executeRequest(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json',
+    // The server decides by platform which payment methods may be offered.
+    'X-Client-Platform': Platform.OS,
   };
 
   // Attach Bearer token only for authenticated requests to the API host

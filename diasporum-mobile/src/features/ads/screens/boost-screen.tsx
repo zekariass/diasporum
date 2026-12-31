@@ -1,13 +1,13 @@
 /**
  * Boosting one of your own posts on one screen: how to pay (a free Premium
- * boost or your own budget), who sees it, and what that gets you. The server
+ * boost, your own budget, or a pack of views from the app store), who sees it, and what that gets you. The server
  * decides which of those are on offer and turns the choice into a campaign.
  *
  * Route: /(app)/ads/boost?postId=...&postTitle=...
  */
 
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -16,6 +16,8 @@ import { ThemedText } from "@/components/themed-text";
 import { Fonts } from "@/constants/theme";
 import { t } from "@/core/i18n";
 import { PremiumTeaser } from "@/features/billing/components/premium-teaser";
+import { useStoreProducts } from "@/features/billing/hooks/use-store-products";
+import { storeName } from "@/features/billing/utils/store";
 import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
@@ -26,10 +28,10 @@ import { TextStyles } from "@/shared/theme/text-styles";
 import { BoostAudiencePicker } from "../components/boost-audience-picker";
 import { BoostBudgetPicker } from "../components/boost-budget-picker";
 import { BoostDurationPicker } from "../components/boost-duration-picker";
+import { BoostPackPicker } from "../components/boost-pack-picker";
 import { ChoiceRow } from "../components/choice-row";
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
 import type { BoostAudienceKey, BoostOptions } from "../types/advertiser-types";
-import { inAppFundingEnabled } from "../utils/ad-funding";
 import { formatMinor, toMinor } from "../utils/ad-money";
 import { friendlyAdsMessage } from "../utils/ads-errors";
 import {
@@ -54,6 +56,7 @@ export default function BoostScreen() {
   const [budget, setBudget] = useState<number | "custom">("custom");
   const [customBudget, setCustomBudget] = useState("");
   const [days, setDays] = useState(7);
+  const [packId, setPackId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState<BoostPayment | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +66,7 @@ export default function BoostScreen() {
     try {
       const o = await api.boostOptions(postId);
       setOptions(o);
-      setPayment(boostPayments(o, inAppFundingEnabled(Platform.OS))[0] ?? null);
+      setPayment(boostPayments(o)[0] ?? null);
       setBudget(budgetPresets(o)[1]?.minor ?? "custom");
     } catch (e) {
       setLoadError(friendlyAdsMessage(e, t("boost.failed")));
@@ -82,17 +85,22 @@ export default function BoostScreen() {
 
   const currency = options?.currencyCode ?? "USD";
   const free = payment === "FREE";
+  const fromStore = options?.payWith === "STORE";
+  const store = useStoreProducts(fromStore ? options.packs.map((p) => p.storeProductId) : []);
+  const packs = fromStore ? options.packs.filter((p) => store.products[p.storeProductId]) : [];
+  const pack = packs.find((p) => p.id === packId) ?? packs[0] ?? null;
   const budgetMinor = budget === "custom" ? (toMinor(customBudget, currency) ?? 0) : budget;
-  const views = free ? (options?.free.views ?? 0) : viewsFor(budgetMinor, options?.rateMinor ?? null);
-  const runDays = free ? (options?.free.days ?? 0) : days;
-  const canSubmit = !!payment && (free || budgetMinor > 0) && !submitting;
+  const views = free ? (options?.free.views ?? 0)
+    : fromStore ? (pack?.views ?? 0) : viewsFor(budgetMinor, options?.rateMinor ?? null);
+  const runDays = free ? (options?.free.days ?? 0) : fromStore ? (pack?.days ?? 0) : days;
+  const canSubmit = !!payment && (free || (fromStore ? !!pack : budgetMinor > 0)) && !submitting;
 
   const submit = async () => {
     if (!canSubmit || !payment) return;
     setSubmitting(true);
     setError(null);
     try {
-      await api.boost({ postId, audience, free, ...(free ? {} : { budgetMinor, days }) });
+      await api.boost({ postId, audience, free, ...(free ? {} : fromStore ? { packId: pack?.id } : { budgetMinor, days }) });
       setSubmitted(payment);
     } catch (e) {
       setError(friendlyAdsMessage(e, t("boost.submitFailed")));
@@ -126,7 +134,9 @@ export default function BoostScreen() {
           <Ionicons name="rocket-outline" size={48} color={theme.brand} />
           <ThemedText style={TextStyles.title} accessibilityRole="header">{t("boost.sentTitle")}</ThemedText>
           <ThemedText style={[TextStyles.body, styles.sentBody]} themeColor="textSecondary">
-            {t(submitted === "FREE" ? "boost.sentBody" : "boost.sentBodyPaid")}
+            {submitted === "FREE"
+              ? t("boost.sentBody")
+              : fromStore ? t("boost.sentBodyStore", { store: storeName() }) : t("boost.sentBodyPaid")}
           </ThemedText>
           <View style={styles.sentActions}>
             <PrimaryButton label={t("boost.done")} onPress={goBack} />
@@ -169,8 +179,7 @@ export default function BoostScreen() {
     );
   }
 
-  const canPayHere = inAppFundingEnabled(Platform.OS);
-  const payments = boostPayments(options, canPayHere);
+  const payments = boostPayments(options);
   const usedUp = options.free.included && options.free.remaining === 0;
 
   return (
@@ -213,8 +222,8 @@ export default function BoostScreen() {
               {payments.includes("PAID") ? (
                 <ChoiceRow
                   icon="wallet-outline"
-                  title={t("boost.ownBudget")}
-                  detail={t("boost.ownBudgetDetail")}
+                  title={t(fromStore ? "boost.buyViews" : "boost.ownBudget")}
+                  detail={fromStore ? t("boost.buyViewsDetail", { store: storeName() }) : t("boost.ownBudgetDetail")}
                   selected={payment === "PAID"}
                   onPress={() => setPayment("PAID")}
                 />
@@ -229,7 +238,7 @@ export default function BoostScreen() {
         {!options.free.included ? (
           <PremiumTeaser title={t("boost.teaserTitle")} body={t("boost.teaserBody")} />
         ) : null}
-        {canPayHere && !options.paidAvailable && !payments.length ? (
+        {!options.paidAvailable && !payments.length ? (
           <ThemedText style={TextStyles.secondary} themeColor="textSecondary">{t("boost.paidUnavailable")}</ThemedText>
         ) : null}
 
@@ -248,7 +257,17 @@ export default function BoostScreen() {
                 </ThemedText>
               </View>
             ) : null}
-            {payment === "PAID" ? (
+            {payment === "PAID" && fromStore ? (
+              store.loading ? (
+                <ActivityIndicator color={theme.brand} accessibilityLabel={t("common.loading")} />
+              ) : pack ? (
+                <BoostPackPicker packs={packs} products={store.products} selected={pack.id} onSelect={setPackId} />
+              ) : (
+                <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
+                  {t("boost.storeUnavailable", { store: storeName() })}
+                </ThemedText>
+              )
+            ) : payment === "PAID" ? (
               <>
                 <BoostBudgetPicker
                   currency={currency}
@@ -292,7 +311,11 @@ export default function BoostScreen() {
           <View>
             <ThemedText style={TextStyles.caption} themeColor="textSecondary">{t("boost.total")}</ThemedText>
             <ThemedText style={styles.total}>
-              {free ? t("boost.freeTotal") : budgetMinor > 0 ? formatMinor(budgetMinor, currency) : "—"}
+              {free
+                ? t("boost.freeTotal")
+                : fromStore
+                  ? (pack && store.products[pack.storeProductId]?.priceString) || "—"
+                  : budgetMinor > 0 ? formatMinor(budgetMinor, currency) : "—"}
             </ThemedText>
           </View>
           <PrimaryButton

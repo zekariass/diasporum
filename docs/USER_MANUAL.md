@@ -443,13 +443,14 @@ Open either from **+ Create → Promote** or **Settings → Advertising**. The f
 1. On your own post, tap **···** → **Boost**.
 2. Choose how to boost:
    - **Use your free boost**, included in Premium: about 2,000 views over 3 days, once a month by default.
-   - **Set your own budget**: choose an amount and **3 days**, **1 week** or **2 weeks**. This is switched off in the app for now.
+   - **Buy more views**: choose a pack of views. You pay through the App Store or Google Play.
+   - **Set your own budget**, in Ethiopia: choose an amount and **3 days**, **1 week** or **2 weeks**. You pay with ArifPay or a manual transfer.
 3. Choose who sees it: the community you posted in, everyone from your origin country, or everyone in your country of residence. The wider choices show only when they reach more than one community.
 4. Tap **Boost post**.
 
 While a boost to a wider audience runs, people outside the community can open the post and comment on it.
 
-Every boost is reviewed, usually within a few hours. A free boost then starts by itself; a paid one, where those are switched on, starts once you pay with **Add funds** in Ads Manager. A post can have one boost at a time. If a free boost is rejected or never shown, you get it back.
+Every boost is reviewed, usually within a few hours. A free boost then starts by itself; a paid one starts once it is approved and you pay for it with **Add funds** in Ads Manager. A post can have one boost at a time. If a free boost is rejected or never shown, you get it back.
 
 ### Ads Manager
 
@@ -474,7 +475,7 @@ On a campaign you can **Pause**, **Resume**, **Edit**, **Add ad**, **Withdraw fr
 
 ### Paying for ads
 
-The **Billing** page shows your deposits and spend. Paying inside the app is switched off for now, so the Diasporum team sends you payment details once a campaign is approved. Where it is switched on, tap **Add funds** on the campaign; a bank transfer counts once an admin has verified your proof of payment. Campaigns spend from that balance. On a business plan with included ad views, those pay first.
+The **Billing** page shows your deposits and spend. Once a campaign is approved, tap **Add funds** on it. In most countries you buy a pack of views through the App Store or Google Play. In Ethiopia you choose an amount and pay with ArifPay or a manual transfer (see Ways to pay). Campaigns spend from that balance. Campaigns with a fixed daily price or a price per click can’t be paid through the app stores; the Diasporum team helps with those. On a business plan with included ad views, those pay first.
 
 ### What members see
 
@@ -517,12 +518,12 @@ If you see **Subscriptions aren’t available in your country yet.**, plans have
 
 | Method | How it works |
 | --- | --- |
-| App Store / Google Play | Pay with your store account. Renews automatically; cancel in your store settings. |
-| ArifPay | Opens a secure checkout page; you return to the app when done. |
-| Bank transfer | Pay by transfer, upload proof and tap **Submit for verification**. It shows **Pending verification** until an admin approves it. |
+| App Store / Google Play | Everywhere outside Ethiopia. Pay with your store account. Renews automatically; cancel in your store settings. |
+| ArifPay | In Ethiopia. Opens a secure checkout page; you return to the app when done. |
+| Manual transfer | In Ethiopia. Send the exact amount to one of the accounts shown, choose the account you used, enter the reference from your receipt and tap **Check my transfer**. It is checked with your bank straight away. If the receipt can’t be found yet, the app keeps looking and confirms it later. Anything unclear is checked by the Diasporum team. |
 | Prepaid term | Pay for a fixed term. Tap **Renew for another term** before it ends. |
 
-Which methods you see depends on your country and device.
+Which methods you see depends on your country and device. Members in Ethiopia may also be asked to pay through the App Store or Google Play.
 
 ### Manage your subscription
 
@@ -630,7 +631,19 @@ Open **Plans and billing**. Changes apply right away, without a new app version,
 - **Prices**: add a monthly and a yearly price per country, or one for all other countries. For phones, enter the store product ID and set the same amount in App Store Connect and Google Play, because the store charges its own price. A warning shows when yearly is no cheaper than twelve months. To change a price, add the new one and retire the old one; people already paying keep the old price.
 - **Businesses → Who has what**: search a business, choose its plan and, if you like, its last day. Use this once a business has paid you.
 
-Members can pay for boosts and ads with their own money only when **Create ad campaign** (under **Reach**) is included in their plan, and only in app versions where paying for ads is switched on (see `EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS`). Switch it on for the **Free** plan too if everyone should be able to pay for boosts.
+Members can pay for boosts and ads with their own money only when **Create ad campaign** (under **Reach**) is included in their plan. Switch it on for the **Free** plan too if everyone should be able to pay for boosts.
+
+**Payment methods** (button at the top of **Plans and billing**) sets how members pay for Premium, ads and boosts:
+
+- Everywhere, members pay through the App Store or Google Play, unless their country has its own methods. Today that is Ethiopia, with ArifPay and manual transfer.
+- **Where these methods replace the app store**: tick iPhone and iPad, Android, or both. Ticked, members there see only ArifPay and manual transfer; unticked, only the app store. The change works right away, without a new app version.
+- **Before you leave a platform ticked**: Apple and Google ask apps to sell Premium and boosts through their own stores, and can turn down an app that offers other methods. Untick the platform if a review is refused for this.
+- **Methods**: switch ArifPay or manual transfer on or off. **Ready** means members are really offered it.
+- **Accounts for manual transfer**: the accounts members pay into. Write the holder’s name exactly as the bank prints it on receipts. Use each bank once.
+
+Manual transfers are checked with veritas.et. A transfer is confirmed by itself only when the reference, amount, receiving account, name and date all match and the receipt was never used before. Everything else waits in **Payment proofs**, with what the check found.
+
+**Boost packs** are on the **Ad pricing** page. Each pack is a number of views over some days, sold as one product in the App Store and Google Play. Create the product (consumable) in both stores with the same ID and set the price there. Until there is a pack, boosts can’t be bought through the stores. For Ethiopia, also add a price per 1,000 views in birr (ETB) on the same page.
 
 ### Admin tasks with no screen yet
 
@@ -692,7 +705,8 @@ Secrets are marked. Durations use ISO format, for example `PT15M` (15 minutes) o
 | `DIASPORUM_SHOP_PAYMENT_RETURN_URL`, `_CANCEL_URL` |  | none | Required before buyers can place orders |
 | `DIASPORUM_SHOP_MODERATION_MODE` |  | MANUAL | New sellers, shops and products wait for review |
 | `DIASPORUM_ARIFPAY_*` | API key | none | ArifPay checkout in Ethiopia (ETB), for subscriptions, the shop and tickets |
-| `DIASPORUM_REVENUECAT_API_KEY`, `_WEBHOOK_AUTH` | Yes | none | In-app subscription purchases |
+| `DIASPORUM_VERITAS_API_KEY`, `DIASPORUM_VERITAS_BASE_URL` | API key | none, the address in the veritas.et docs | Checks manual transfers automatically. Without the key, each one waits for an admin. |
+| `DIASPORUM_REVENUECAT_API_KEY`, `_WEBHOOK_AUTH` | Yes | none | Premium and boost packs bought through the App Store and Google Play |
 | `DIASPORUM_ADS_MODERATION_MODE`, `DIASPORUM_ADS_FUNDING_MODE` |  | MANUAL, MANUAL | Ads wait for admin review and a recorded deposit |
 
 The Google ads switch is not a setting: it is the `ADS_NETWORK_FILL` flag, changed in the admin console.
@@ -718,9 +732,7 @@ Everything starting `EXPO_PUBLIC_` is built into the app and visible to anyone, 
 | `EXPO_PUBLIC_APP_ENV`, `EXPO_PUBLIC_API_BASE_URL` | App start (required) | Environment and server address |
 | `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID`, `_IOS_CLIENT_ID`, `_WEB_CLIENT_ID`, `EXPO_PUBLIC_APPLE_CLIENT_ID` | App start | Google and Apple sign-in |
 | `EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY` | App start | Paying for tickets by card |
-| `EXPO_PUBLIC_REVENUECAT_APPLE_API_KEY`, `_GOOGLE_API_KEY` | App start | In-app subscriptions |
-| `EXPO_PUBLIC_EXTERNAL_SUBSCRIPTION_CHECKOUT_PLATFORMS` | App start | Where ArifPay subscription checkout is offered; store rules may require `android` or empty |
-| `EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS` | App start | Where members can pay for ads and boosts in the app (`android,ios`). Empty = off, as Apple and Google require their own billing |
+| `EXPO_PUBLIC_REVENUECAT_APPLE_API_KEY`, `_GOOGLE_API_KEY` | App start | Premium and boost packs through the App Store and Google Play |
 | `EXPO_PUBLIC_SITE_URL` | App and build | Share links, and the website the app opens links from |
 | `EXPO_PUBLIC_SENTRY_DSN` | App start | Crash reports |
 | `EXPO_PUBLIC_EAS_PROJECT_ID` | Build | Project for push tokens (usually written by `eas init`) |
@@ -741,7 +753,7 @@ Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clip
    3. Set up the GDPR consent and iOS tracking messages in AdMob’s Privacy & messaging.
    4. Set `ADMOB_PUBLISHER_ID` on the website.
    5. Turn the switch on in the admin console.
-5. **Payments.** Tickets: Stripe keys on the server and the publishable key in the app. Shop: Stripe or ArifPay, plus payment routes in the admin console (checkout offers nothing until a route exists). The step-by-step guide is `diasporum-backend/docs/shop-payments/deployment-and-migration.md`. Subscriptions: RevenueCat on both sides.
+5. **Payments.** Tickets: Stripe keys on the server and the publishable key in the app. Shop: Stripe or ArifPay, plus payment routes in the admin console (checkout offers nothing until a route exists). The step-by-step guide is `diasporum-backend/docs/shop-payments/deployment-and-migration.md`. Premium and boosts: RevenueCat on both sides, with a product in each store for every Premium price and boost pack, and the RevenueCat webhook pointing at the server. Ethiopia: the ArifPay key, a veritas.et key, and the receiving accounts under **Plans and billing → Payment methods**.
 6. **Email, storage, live chat and translation.** Set the mail provider, R2, Ably and the translation provider.
 
 ### Release the mobile app
@@ -749,7 +761,7 @@ Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clip
 - The `ios` and `android` folders are generated; change the apps only through `app.json`, `app.config.ts` and plugins.
 - Expo Go does not run push notifications, Google ads, in-app purchases, Google sign-in or Sentry. Use a development build (`npx expo run:android` or `run:ios`) or an EAS build (`npx eas-cli@latest build`).
 - Changing the AdMob app ids, `EXPO_PUBLIC_SITE_URL` or the Sentry build settings needs a new build.
-- Store checklist: subscriptions sold through in-app purchase; “contains ads” and privacy labels filled in; the website listed as the developer site so `app-ads.txt` is found.
+- Store checklist: Premium and boosts sold through in-app purchase (see **Payment methods** for Ethiopia); “contains ads” and privacy labels filled in; the website listed as the developer site so `app-ads.txt` is found.
 
 ### Known gaps
 
@@ -779,7 +791,8 @@ Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clip
 | No push notifications | Push needs a development or store build (not Expo Go) and push turned on on the server. |
 | Paid tickets don’t appear | Stripe is not configured on the server. |
 | Shop checkout shows no payment method | No payment routes are set for that country. |
-| Ads never go live | In MANUAL funding mode the campaign needs funds: the advertiser pays with **Add funds** (off unless `EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS` is set), or an admin verifies the transfer under **Plans and billing → Payment proofs** or records a deposit through the admin API. |
+| Members can’t pay for Premium or boosts | Open **Plans and billing → Payment methods**: it says what is missing. Outside Ethiopia it is RevenueCat, the store products or, for boosts, a boost pack. |
+| Ads never go live | In MANUAL funding mode the campaign needs funds: the advertiser pays with **Add funds**, or an admin verifies the transfer under **Plans and billing → Payment proofs** or records a deposit through the admin API. |
 | Google ads don’t show | The switch is off, the viewer is a subscriber, the AdMob unit id is missing, or Google had no ad to fill. |
 | Links open the website, not the app | Set APPLE\_TEAM\_ID and the Android signing fingerprints on the web server, then make a new app build. |
 | Everyone is signed out after a server restart | The local profile uses temporary signing keys. Set fixed keys outside local. |
