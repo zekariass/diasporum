@@ -4,6 +4,7 @@ import * as Crypto from "expo-crypto";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import {
@@ -22,7 +23,7 @@ import type {
 } from "../types/billing-types";
 import { friendlyBillingMessage } from "../utils/billing-errors";
 import { handOffHostedCheckout } from "../utils/hosted-checkout";
-import { handOffPaymentInstructions } from "../utils/payment-instructions";
+import { STORE_PROVIDER_KEY, providerLabel, storeName } from "../utils/store";
 import {
   arrangementLabel,
   formatAmount,
@@ -60,6 +61,10 @@ export default function CheckoutScreen() {
   };
 
   const needsOption = Boolean(params.priceId);
+  const store = option?.providerKey === STORE_PROVIDER_KEY;
+  const storePackage = store
+    ? rc.packages.find((p) => p.product.identifier === (option.storeProductId ?? option.priceId))
+    : undefined;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -98,13 +103,20 @@ export default function CheckoutScreen() {
       router.replace("/(app)/billing" as never);
       return;
     }
-    // The hosted page, or the transfer instructions, are handed off in memory; the route
-    // carries the payment id only.
+    // The route carries the payment id only: the hosted page is handed off in memory, and the
+    // transfer screen loads its details from the server.
     const hosted = handOffHostedCheckout(result);
-    router.replace((hosted ?? handOffPaymentInstructions(result)) as never);
+    router.replace((hosted ?? {
+      pathname: "/(app)/billing/payment/[paymentId]",
+      params: { paymentId: result.paymentId },
+    }) as never);
   };
 
   const onConfirm = async () => {
+    if (store && !storePackage) {
+      setError(t("premium.storeUnavailable", { store: storeName() }));
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -121,29 +133,15 @@ export default function CheckoutScreen() {
           intervalCount: option.intervalCount,
           currencyCode: option.currencyCode,
           providerKey: option.providerKey,
-          method: method ?? option.methods[0] ?? "",
+          method: store ? "" : (method ?? option.methods[0] ?? ""),
           idempotencyKey: idempotencyKey.current,
         };
         result = isRenew ? await api.renew(body) : await api.checkout(body);
       } else {
         return;
       }
-      // RevenueCat: backend returns REQUIRES_ACTION with nativePurchase flag
-      if (
-        result.status === "REQUIRES_ACTION" &&
-        result.details?.nativePurchase &&
-        rc.available
-      ) {
-        const productId =
-          (option?.storeProductId ?? option?.priceId) || "";
-        const pkg = rc.packages.find(
-          (p) => p.product.identifier === productId,
-        );
-        if (!pkg) {
-          setError("This product isn't available in the store right now.");
-          return;
-        }
-        const success = await rc.purchase(pkg);
+      if (storePackage && result.status === "REQUIRES_ACTION") {
+        const success = await rc.purchase(storePackage);
         if (!success) {
           setError(rc.error ?? "Purchase was cancelled.");
           return;
@@ -187,7 +185,7 @@ export default function CheckoutScreen() {
               <ThemedText style={styles.plan}>{option.planDisplayName}</ThemedText>
               <DetailRow
                 label="Price"
-                value={formatAmount(option.amount, option.currencyCode)}
+                value={storePackage?.product.priceString ?? formatAmount(option.amount, option.currencyCode)}
               />
               <DetailRow
                 label="Term"
@@ -197,8 +195,8 @@ export default function CheckoutScreen() {
                 label="Billing"
                 value={arrangementLabel(option.billingArrangement)}
               />
-              <DetailRow label="Pay with" value={option.providerDisplayName} />
-              {option.methods.length > 1 ? (
+              <DetailRow label="Pay with" value={providerLabel(option.providerKey, option.providerDisplayName)} />
+              {!store && option.methods.length > 1 ? (
                 needsOptionSheet(option.methods.length) ? (
                   <OptionSheetField
                     label="Payment method"

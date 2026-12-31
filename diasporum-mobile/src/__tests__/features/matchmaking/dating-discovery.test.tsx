@@ -1,6 +1,6 @@
 /**
- * Discovery as a deck of people (one card at a time, swipe up = Not for now),
- * narrowed by country and community; received and sent likes as a grid.
+ * Discovery as a deck of people (one card at a time; swipe right = like, left
+ * = pass, up = Not for now), narrowed by country and community; received and sent likes as a grid.
  */
 import React from "react";
 import {
@@ -39,12 +39,27 @@ const mockClient = {
 let mockFocus: (() => void) | null = null;
 
 jest.mock("@/global.css", () => ({}));
-// The deck's swipe needs the native gesture runtime; tests drive the same
-// decisions through the buttons and accessibility actions instead.
+// Gestures need the native runtime, so the mock keeps the config of the card
+// that takes swipes and the tests drive its callbacks.
+type Drag = {
+  translationX: number;
+  translationY: number;
+  velocityX: number;
+  velocityY: number;
+  canceled: boolean;
+};
+let mockPan: {
+  enabled?: boolean;
+  onUpdate: (event: Drag) => void;
+  onDeactivate: (event: Drag) => void;
+} | null = null;
 jest.mock("react-native-gesture-handler", () => ({
   GestureHandlerRootView: jest.requireActual("react-native").View,
   GestureDetector: ({ children }: { children: React.ReactNode }) => children,
-  usePanGesture: () => ({}),
+  usePanGesture: (config: NonNullable<typeof mockPan>) => {
+    if (config.enabled) mockPan = config;
+    return {};
+  },
 }));
 jest.mock("@/core/config/env", () => ({
   appConfig: { apiBaseUrl: "http://localhost:8080" },
@@ -221,6 +236,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   takeDecisions();
   mockFocus = null;
+  mockPan = null;
   options = OPTIONS;
   people = [person("h1", "Moon"), person("h2", "Sunny")];
   deferred = [];
@@ -263,6 +279,21 @@ beforeEach(() => {
   mockClient.delete.mockResolvedValue({});
 });
 
+/** Drags the top card by x, y and lets go. */
+const drag = (x: number, y: number, extra: Partial<Drag> = {}) =>
+  act(async () => {
+    const event = {
+      translationX: x,
+      translationY: y,
+      velocityX: 0,
+      velocityY: 0,
+      canceled: false,
+      ...extra,
+    };
+    mockPan?.onUpdate(event);
+    mockPan?.onDeactivate(event);
+  });
+
 /** The person on top of the deck (the card behind is hidden from screen readers). */
 const topName = () => names()[0];
 
@@ -290,6 +321,20 @@ describe("Discovery deck", () => {
     expect(screen.getByLabelText("Not interested in Moon")).toBeTruthy();
     expect(screen.getByLabelText("Like Moon")).toBeTruthy();
     expect(screen.getByLabelText("Not for now, show Moon later")).toBeTruthy();
+  });
+
+  it("puts pass on the left and like on the right, the way the card swipes", async () => {
+    await mount();
+    await screen.findByLabelText("Like Moon");
+
+    const buttons = screen
+      .getAllByLabelText(/^(Not interested in|Not for now, show|Like) Moon/)
+      .map((button) => button.props.accessibilityLabel);
+    expect(buttons).toEqual([
+      "Not interested in Moon",
+      "Not for now, show Moon later",
+      "Like Moon",
+    ]);
   });
 
   it("opens the photos and videos of someone whose photos are public", async () => {
@@ -452,6 +497,44 @@ describe("Discovery deck", () => {
     expect(mockClient.post).not.toHaveBeenCalledWith(
       "/api/v1/matchmaking/swipes",
       expect.anything(),
+      AUTH,
+    );
+  });
+
+  it.each([
+    ["right likes", 200, 20, "/api/v1/matchmaking/swipes", { targetUserId: "h1", action: "LIKE" }],
+    ["left passes", -200, -30, "/api/v1/matchmaking/swipes", { targetUserId: "h1", action: "PASS" }],
+    ["up puts aside", 30, -200, "/api/v1/matchmaking/deferrals", { targetUserId: "h1" }],
+  ])("swiping %s", async (_name, x, y, path, body) => {
+    await mount();
+    await screen.findByLabelText("View Moon's profile");
+    await drag(x, y);
+    await waitFor(() => expect(topName()).toBe("Sunny"));
+    expect(mockClient.post).toHaveBeenCalledTimes(1);
+    expect(mockClient.post).toHaveBeenCalledWith(path, body, AUTH);
+  });
+
+  it("decides nothing when a drag is short, downward or cancelled", async () => {
+    await mount();
+    await screen.findByLabelText("View Moon's profile");
+    await drag(30, -10);
+    await drag(0, 300);
+    await drag(250, 0, { canceled: true });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(topName()).toBe("Moon");
+    expect(mockClient.post).not.toHaveBeenCalled();
+  });
+
+  it("takes one decision when a button is tapped while the card flies off", async () => {
+    await mount();
+    await screen.findByLabelText("View Moon's profile");
+    await drag(-200, 0);
+    await fireEvent.press(screen.getByLabelText("Like Moon"));
+    await waitFor(() => expect(topName()).toBe("Sunny"));
+    expect(mockClient.post).toHaveBeenCalledTimes(1);
+    expect(mockClient.post).toHaveBeenCalledWith(
+      "/api/v1/matchmaking/swipes",
+      { targetUserId: "h1", action: "PASS" },
       AUTH,
     );
   });

@@ -46,6 +46,10 @@ types match backend `*Api` record structures.
 - Error shape: `{status, code, message, path, timestamp, fieldErrors}` — map to `ApiError`
 - IDs are UUID strings
 - Timestamps are ISO-8601 strings
+- Realtime: `features/messaging/services/realtime-service.ts` (`messagingRealtime`) is the only
+  Centrifugo client (`centrifuge` SDK, JSON). Its token and websocket URL come from
+  `POST /api/v1/realtime/token`, and the token subscribes the user to `user:{id}` on the server
+  side. Events are hints: screens refetch over REST. Tests get `__mocks__/centrifuge.ts`.
 
 ## Testing
 

@@ -25,7 +25,7 @@ const mockClient = { get: jest.fn(), post: jest.fn(), delete: jest.fn() };
 jest.mock("@/global.css", () => ({}));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
-jest.mock("ably");
+jest.mock("centrifuge");
 jest.mock("expo-router", () => ({
   router: { push: jest.fn(), back: jest.fn(), canGoBack: () => true },
 }));

@@ -1,25 +1,29 @@
 /**
  * "Add funds": pay for a campaign with one of the billing payment methods of the
- * advertiser's country. The backend sets what can be paid (FLAT fee in full, or up to the
+ * advertiser's country, or with a pack of views from the app store. The backend decides
+ * which, sets what can be paid (FLAT fee in full, or up to the
  * prepaid budget still unfunded) and adds the deposit to the ledger only once it has
  * confirmed the payment itself.
  */
 
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
 import { t } from "@/core/i18n";
+import { useStoreProducts } from "@/features/billing/hooks/use-store-products";
+import { storeName } from "@/features/billing/utils/store";
 import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { FormInput } from "@/shared/components/form-input";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import { handOffPaymentPage, handOffServerData } from "@/shared/payments/payment-page-handoff";
+import { handOffPaymentPage } from "@/shared/payments/payment-page-handoff";
 import { Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { AdsShell, ChipGroup, EmptyCard, InfoRow, ListRow, Section } from "../components/ads-ui";
+import { BoostPackPicker } from "../components/boost-pack-picker";
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
 import type { CampaignView, FundingView } from "../types/advertiser-types";
 import {
@@ -28,8 +32,8 @@ import {
   friendlyFundingMessage,
   fundableCampaigns,
   fundingReasonMessage,
-  inAppFundingEnabled,
   isFixedAmount,
+  pollDepositPayment,
 } from "../utils/ad-funding";
 import { formatMinor, fromMinor } from "../utils/ad-money";
 import { campaignStatusInfo } from "../utils/campaign-status";
@@ -38,14 +42,11 @@ type MethodKey = `${string}|${string}`;
 
 export default function AddFundsScreen() {
   const params = useLocalSearchParams<{ campaignId?: string }>();
-  const enabled = inAppFundingEnabled(Platform.OS);
   const [campaignId, setCampaignId] = useState<string | null>(params.campaignId || null);
 
   return (
     <AdsShell title={t("adFunds.title")} subtitle={t("adFunds.subtitle")} backFallback="/(app)/ads/billing">
-      {!enabled ? (
-        <EmptyCard icon="card-outline" title={t("adFunds.title")} message={t("adFunds.unavailable")} />
-      ) : campaignId ? (
+      {campaignId ? (
         <FundCampaign campaignId={campaignId} />
       ) : (
         <CampaignPicker onPick={setCampaignId} />
@@ -168,9 +169,10 @@ function FundCampaign({ campaignId }: { campaignId: string }) {
         });
         router.push({ pathname: "/(app)/ads/funds/checkout", params: { paymentId: checkout.paymentId } } as never);
       } else if (next.kind === "transfer") {
-        // So are the bank details: a link can open the transfer screen, so none go in the route.
-        handOffServerData("adTransfer", checkout.paymentId, checkout);
-        router.push({ pathname: "/(app)/ads/funds/transfer", params: { paymentId: checkout.paymentId } } as never);
+        router.push({
+          pathname: "/(app)/ads/funds/transfer",
+          params: { paymentId: checkout.paymentId },
+        } as never);
       } else {
         router.replace("/(app)/ads/billing" as never);
       }
@@ -189,6 +191,8 @@ function FundCampaign({ campaignId }: { campaignId: string }) {
       </Section>
       {!funding.fundable ? (
         <EmptyCard icon="card-outline" title={funding.reason === "AD_CAMPAIGN_FULLY_FUNDED" ? t("adFunds.noneTitle") : t("adFunds.cannotPayTitle")} message={fundingReasonMessage(funding.reason)} />
+      ) : funding.payWith === "STORE" ? (
+        <StoreFunding funding={funding} />
       ) : (
         <>
           <Section title={t("adFunds.amount", { currency: funding.currencyCode })} icon="cash-outline">
@@ -235,6 +239,88 @@ function FundCampaign({ campaignId }: { campaignId: string }) {
           </View>
         </>
       )}
+    </>
+  );
+}
+
+/** Buying a pack of views in the App Store or Google Play. */
+function StoreFunding({ funding }: { funding: FundingView }) {
+  const api = useAdvertiserApi();
+  const router = useRouter();
+  const theme = useTheme();
+  const store = useStoreProducts(funding.packs.map((p) => p.storeProductId));
+  // Largest first: it is the one that covers the budget the member asked for.
+  const packs = funding.packs.filter((p) => store.products[p.storeProductId]).sort((a, b) => b.views - a.views);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [phase, setPhase] = useState<"choose" | "buying" | "paid" | "processing">("choose");
+  const [error, setError] = useState<string | null>(null);
+  const attempt = useRef<string>(Crypto.randomUUID());
+  const pack = packs.find((p) => p.id === chosen) ?? packs[0];
+
+  if (phase === "paid" || phase === "processing") {
+    const paid = phase === "paid";
+    return (
+      <>
+        <EmptyCard
+          icon={paid ? "checkmark-circle-outline" : "time-outline"}
+          title={t(paid ? "adFunds.paidTitle" : "adFunds.processingTitle")}
+          message={paid ? t("adFunds.paidBody") : t("adFunds.storeProcessingBody", { store: storeName() })}
+        />
+        <PrimaryButton label={t("adFunds.done")} onPress={() => router.replace("/(app)/ads/billing" as never)} />
+      </>
+    );
+  }
+  if (store.loading) return <ActivityIndicator style={styles.loading} color={theme.brand} />;
+  if (!pack) {
+    return <EmptyCard icon="card-outline" title={t("adFunds.cannotPayTitle")} message={t("boost.storeUnavailable", { store: storeName() })} />;
+  }
+
+  const buy = async () => {
+    setError(null);
+    setPhase("buying");
+    let bought = false;
+    try {
+      const checkout = await api.startDeposit(funding.campaignId, {
+        packId: pack.id,
+        providerKey: funding.methods[0]?.providerKey ?? "",
+        idempotencyKey: attempt.current,
+      });
+      bought = checkout.status === "SUCCEEDED" || (await store.purchase(store.products[pack.storeProductId]));
+      if (!bought) {
+        setPhase("choose");
+        return;
+      }
+      const state = await pollDepositPayment(() => api.confirmDepositPayment(checkout.paymentId));
+      setPhase(state.status === "SUCCEEDED" ? "paid" : "processing");
+    } catch (e) {
+      // Once the store took the money, a failed check only delays the funds.
+      if (bought) setPhase("processing");
+      else {
+        setError(friendlyFundingMessage(e, t("adFunds.startFailed")));
+        setPhase("choose");
+      }
+    }
+  };
+
+  return (
+    <>
+      <Section title={t("adFunds.choosePack")} icon="eye-outline">
+        <BoostPackPicker
+          packs={packs}
+          products={store.products}
+          selected={pack.id}
+          onSelect={(id) => {
+            setChosen(id);
+            attempt.current = Crypto.randomUUID();
+          }}
+        />
+      </Section>
+      {error ? <ThemedText accessibilityRole="alert" style={{ color: theme.error }}>{error}</ThemedText> : null}
+      <PrimaryButton
+        label={t("adFunds.buy", { price: store.products[pack.storeProductId].priceString })}
+        onPress={() => void buy()}
+        loading={phase === "buying"}
+      />
     </>
   );
 }

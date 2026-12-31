@@ -39,7 +39,8 @@ public class BillingPurchaseRepository {
     private static final String PROOF_SELECT = "SELECT pf.id,pf.payment_id,pf.submitted_by_user_id,"
             + "pf.proof_reference,pf.media_object_id,pf.notes,pf.status,pf.verified_by_user_id,"
             + "pf.verified_at,pf.rejection_reason,pf.created_at,bo.purpose,bo.purpose_reference_id,"
-            + "bp.amount,bp.currency_code,bp.provider_key FROM billing_payment_proofs pf"
+            + "bp.amount,bp.currency_code,bp.provider_key,pf.bank,pf.payer_detail,pf.check_status,"
+            + "pf.check_detail,pf.verified_automatically FROM billing_payment_proofs pf"
             + " LEFT JOIN billing_payments bp ON bp.id=pf.payment_id"
             + " LEFT JOIN billing_orders bo ON bo.id=bp.order_id";
 
@@ -143,8 +144,24 @@ public class BillingPurchaseRepository {
     }
 
     public int setProviderPaymentId(UUID paymentId, String providerPaymentId) {
-        return jdbc.update("UPDATE billing_payments SET provider_payment_id=? WHERE id=? AND status='PENDING'",
-                providerPaymentId, paymentId);
+        return jdbc.update("UPDATE billing_payments SET provider_payment_id=?,last_attempt_at=now()"
+                + " WHERE id=? AND status='PENDING'", providerPaymentId, paymentId);
+    }
+
+    public void recordStorePurchase(UUID paymentId, String transactionId, Instant purchasedAt) {
+        jdbc.update("UPDATE billing_payments SET store_transaction_id=?,store_purchased_at=? WHERE id=?",
+                transactionId, purchasedAt == null ? null : java.sql.Timestamp.from(purchasedAt), paymentId);
+    }
+
+    /** Claims a settled payment as REFUNDED, and its order. Returns 0 when it is not settled. */
+    public int markRefunded(UUID paymentId) {
+        int claimed = jdbc.update("UPDATE billing_payments SET status='REFUNDED' WHERE id=? AND status='SUCCEEDED'",
+                paymentId);
+        if (claimed > 0) {
+            jdbc.update("UPDATE billing_orders SET status='REFUNDED' WHERE id=(SELECT order_id FROM billing_payments"
+                    + " WHERE id=?)", paymentId);
+        }
+        return claimed;
     }
 
     /** Remembers the hosted checkout page a provider opened for a still-pending payment. */
@@ -182,11 +199,26 @@ public class BillingPurchaseRepository {
                 providerKey, limit);
     }
 
-    /** A user's payments with one provider that are still waiting to be settled, oldest first. */
+    /**
+     * A user's payments with one provider that are still waiting to be settled. Newest attempt
+     * first: that is the one that was most likely bought.
+     */
     public List<UUID> pendingPaymentsOfUser(UUID userId, String providerKey) {
         return jdbc.queryForList("SELECT p.id FROM billing_payments p JOIN billing_orders o ON o.id=p.order_id "
-                + "WHERE o.user_id=? AND p.provider_key=? AND p.status='PENDING' ORDER BY p.created_at",
+                + "WHERE o.user_id=? AND p.provider_key=? AND p.status='PENDING' ORDER BY p.last_attempt_at DESC",
                 UUID.class, userId, providerKey);
+    }
+
+    /**
+     * One store subscription answers every open attempt to buy one, so once an attempt is settled
+     * the others (sheets the member closed) must not be.
+     */
+    public int closeOtherSubscriptionAttempts(UUID paymentId, String providerKey) {
+        return jdbc.update("UPDATE billing_payments p SET status='FAILED',failure_code='ATTEMPT_REPLACED'"
+                + " FROM billing_orders o,billing_orders paid,billing_payments done WHERE done.id=?"
+                + " AND paid.id=done.order_id AND o.id=p.order_id AND o.user_id=paid.user_id AND p.id<>done.id"
+                + " AND o.purpose='SUBSCRIPTION' AND p.provider_key=? AND p.status='PENDING'",
+                paymentId, providerKey);
     }
 
     /** Records a provider callback; false when the same event was already recorded. */
@@ -235,11 +267,63 @@ public class BillingPurchaseRepository {
     // ---- manual verification proofs ----
 
     public UUID insertProof(UUID paymentId, UUID submittedByUserId, String proofReference,
-            UUID mediaObjectId, String notes) {
+            UUID mediaObjectId, String notes, String bank, String payerDetail) {
         return jdbc.queryForObject("INSERT INTO billing_payment_proofs(payment_id,"
-                        + "submitted_by_user_id,proof_reference,media_object_id,notes)"
-                        + " VALUES(?,?,?,?,?) RETURNING id", UUID.class,
-                paymentId, submittedByUserId, proofReference, mediaObjectId, notes);
+                        + "submitted_by_user_id,proof_reference,media_object_id,notes,bank,payer_detail)"
+                        + " VALUES(?,?,?,?,?,?,?) RETURNING id", UUID.class,
+                paymentId, submittedByUserId, proofReference, mediaObjectId, notes, bank, payerDetail);
+    }
+
+    public int proofCount(UUID paymentId) {
+        return jdbc.queryForObject("SELECT count(*) FROM billing_payment_proofs WHERE payment_id=?",
+                Integer.class, paymentId);
+    }
+
+    /** Lets a member correct a reference the automatic check could not accept. */
+    public int replaceCheckedProof(UUID paymentId) {
+        return jdbc.update("UPDATE billing_payment_proofs SET status='REJECTED',"
+                + "rejection_reason='Replaced by a new reference' WHERE payment_id=? AND status='PENDING'"
+                + " AND check_status IS NOT NULL", paymentId);
+    }
+
+    /** {@code receiptReference}: what the receipt says, when one was found. */
+    public void recordProofCheck(UUID proofId, String status, String detail, String receiptReference) {
+        jdbc.update("UPDATE billing_payment_proofs SET check_status=?,check_detail=?,checked_at=now(),"
+                + "check_attempts=check_attempts+1,receipt_reference=COALESCE(?,receipt_reference) WHERE id=?",
+                status, detail, receiptReference, proofId);
+    }
+
+    public Optional<String> receiptReference(UUID proofId) {
+        return jdbc.queryForList("SELECT receipt_reference FROM billing_payment_proofs WHERE id=?"
+                + " AND receipt_reference IS NOT NULL", String.class, proofId).stream().findFirst();
+    }
+
+    /** Proofs whose receipt may still turn up, waiting longer after each attempt. */
+    public List<UUID> proofsToRecheck(List<String> banks, int maxAttempts, int limit) {
+        return jdbc.queryForList("SELECT id FROM billing_payment_proofs WHERE status='PENDING'"
+                + " AND bank=ANY(?::text[]) AND proof_reference IS NOT NULL"
+                + " AND (check_status IS NULL OR check_status IN ('NOT_FOUND','UNAVAILABLE'))"
+                + " AND check_attempts<? AND created_at>now()-interval '3 days'"
+                + " AND (checked_at IS NULL OR checked_at<now()-check_attempts*interval '15 minutes')"
+                + " ORDER BY checked_at NULLS FIRST LIMIT ?", UUID.class,
+                CountryBillingRepository.arrayLiteral(banks), maxAttempts, limit);
+    }
+
+    public int verifyProofAutomatically(UUID proofId, String settledReference) {
+        return jdbc.update("UPDATE billing_payment_proofs SET status='VERIFIED',verified_at=now(),"
+                + "verified_automatically=true,settled_reference=? WHERE id=? AND status='PENDING'"
+                + " AND EXISTS(SELECT 1 FROM billing_payments p WHERE p.id=payment_id AND p.status='PENDING')",
+                settledReference, proofId);
+    }
+
+    public Optional<Instant> paymentCreatedAt(UUID paymentId) {
+        return jdbc.query("SELECT created_at FROM billing_payments WHERE id=?",
+                (rs, i) -> instant(rs, "created_at"), paymentId).stream().findFirst();
+    }
+
+    public Optional<PaymentProofView> latestProof(UUID paymentId) {
+        return jdbc.query(PROOF_SELECT + " WHERE pf.payment_id=? ORDER BY pf.created_at DESC,pf.id LIMIT 1",
+                BillingPurchaseRepository::proofRow, paymentId).stream().findFirst();
     }
 
     public Optional<PaymentProofView> proof(UUID proofId) {
@@ -258,11 +342,14 @@ public class BillingPurchaseRepository {
         return count != null && count > 0;
     }
 
-    /** Claims a PENDING proof as VERIFIED. Returns 0 when already decided. */
-    public int verifyProof(UUID proofId, UUID adminUserId) {
+    /**
+     * Claims a PENDING proof as VERIFIED. Returns 0 when already decided. {@code settledReference}
+     * is unique, so one transfer pays once; null when there is no reference to go by.
+     */
+    public int verifyProof(UUID proofId, UUID adminUserId, String settledReference) {
         return jdbc.update("UPDATE billing_payment_proofs SET status='VERIFIED',"
-                + "verified_by_user_id=?,verified_at=now()"
-                + " WHERE id=? AND status='PENDING'", adminUserId, proofId);
+                + "verified_by_user_id=?,verified_at=now(),settled_reference=?"
+                + " WHERE id=? AND status='PENDING'", adminUserId, settledReference, proofId);
     }
 
     public int rejectProof(UUID proofId, UUID adminUserId, String reason) {
@@ -327,6 +414,34 @@ public class BillingPurchaseRepository {
                         + " WHERE id=? AND status<>'ACTIVE'",
                 anchor == null ? null : java.sql.Timestamp.from(anchor),
                 years, months, sourceOrderId, providerBillingId, subscriptionId);
+    }
+
+    /**
+     * Brings a store subscription in line with the store: when it runs out and whether it renews.
+     * Never shortens it: time carried over from an earlier subscription is on top of the store's.
+     */
+    public int syncStoreTerm(UUID subscriptionId, Instant periodEnd, boolean cancelAtPeriodEnd) {
+        java.sql.Timestamp end = java.sql.Timestamp.from(periodEnd);
+        return jdbc.update("UPDATE billing_subscriptions SET current_period_end=GREATEST(current_period_end,?),"
+                        + "cancel_at_period_end=?,renewal_reminder_sent_at=CASE WHEN current_period_end<?"
+                        + " THEN NULL ELSE renewal_reminder_sent_at END,updated_at=now() WHERE id=? AND status IN "
+                        + LIVE_STATUSES + " AND (current_period_end IS NULL OR current_period_end<?"
+                        + " OR cancel_at_period_end<>?)",
+                end, cancelAtPeriodEnd, end, subscriptionId, end, cancelAtPeriodEnd);
+    }
+
+    public int expireSubscription(UUID subscriptionId) {
+        return jdbc.update("UPDATE billing_subscriptions SET status='EXPIRED',"
+                + "current_period_end=LEAST(COALESCE(current_period_end,now()),now()),updated_at=now()"
+                + " WHERE id=? AND status IN " + LIVE_STATUSES, subscriptionId);
+    }
+
+    /** Members whose store subscription is about to run out or just did, for when a store event was lost. */
+    public List<UUID> storeSubscribersToCheck(String providerKey, int limit) {
+        return jdbc.queryForList("SELECT user_id FROM billing_subscriptions WHERE provider_key=?"
+                + " AND billing_arrangement='RECURRING' AND user_id IS NOT NULL AND status IN " + LIVE_STATUSES
+                + " AND current_period_end<now()+interval '1 hour' ORDER BY current_period_end LIMIT ?",
+                UUID.class, providerKey, limit);
     }
 
     /**
@@ -431,7 +546,9 @@ public class BillingPurchaseRepository {
                 rs.getString("rejection_reason"), instant(rs, "created_at"),
                 rs.getString("purpose"), rs.getObject("purpose_reference_id", UUID.class),
                 rs.getBigDecimal("amount"), rs.getString("currency_code") == null ? null
-                        : rs.getString("currency_code").trim(), rs.getString("provider_key"));
+                        : rs.getString("currency_code").trim(), rs.getString("provider_key"),
+                rs.getString("bank"), rs.getString("payer_detail"), rs.getString("check_status"),
+                rs.getString("check_detail"), rs.getBoolean("verified_automatically"));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

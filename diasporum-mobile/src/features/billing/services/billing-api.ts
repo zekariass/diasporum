@@ -1,5 +1,3 @@
-import { Platform } from "react-native";
-
 import type { ApiClient } from "@/core/api/api-client";
 import type {
   BillingOptionsView,
@@ -12,8 +10,8 @@ import type {
   ProofResult,
   StoreRestoreResult,
   SubscriptionView,
+  TransferView,
 } from "../types/billing-types";
-import { visibleOptions } from "../utils/hosted-checkout";
 
 const BASE = "/api/v1/me/billing";
 
@@ -24,18 +22,13 @@ function blankToUndefined(v: string | null | undefined): string | undefined {
 
 export function createBillingApi(client: ApiClient) {
   return {
-    /** Hosted-checkout options are dropped on platforms this build may not offer them on. */
-    options: async (countryId?: string): Promise<BillingOptionsView> => {
-      const view = await client.get<BillingOptionsView>(
+    options: (countryId?: string) =>
+      client.get<BillingOptionsView>(
         countryId
           ? `${BASE}/options?countryId=${encodeURIComponent(countryId)}`
           : `${BASE}/options`,
         { authenticated: true },
-      );
-      return view && Array.isArray(view.options)
-        ? { ...view, options: visibleOptions(view.options, Platform.OS) }
-        : view;
-    },
+      ),
 
     benefits: () =>
       client.get<MemberBenefits>(`${BASE}/benefits`, { authenticated: true }),
@@ -92,10 +85,17 @@ export function createBillingApi(client: ApiClient) {
         {
           proofReference: blankToUndefined(req.proofReference),
           mediaObjectId: blankToUndefined(req.mediaObjectId),
-          notes: blankToUndefined(req.notes),
+          bank: blankToUndefined(req.bank),
+          payerDetail: blankToUndefined(req.payerDetail),
         },
-        { authenticated: true },
+        // The bank is asked while the member waits.
+        { authenticated: true, timeoutMs: 45_000 },
       ),
+
+    transfer: (paymentId: string) =>
+      client.get<TransferView>(`${BASE}/payments/${encodeURIComponent(paymentId)}/transfer`, {
+        authenticated: true,
+      }),
   };
 }
 

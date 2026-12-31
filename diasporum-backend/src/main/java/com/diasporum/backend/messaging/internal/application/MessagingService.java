@@ -696,6 +696,37 @@ public class MessagingService {
         return new DmPolicy(direct, requestsAllowed);
     }
 
+    /** {@link com.diasporum.backend.messaging.MessagingApi#dmReach}: personal to personal. */
+    public com.diasporum.backend.messaging.MessagingApi.DmReach dmReach(UUID actor, UUID target) {
+        var policy = dmPolicy(new Endpoint(actor, null), new Endpoint(target, null), actor);
+        return new com.diasporum.backend.messaging.MessagingApi.DmReach(
+                policy.directAllowed(), policy.requestAllowed());
+    }
+
+    /**
+     * {@link com.diasporum.backend.messaging.MessagingApi#recentConversationPartnerIds}:
+     * the other side of each accepted personal-to-personal thread, newest first.
+     */
+    public List<UUID> recentPersonalPartnerIds(UUID userId, int limit) {
+        List<UUID> partners = jdbc.queryForList("SELECT partner FROM ("
+                        + " SELECT CASE WHEN participant_a_id=? THEN participant_b_id"
+                        + "   ELSE participant_a_id END AS partner,"
+                        + "   max(COALESCE(last_message_at,created_at)) AS active_at"
+                        + " FROM direct_conversations"
+                        + " WHERE status='ACCEPTED' AND context_type<>'MATCHMAKING_MATCH'"
+                        + "   AND participant_a_business_account_id IS NULL"
+                        + "   AND participant_b_business_account_id IS NULL"
+                        + "   AND (participant_a_id=? OR participant_b_id=?)"
+                        + " GROUP BY 1) p WHERE partner<>?"
+                        + " ORDER BY active_at DESC NULLS LAST, partner LIMIT ?",
+                UUID.class, userId, userId, userId, userId, Math.max(0, limit));
+        if (partners.isEmpty()) {
+            return partners;
+        }
+        var blocked = social.blockedWith(userId, partners);
+        return partners.stream().filter(p -> !blocked.contains(p)).toList();
+    }
+
     /**
      * A community both belong to counts only if it shares an origin or residence
      * country with each of them: joining an unrelated one, which anyone can,
@@ -2081,7 +2112,7 @@ public class MessagingService {
     /**
      * Transactional outbox event for realtime fan-out (schema §7.2 - the
      * event is persisted atomically with the durable change; the
-     * {@code OutboxDispatcher} ships it to Ably after commit). Idempotent:
+     * {@code OutboxDispatcher} ships it to the realtime server after commit). Idempotent:
      * a repeated dedupe key is ignored rather than failing the transaction.
      */
     private void enqueueOutbox(ConversationRow c, String eventType,
@@ -2089,7 +2120,7 @@ public class MessagingService {
         jdbc.update("INSERT INTO outbox_events(aggregate_type,aggregate_id,"
                         + "event_type,destination,destination_key,payload,"
                         + "event_dedupe_key)"
-                        + " VALUES('DIRECT_MESSAGE',?,?,'ABLY',?,?::jsonb,?)"
+                        + " VALUES('DIRECT_MESSAGE',?,?,'REALTIME',?,?::jsonb,?)"
                         + " ON CONFLICT (event_dedupe_key) DO NOTHING",
                 c.id(), eventType, "conversation:" + c.id(), payloadJson,
                 dedupeKey);
@@ -2102,7 +2133,7 @@ public class MessagingService {
                         + "event_type,destination,destination_key,payload,"
                         + "event_dedupe_key)"
                         + " VALUES('DIRECT_CONVERSATION',?,"
-                        + "'CONVERSATION_UPDATED','ABLY',?,?::jsonb,?)"
+                        + "'CONVERSATION_UPDATED','REALTIME',?,?::jsonb,?)"
                         + " ON CONFLICT (event_dedupe_key) DO NOTHING",
                 conversationId, "conversation:" + conversationId,
                 "{\"conversationId\":\"" + conversationId

@@ -8,6 +8,7 @@ import { formatDateTime, humanize } from "@/lib/ads/format";
 import { adminLoad } from "@/lib/console/access";
 import { consolePath } from "@/lib/console/config";
 import { getReports } from "@/lib/moderation/api";
+import { canRemoveContent, targetLabel } from "@/lib/moderation/targets";
 import { REPORT_FILTERS, type ReportStatus, type ReportView } from "@/lib/moderation/types";
 
 export const metadata: Metadata = { title: "Moderation" };
@@ -71,12 +72,12 @@ async function Queue({ searchParams }: Search) {
 
 function ReportCard({ report: r }: { report: ReportView }) {
   const open = r.status !== "ACTIONED" && r.status !== "DISMISSED";
-  const removable = (r.targetType === "FEED_POST" || r.targetType === "FEED_COMMENT") && r.excerpt !== null;
+  const removable = canRemoveContent(r);
   return (
     <article className="space-y-3 rounded-2xl border border-line bg-white p-5">
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="danger">{humanize(r.reason)}</Badge>
-        <Badge>{humanize(r.targetType)}</Badge>
+        <Badge>{targetLabel(r.targetType)}</Badge>
         {r.contentStatus && <Badge tone="info">{humanize(r.contentStatus)}</Badge>}
         <span className="ml-auto text-xs text-muted">{formatDateTime(r.createdAt)}</span>
       </div>

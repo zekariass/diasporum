@@ -2,11 +2,11 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 
 import { useMatchmakingRealtime } from '@/features/matchmaking/hooks/use-matchmaking-realtime';
 import { messagingRealtime } from '@/features/messaging/services/realtime-service';
-import { __state as ablyState } from '../../../../__mocks__/ably';
+import { __live as liveClient, __state as centrifugeState, realtimeToken } from '../../../../__mocks__/centrifuge';
 
 const mockClient = { get: jest.fn(), post: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
-jest.mock('ably');
+jest.mock('centrifuge');
 jest.mock('@/core/session/session-provider', () => ({
   useSession: () => ({
     apiClient: mockClient,
@@ -15,17 +15,14 @@ jest.mock('@/core/session/session-provider', () => ({
 }));
 
 function emit(type: string, eventId: string) {
-  ablyState.channels['user:u1']?.handlers.forEach(handler => handler({
-    name: type,
-    data: JSON.stringify({ type, eventId, matchId: 'match-1' }),
-  }));
+  liveClient()?.publish('user:u1', { type, eventId, matchId: 'match-1' });
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
   messagingRealtime.disconnect();
-  ablyState.instances.length = 0;
-  Object.keys(ablyState.channels).forEach(key => delete ablyState.channels[key]);
+  centrifugeState.instances.length = 0;
+  mockClient.post.mockResolvedValue(realtimeToken());
 });
 
 afterEach(() => messagingRealtime.disconnect());
@@ -33,7 +30,7 @@ afterEach(() => messagingRealtime.disconnect());
 it('deduplicates events and debounces Matchmaking REST invalidation', async () => {
   const invalidate = jest.fn();
   const hook = await renderHook(() => useMatchmakingRealtime(invalidate));
-  await waitFor(() => expect(ablyState.channels['user:u1']?.handlers.length).toBe(1));
+  await waitFor(() => expect(liveClient()?.listenerCount('publication')).toBe(1));
 
   await act(async () => {
     emit('MATCHMAKING_MATCHED', 'event-1');
@@ -45,5 +42,6 @@ it('deduplicates events and debounces Matchmaking REST invalidation', async () =
   expect(invalidate).toHaveBeenCalledTimes(1);
 
   await hook.unmount();
-  expect(ablyState.channels['user:u1']?.handlers.length).toBe(0);
+  expect(centrifugeState.instances[0].listenerCount('publication')).toBe(0);
+  expect(centrifugeState.instances[0].disconnected).toBe(true);
 });

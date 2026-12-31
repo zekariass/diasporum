@@ -1,29 +1,11 @@
 import { createBillingApi } from "@/features/billing/services/billing-api";
-import type { BillingOption, CheckoutResult } from "@/features/billing/types/billing-types";
+import type { CheckoutResult } from "@/features/billing/types/billing-types";
 import * as hostedCheckout from "@/features/billing/utils/hosted-checkout";
 import { handedOffPaymentPage, resetPaymentPagesForTests } from "@/shared/payments/payment-page-handoff";
 import {
-  externalCheckoutPlatforms,
   hostedCheckoutUrl,
   pollPaymentState,
-  visibleOptions,
 } from "@/features/billing/utils/hosted-checkout";
-
-const option = (providerKey: string): BillingOption => ({
-  planKey: "SILVER",
-  planDisplayName: "Silver",
-  planId: "pl",
-  priceId: `p-${providerKey}`,
-  amount: 300,
-  currencyCode: "ETB",
-  billingInterval: "MONTH",
-  intervalCount: 1,
-  billingArrangement: "PREPAID",
-  providerKey,
-  providerDisplayName: providerKey,
-  methods: [],
-  requiresManualVerification: false,
-});
 
 const result = (over: Partial<CheckoutResult>): CheckoutResult => ({
   orderId: "o",
@@ -42,16 +24,6 @@ describe("hosted checkout", () => {
     expect(hostedCheckoutUrl(result({ status: "PENDING" }))).toBeNull();
     expect(hostedCheckoutUrl(result({ details: { paymentUrl: "http://evil.test" } }))).toBeNull();
     expect(hostedCheckoutUrl(result({ details: null }))).toBeNull();
-  });
-
-  it("hides hosted checkout on platforms the build does not allow", () => {
-    const options = [option("ARIFPAY"), option("BANK_TRANSFER")];
-    expect(visibleOptions(options, "ios", ["android", "ios"])).toHaveLength(2);
-    expect(visibleOptions(options, "ios", ["android"]).map((o) => o.providerKey)).toEqual(["BANK_TRANSFER"]);
-    expect(visibleOptions(options, "android", [])).toHaveLength(1);
-    expect(externalCheckoutPlatforms(undefined)).toEqual(["android", "ios"]);
-    expect(externalCheckoutPlatforms(" Android , ")).toEqual(["android"]);
-    expect(externalCheckoutPlatforms("")).toEqual([]);
   });
 
   it("keeps asking while the provider has not confirmed, then stops", async () => {

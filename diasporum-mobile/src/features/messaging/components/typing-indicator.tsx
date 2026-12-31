@@ -10,9 +10,16 @@ import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
 import { TextStyles } from '@/shared/theme/text-styles';
 
-interface Props { visible: boolean; name?: string; }
+interface Props {
+  visible: boolean;
+  name?: string;
+  /** Replaces "{name} is typing…" (e.g. "2 people are typing" in a group). */
+  label?: string;
+  /** Shown before the dots, e.g. the typer's avatar in a group. */
+  leading?: React.ReactNode;
+}
 
-export function TypingIndicator({ visible, name }: Props) {
+export function TypingIndicator({ visible, name, label, leading }: Props) {
   const theme = useTheme();
   // useMemo (not useRef) for Animated values — safe in render.
   const dots = useMemo(
@@ -37,9 +44,11 @@ export function TypingIndicator({ visible, name }: Props) {
   }, [visible, dots]);
 
   if (!visible) return null;
+  const text = label ?? (name ? `${name} is typing…` : null);
   return (
     <View style={styles.row} accessibilityLiveRegion="polite"
-      accessibilityLabel={name ? `${name} is typing` : 'Typing'}>
+      accessibilityLabel={label ?? (name ? `${name} is typing` : 'Typing')}>
+      {leading}
       <View style={[styles.bubble, { backgroundColor: theme.surface }]}>
         {dots.map((d, i) => (
           <Animated.View
@@ -51,9 +60,9 @@ export function TypingIndicator({ visible, name }: Props) {
           />
         ))}
       </View>
-      {name ? (
+      {text ? (
         <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
-          {name} is typing…
+          {text}
         </ThemedText>
       ) : null}
     </View>

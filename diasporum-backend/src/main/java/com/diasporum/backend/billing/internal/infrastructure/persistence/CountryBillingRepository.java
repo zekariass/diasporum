@@ -24,7 +24,7 @@ public class CountryBillingRepository {
     private static final String SETTINGS_COLUMNS = "country_id,billing_enabled,"
             + "subscriptions_enabled,default_currency,supported_currencies,"
             + "recurring_billing_enabled,manual_verification_enabled,prepaid_terms_enabled,"
-            + "is_active";
+            + "is_active,local_payment_platforms";
 
     private static final String CAPABILITY_SELECT = "SELECT k.provider_key,p.display_name,"
             + "p.integration_type,p.is_active AS provider_active,k.country_id,k.is_enabled,"
@@ -85,7 +85,39 @@ public class CountryBillingRepository {
                 prepaidTermsEnabled, active, notes);
     }
 
+    public int setLocalPaymentPlatforms(UUID countryId, List<String> platforms) {
+        return jdbc.update("UPDATE country_billing_settings SET local_payment_platforms=?::text[],"
+                + "updated_at=now() WHERE country_id=?", arrayLiteral(platforms), countryId);
+    }
+
+    /** Countries with a payment method of their own to switch on: settings, or capabilities other than a store. */
+    public List<UUID> countriesWithLocalMethods() {
+        return jdbc.queryForList("SELECT DISTINCT k.country_id FROM payment_provider_country_capabilities k"
+                + " WHERE k.is_enabled AND k.provider_key IN ('ARIFPAY','BANK_TRANSFER')", UUID.class);
+    }
+
     // ---- capability matrix ----
+
+    /** The app store everywhere, unless a country's own row says otherwise. */
+    private static final String STORE_EVERYWHERE = "SELECT p.provider_key,p.display_name,"
+            + "p.integration_type,p.is_active AS provider_active,?::uuid AS country_id,true AS is_enabled,"
+            + "false AS supports_one_time,true AS supports_recurring,false AS supports_refund,"
+            + "false AS requires_manual_verification,'{}'::text[] AS supported_currencies,"
+            + "'{APPLE_IAP,GOOGLE_PLAY}'::text[] AS supported_methods FROM payment_providers p"
+            + " WHERE p.provider_key='REVENUECAT' AND NOT EXISTS(SELECT 1 FROM"
+            + " payment_provider_country_capabilities k WHERE k.provider_key=p.provider_key"
+            + " AND k.country_id=?::uuid)";
+
+    /** What the country has configured, plus the app store where it has no row for it. */
+    public List<ProviderCapability> offeredCapabilities(UUID countryId) {
+        var all = new java.util.ArrayList<>(capabilities(countryId));
+        all.addAll(jdbc.query(STORE_EVERYWHERE, CountryBillingRepository::capabilityRow, countryId, countryId));
+        return all;
+    }
+
+    public Optional<ProviderCapability> offeredCapability(String providerKey, UUID countryId) {
+        return offeredCapabilities(countryId).stream().filter(c -> c.providerKey().equals(providerKey)).findFirst();
+    }
 
     public List<ProviderCapability> capabilities(UUID countryId) {
         return jdbc.query(CAPABILITY_SELECT + " WHERE k.country_id=? ORDER BY k.provider_key",
@@ -171,6 +203,28 @@ public class CountryBillingRepository {
                 CountryBillingRepository::priceRow, countryId, supportedCurrencies);
     }
 
+    /**
+     * What the app store may sell in a country: its own prices and the worldwide ones, in any
+     * currency, because the store shows and charges its own local price. A price that names no
+     * store product cannot be bought there, so one that does goes first.
+     */
+    public List<PriceOption> storeOptions(UUID countryId) {
+        return jdbc.query(PRICE_SELECT + " WHERE pl.account_type='PERSONAL' AND NOT pl.is_free"
+                        + " AND (pr.country_id=? OR pr.country_id IS NULL)"
+                        + " AND pr.billing_arrangement='RECURRING' AND pr.amount>0" + PRICE_EFFECTIVE
+                        + " ORDER BY pl.sort_order,pl.plan_key,pr.interval_count,(pr.provider_price_id IS NULL),"
+                        + "pr.country_id NULLS LAST,(pr.currency_code<>'USD'),pr.effective_from DESC",
+                CountryBillingRepository::priceRow, countryId);
+    }
+
+    /** The price a store product belongs to, preferring the buyer's own country. */
+    public Optional<UUID> priceIdByStoreProduct(String storeProductId, UUID countryId) {
+        return jdbc.query("SELECT id FROM billing_plan_prices WHERE provider_price_id=? AND is_active"
+                        + " AND (country_id=? OR country_id IS NULL)"
+                        + " ORDER BY country_id NULLS LAST,effective_from DESC LIMIT 1",
+                (rs, i) -> rs.getObject("id", UUID.class), storeProductId, countryId).stream().findFirst();
+    }
+
     public UUID insertPrice(UUID planId, UUID countryId, String currencyCode,
             java.math.BigDecimal amount, String billingInterval, int intervalCount,
             String billingArrangement, String storeProductId) {
@@ -204,7 +258,8 @@ public class CountryBillingRepository {
                 rs.getString("default_currency"), textArray(rs, "supported_currencies"),
                 rs.getBoolean("recurring_billing_enabled"),
                 rs.getBoolean("manual_verification_enabled"),
-                rs.getBoolean("prepaid_terms_enabled"), rs.getBoolean("is_active"));
+                rs.getBoolean("prepaid_terms_enabled"), rs.getBoolean("is_active"),
+                textArray(rs, "local_payment_platforms"));
     }
 
     private static ProviderCapability capabilityRow(ResultSet rs, int i) throws SQLException {

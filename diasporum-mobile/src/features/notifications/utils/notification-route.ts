@@ -9,13 +9,16 @@
  *   USER, FEED_POST, FEED_COMMENT, CONVERSATION, EVENT, COMMUNITY,
  *   MATCHMAKING_MATCH, MATCHMAKING_PROFILE (the liker's candidate handle),
  *   SHOP_ORDER (buyer's order id), SELLER_ORDER (seller order id, seller side),
- *   SHOP (seller side; the id is not needed), BILLING_SUBSCRIPTION.
+ *   SHOP (seller side; the id is not needed), BILLING_SUBSCRIPTION,
+ *   CHAT_ROOM (a group chat: GROUP_INVITE opens the invite, the other group
+ *   types open the conversation; hidden while group chats are switched off).
  */
 
 import type { ComponentProps } from "react";
 import type { Ionicons } from "@expo/vector-icons";
 
 import type { ThemeTokens } from "@/constants/theme";
+import { FEATURE_FLAGS } from "@/core/config/feature-flags";
 import type { NotificationView } from "../types/notification-types";
 
 const SELLER_HOME = "/(app)/shop/seller";
@@ -53,6 +56,11 @@ export function notificationRoute(
     if (type === "EVENT_TICKET_PURCHASED") return "/(app)/events/tickets";
     if (type === "EVENT_PAYOUT") return `/(app)/events/sales/${id}`;
   }
+  // Group chats: an invitee can only open the invite; members the conversation.
+  if (targetType === "CHAT_ROOM") {
+    if (!FEATURE_FLAGS.groupChats) return null;
+    return type === "GROUP_INVITE" ? `/(app)/groups/invite/${id}` : `/(app)/groups/${id}`;
+  }
   const route = TARGET_ROUTES[targetType];
   return route ? route(id) : null;
 }
@@ -74,6 +82,13 @@ export function notificationIcon(type: string): IconName {
       return "chatbubble-ellipses";
     case "DM_REQUEST":
       return "mail-unread";
+    case "GROUP_MESSAGE":
+      return "chatbubbles";
+    case "GROUP_MENTION":
+      return "at";
+    case "GROUP_INVITE":
+    case "GROUP_ADDED":
+      return "people";
     case "MODERATION":
       return "shield-checkmark";
     case "BILLING_RENEWAL_REMINDER":
@@ -102,6 +117,10 @@ export function notificationTone(type: string): NotificationTone {
     case "FOLLOW":
     case "DM_MESSAGE":
     case "DM_REQUEST":
+    case "GROUP_MESSAGE":
+    case "GROUP_MENTION":
+    case "GROUP_INVITE":
+    case "GROUP_ADDED":
       return "brand";
     case "COMMENT":
     case "REPLY":

@@ -65,15 +65,12 @@ export function handedOffPaymentPage(kind: PaymentPageKind, orderId: string): Pa
 }
 
 /**
- * Server answers handed to the screen about to show them. `billingTransfer` and `adTransfer`: the
- * checkout result of a bank transfer, by billing payment id; `ticketHold`: a reservation, by its id.
+ * Server answers handed to the screen about to show them. `ticketHold`: a reservation, by its id.
+ * (Bank-transfer screens load their details from the server by payment id instead.)
  */
-export type ServerDataKind = "billingTransfer" | "adTransfer" | "ticketHold";
+export type ServerDataKind = "ticketHold";
 
 const DATA_TTL_MS: Record<ServerDataKind, number> = {
-  // The buyer may leave to make the transfer and come back to send the proof.
-  billingTransfer: 30 * 60 * 1000,
-  adTransfer: 30 * 60 * 1000,
   // The hold has its own expiry; this only covers the navigation to checkout.
   ticketHold: HANDOFF_TTL_MS,
 };

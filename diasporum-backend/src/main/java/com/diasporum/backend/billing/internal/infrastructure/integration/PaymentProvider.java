@@ -12,10 +12,8 @@ import java.util.Map;
  * {@code payment_provider_country_capabilities}, so adding a provider to a
  * country is configuration rather than a code change.
  *
- * <p>Only {@code BANK_TRANSFER} has an adapter today
- * ({@link ManualPaymentProvider}). Every other registry row is seeded
- * {@code is_active=false}: a capability row expresses intended country
- * capability, never that an integration exists.
+ * <p>A capability row expresses intended country capability, never that an
+ * integration exists or is connected.
  */
 public interface PaymentProvider {
 
@@ -37,6 +35,11 @@ public interface PaymentProvider {
      * adapter missing credentials or account details fails closed.
      */
     boolean available(Map<String, Object> providerConfig);
+
+    /** Like {@link #available(Map)}, for a provider that is set up country by country. */
+    default boolean available(Map<String, Object> providerConfig, String countryIso2) {
+        return available(providerConfig);
+    }
 
     /**
      * Starts collection for an order whose {@code billing_orders} and
@@ -65,6 +68,31 @@ public interface PaymentProvider {
         return java.util.Optional.empty();
     }
 
+    /**
+     * {@link #retrieve} for a one-time purchase. The app stores report those per product rather
+     * than per payment, so the adapter is told what was bought, which of the store's transactions
+     * already paid for something else, and which were made in another attempt.
+     */
+    default java.util.Optional<PaymentConfirmation> retrieveOneTime(BillingPaymentView payment,
+            OneTimePurchase purchase, Map<String, Object> providerConfig) {
+        return retrieve(payment, providerConfig);
+    }
+
+    record OneTimePurchase(java.util.UUID userId, String storeProductId,
+            java.util.function.Predicate<String> alreadyUsed,
+            java.util.function.Predicate<java.time.Instant> madeForThisPayment) {
+    }
+
+    /**
+     * {@link #retrieve} for a subscription. An app store reports what the member holds rather than
+     * what a payment bought, so the adapter is told which store product this payment is for (null
+     * when the price names none).
+     */
+    default java.util.Optional<PaymentConfirmation> retrieveSubscription(BillingPaymentView payment,
+            String storeProductId, Map<String, Object> providerConfig) {
+        return retrieve(payment, providerConfig);
+    }
+
     /** Requests a refund. Adapters that cannot refund return a rejection. */
     RefundResult refund(BillingPaymentView payment, BigDecimal amount);
 
@@ -89,7 +117,17 @@ public interface PaymentProvider {
 
     /** A normalized payment outcome. {@code status} matches billing_payments.status. */
     record PaymentConfirmation(String providerKey, String providerPaymentId, String status,
-            BigDecimal amount, String currencyCode, String failureCode, String failureMessage) {
+            BigDecimal amount, String currencyCode, String failureCode, String failureMessage,
+            StorePurchase storePurchase) {
+
+        public PaymentConfirmation(String providerKey, String providerPaymentId, String status,
+                BigDecimal amount, String currencyCode, String failureCode, String failureMessage) {
+            this(providerKey, providerPaymentId, status, amount, currencyCode, failureCode, failureMessage, null);
+        }
+    }
+
+    /** The app store's own record of a one-time purchase; either part may be unknown. */
+    record StorePurchase(String transactionId, java.time.Instant purchasedAt) {
     }
 
     /** A provider callback whose authenticity the caller already established. */

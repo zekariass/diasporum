@@ -1,13 +1,14 @@
 /**
  * In-app ad funding ("Add funds"). The advertiser picks an amount and one of the billing
- * payment methods of their country (hosted checkout or bank transfer); the backend turns the
- * payment into a ledger deposit only after it confirms the payment itself (provider check or
- * an admin verifying the transfer proof). Nothing on the device decides that a deposit is paid.
+ * payment methods of their country (hosted checkout or manual transfer), or buys a pack of views
+ * in the app store; the backend turns the payment into a ledger deposit only after it confirms
+ * the payment itself. Nothing on the device decides that a deposit is paid.
  */
 
 import { ApiError } from "@/core/api/api-error";
 import { t } from "@/core/i18n";
 import { friendlyBillingMessage } from "@/features/billing/utils/billing-errors";
+import { STORE_PROVIDER_KEY } from "@/features/billing/utils/store";
 import type {
   CampaignView,
   DepositCheckoutView,
@@ -17,26 +18,6 @@ import type {
 } from "../types/advertiser-types";
 import { formatMinor, toMinor } from "./ad-money";
 import { friendlyAdsMessage } from "./ads-errors";
-
-/**
- * Where members can pay for ads and boosts in the app with a card, bank transfer or ArifPay.
- * Off by default: Apple requires in-app purchase for ads and boosts shown in the same app
- * (guideline 3.1.3(g)), and Google Play requires its own billing for digital services. Turn on
- * per platform with EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS="android,ios". Where it is off,
- * free Premium boosts still work and the Diasporum team sends campaigns their payment details.
- */
-export function adFundingPlatforms(
-  raw: string | undefined = process.env.EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS,
-): string[] {
-  return (raw ?? "")
-    .split(",")
-    .map((p) => p.trim().toLowerCase())
-    .filter(Boolean);
-}
-
-export function inAppFundingEnabled(platform: string, allowed = adFundingPlatforms()): boolean {
-  return allowed.includes(platform.toLowerCase());
-}
 
 /** Statuses the backend accepts deposits for (backend `AdFundingService.FUNDABLE`). */
 const FUNDABLE_STATUSES = ["PENDING_PAYMENT", "ACTIVE", "PAUSED", "BUDGET_EXHAUSTED"];
@@ -141,6 +122,8 @@ export function depositStatusLabel(status: string): string {
       return t("adFunds.statusProofRejected");
     case "FAILED":
       return t("adFunds.statusFailed");
+    case "REFUNDED":
+      return t("adFunds.statusRefunded");
     default:
       return t("adFunds.statusAwaitingPayment");
   }
@@ -156,7 +139,9 @@ export function depositAction(deposit: DepositView): "proof" | "confirm" | null 
 /** Deposits that still need the advertiser or the team, newest first. */
 export function openDeposits(deposits: DepositView[]): DepositView[] {
   return deposits
-    .filter((d) => d.status !== "PAID" && d.status !== "FAILED")
+    .filter((d) => !["PAID", "FAILED", "REFUNDED"].includes(d.status))
+    // An app-store sheet that was closed leaves nothing to finish; a purchase made in it is credited by itself.
+    .filter((d) => d.providerKey !== STORE_PROVIDER_KEY)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 

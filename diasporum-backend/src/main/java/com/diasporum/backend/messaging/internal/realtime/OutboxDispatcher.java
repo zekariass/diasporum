@@ -2,6 +2,8 @@ package com.diasporum.backend.messaging.internal.realtime;
 
 import com.diasporum.backend.businessaccounts.BusinessAccountsApi;
 import com.diasporum.backend.messaging.MatchIdentityProvider;
+import com.diasporum.backend.messaging.RealtimeAudienceProvider;
+import java.util.Collections;
 import com.diasporum.backend.social.SocialApi;
 import java.time.Instant;
 import java.util.HashSet;
@@ -22,15 +24,19 @@ import tools.jackson.databind.ObjectMapper;
  *
  * <p>Events were already written to {@code outbox_events} in the same
  * transaction that persisted the message — PostgreSQL stays the source of
- * truth and nothing is lost when Ably is down. Each cycle claims a batch
- * with {@code FOR UPDATE SKIP LOCKED} + a stale-{@code locked_at} reclaim so
- * multiple backend instances cannot process the same row concurrently,
- * publishes one Ably message per authorized recipient channel
+ * truth and nothing is lost when the realtime server is down. Each cycle
+ * claims a batch with {@code FOR UPDATE SKIP LOCKED} + a stale-{@code locked_at}
+ * reclaim so multiple backend instances cannot process the same row
+ * concurrently, delivers the event to every authorized recipient channel
  * ({@code user:{userId}} — a personal participant resolves to their own id,
  * a business participant to every currently-active member), then marks the
- * row published. Failures back off linearly via {@code available_at} and are
- * parked after {@code maxAttempts} for ops re-drive (row stays unpublished,
- * never silently dropped).
+ * row published. A regular event goes out as one broadcast to all recipient
+ * channels; a dating-chat event is published per recipient, because its
+ * payload is pseudonymised for each of them. An aggregate type the dispatcher
+ * does not own (e.g. {@code CHAT_ROOM}) is resolved by the module that
+ * implements {@link RealtimeAudienceProvider} for it. Failures back off linearly via
+ * {@code available_at} and are parked after {@code maxAttempts} for ops
+ * re-drive (row stays unpublished, never silently dropped).
  */
 @Component
 public class OutboxDispatcher {
@@ -41,22 +47,25 @@ public class OutboxDispatcher {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
-    private final AblyGateway ably;
+    private final RealtimeGateway realtime;
     private final BusinessAccountsApi businesses;
     private final OutboxProperties props;
     private final SocialApi social;
     private final MatchIdentityProvider matchIdentities;
+    private final List<RealtimeAudienceProvider> audiences;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public OutboxDispatcher(JdbcTemplate jdbc,
             org.springframework.transaction.PlatformTransactionManager txm,
-            AblyGateway ably, BusinessAccountsApi businesses,
-            OutboxProperties props, SocialApi social, MatchIdentityProvider matchIdentities) {
+            RealtimeGateway realtime, BusinessAccountsApi businesses,
+            OutboxProperties props, SocialApi social, MatchIdentityProvider matchIdentities,
+            List<RealtimeAudienceProvider> audiences) {
         this.matchIdentities = matchIdentities;
+        this.audiences = List.copyOf(audiences);
         this.social = social;
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txm);
-        this.ably = ably;
+        this.realtime = realtime;
         this.businesses = businesses;
         this.props = props;
     }
@@ -72,7 +81,7 @@ public class OutboxDispatcher {
      * disabled so queued events simply wait for a usable gateway.
      */
     public void dispatch() {
-        if (!ably.isUsable()) {
+        if (!realtime.isUsable()) {
             return;
         }
         List<ClaimedEvent> batch = claimBatch();
@@ -94,9 +103,11 @@ public class OutboxDispatcher {
      * are reclaimed (a worker that died mid-batch).
      */
     public List<ClaimedEvent> claimBatch() {
+        // 'ABLY' is the legacy label for the same destination, kept so rows
+        // written by an older instance during a rolling deploy still go out.
         String sql = "WITH picked AS ("
                 + " SELECT id FROM outbox_events"
-                + " WHERE destination='ABLY' AND published_at IS NULL"
+                + " WHERE destination IN ('REALTIME','ABLY') AND published_at IS NULL"
                 + "   AND available_at <= now()"
                 + "   AND (locked_at IS NULL OR locked_at < now() - ?::interval)"
                 + " ORDER BY created_at LIMIT ?"
@@ -132,7 +143,10 @@ public class OutboxDispatcher {
             case "NOTIFICATION_CREATED" -> notificationRecipient(e, data);
             default -> "USER".equals(e.aggregateType())
                     ? Set.of(e.aggregateId())
-                    : recipientsFor(e.aggregateId(), e.eventType(), data);
+                    : audienceFor(e.aggregateType())
+                            .map(p -> p.recipients(e.aggregateId(), e.eventType(),
+                                    Collections.unmodifiableMap(data)))
+                            .orElseGet(() -> recipientsFor(e.aggregateId(), e.eventType(), data));
         };
         if (recipients.isEmpty()) {
             // Deleted, stale or no-longer-authorized events are consumed rather
@@ -143,11 +157,25 @@ public class OutboxDispatcher {
         data.put("eventId", e.id().toString());
         data.put("type", e.eventType());
         boolean dating = data.get("conversationId") != null && isDatingConversation(e.aggregateId());
-        for (UUID userId : recipients) {
-            ably.publish("user:" + userId, e.eventType(),
-                    dating ? pseudonymised(data, userId) : data);
+        if (dating) {
+            for (UUID userId : recipients) {
+                realtime.publish(RealtimeGateway.userChannel(userId), e.eventType(),
+                        pseudonymised(data, userId));
+            }
+        } else {
+            realtime.broadcast(recipients.stream().map(RealtimeGateway::userChannel)
+                    .sorted().toList(), e.eventType(), data);
         }
         markPublished(e.id());
+    }
+
+    /** Another module's audience for an aggregate type the dispatcher doesn't own. */
+    private java.util.Optional<RealtimeAudienceProvider> audienceFor(String aggregateType) {
+        if (aggregateType == null || "DIRECT_MESSAGE".equals(aggregateType)
+                || "DIRECT_CONVERSATION".equals(aggregateType)) {
+            return java.util.Optional.empty();
+        }
+        return audiences.stream().filter(p -> p.supports(aggregateType)).findFirst();
     }
 
     private boolean isDatingConversation(UUID conversationId) {

@@ -51,4 +51,14 @@ public class MessagingApiImpl implements MessagingApi {
             java.time.Instant since) {
         return service.countContextConversations(contextType, contextId, since);
     }
+
+    @Override
+    public DmReach dmReach(UUID actorUserId, UUID targetUserId) {
+        return service.dmReach(actorUserId, targetUserId);
+    }
+
+    @Override
+    public java.util.List<UUID> recentConversationPartnerIds(UUID userId, int limit) {
+        return service.recentPersonalPartnerIds(userId, limit);
+    }
 }

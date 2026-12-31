@@ -21,12 +21,21 @@ public final class BillingModels {
     public static final String RECURRING = "RECURRING";
     public static final String PREPAID = "PREPAID";
 
-    /** Per-country billing policy ({@code country_billing_settings}). */
+    /**
+     * Per-country billing policy ({@code country_billing_settings}). {@code localPaymentPlatforms}
+     * are the app platforms that use the country's own payment methods instead of the app store.
+     */
     public record CountryBillingSettings(UUID countryId, boolean billingEnabled,
             boolean subscriptionsEnabled, String defaultCurrency,
             List<String> supportedCurrencies, boolean recurringBillingEnabled,
             boolean manualVerificationEnabled, boolean prepaidTermsEnabled,
-            boolean active) {
+            boolean active, List<String> localPaymentPlatforms) {
+
+        /** A country nobody configured: Premium and boosts are still sold through the app stores. */
+        public static CountryBillingSettings storeOnly(UUID countryId) {
+            return new CountryBillingSettings(countryId, true, true, "USD", List.of("USD"), true,
+                    false, false, true, List.of());
+        }
 
         public boolean supportsCurrency(String currencyCode) {
             return supportedCurrencies.contains(currencyCode);
@@ -48,6 +57,11 @@ public final class BillingModels {
             boolean enabled, boolean supportsOneTime, boolean supportsRecurring,
             boolean supportsRefund, boolean requiresManualVerification,
             List<String> supportedCurrencies, List<String> supportedMethods) {
+
+        /** Sold and collected by Apple or Google, at the price set in the store. */
+        public boolean store() {
+            return "SDK_RECEIPT".equals(integrationType);
+        }
 
         public boolean manual() {
             return "MANUAL".equals(integrationType) || requiresManualVerification;
@@ -95,12 +109,14 @@ public final class BillingModels {
      * Manual-verification evidence ({@code billing_payment_proofs}) with what it pays for:
      * {@code purpose} is the order's purpose (SUBSCRIPTION or a one-time purchase such as
      * AD_DEPOSIT, whose {@code purposeReferenceId} is the ad campaign), and the amount due.
+     * {@code checkStatus} is what the automatic check said (see {@code TransferCheck}).
      */
     public record PaymentProofView(UUID id, UUID paymentId, UUID submittedByUserId,
             String proofReference, UUID mediaObjectId, String notes, String status,
             UUID verifiedByUserId, Instant verifiedAt, String rejectionReason,
             Instant createdAt, String purpose, UUID purposeReferenceId, BigDecimal amount,
-            String currencyCode, String providerKey) {
+            String currencyCode, String providerKey, String bank, String payerDetail,
+            String checkStatus, String checkDetail, boolean verifiedAutomatically) {
     }
 
     /**

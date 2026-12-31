@@ -1,21 +1,46 @@
 /**
- * Ably realtime transport for messaging (M3 + M4).
+ * Realtime transport for messaging, notifications and matchmaking: one
+ * self-hosted Centrifugo connection per signed-in user.
  *
- * M4 adds: TYPING_STARTED, TYPING_STOPPED, PRESENCE_ONLINE, PRESENCE_OFFLINE.
- * All events remain on the personal user channel (user:{id}) — no new channel
- * types are introduced. Ably is transport only; REST is the source of truth.
+ * Centrifugo is transport only; REST is the source of truth. Events are
+ * metadata hints (MESSAGE_CREATED, TYPING_STARTED, NOTIFICATION_CREATED, ...)
+ * that make screens refetch, and a reconnect makes them reload over REST.
+ *
+ * The backend's POST /api/v1/realtime/token returns a short-lived connection
+ * JWT and the websocket URL. The JWT subscribes this connection to its own
+ * personal channel `user:{id}` on the server side, so the client never
+ * subscribes itself and never publishes. Payloads are JSON objects whose
+ * `type` names the event; outbox events also carry an `eventId`.
  */
 
-import * as Ably from 'ably';
+import {
+  Centrifuge,
+  State,
+  UnauthorizedError,
+  type ServerPublicationContext,
+  type StateContext,
+} from 'centrifuge';
+
 import type { ApiClient } from '@/core/api/api-client';
 import { ApiError } from '@/core/api/api-error';
 
 /**
  * After the server says realtime is switched off (503 REALTIME_UNAVAILABLE),
- * wait this long before trying again instead of letting the client retry
- * every few seconds. REST stays authoritative meanwhile.
+ * refuses this account a token (401/403/404 USER_NOT_FOUND) or answers with
+ * something that is not a token, wait this long before trying again instead
+ * of retrying every few seconds. REST stays authoritative meanwhile.
  */
 const UNAVAILABLE_BACKOFF_MS = 10 * 60_000;
+
+/**
+ * Retry delays for the first token, which also carries the websocket URL:
+ * until it arrives there is no client whose own backoff could take over
+ * (e.g. the app starts offline).
+ */
+const FIRST_TOKEN_RETRY_MIN_MS = 5_000;
+const FIRST_TOKEN_RETRY_MAX_MS = 60_000;
+
+const MAX_SEEN_EVENT_IDS = 500;
 
 export type MessagingEventType =
   | 'MESSAGE_CREATED'
@@ -28,13 +53,24 @@ export type MessagingEventType =
   | 'MATCHMAKING_MATCHED'
   | 'MATCHMAKING_UNMATCHED'
   | 'MATCHMAKING_REVEAL_UPDATED'
-  | 'NOTIFICATION_CREATED';
+  | 'NOTIFICATION_CREATED'
+  // Group chats (docs/design/group-chats.md §5).
+  | 'GROUP_MESSAGE_CREATED'
+  | 'GROUP_MESSAGE_DELETED'
+  | 'GROUP_READ'
+  | 'GROUP_UPDATED'
+  | 'GROUP_MEMBERSHIP_CHANGED'
+  | 'GROUP_INVITE_CREATED'
+  | 'GROUP_TYPING_STARTED'
+  | 'GROUP_TYPING_STOPPED';
 
 export interface MessagingEvent {
   type: MessagingEventType;
   eventId?: string;
   matchId?: string;
   conversationId?: string;
+  /** GROUP_* events: the group (chat room) the event is about. */
+  groupId?: string;
   messageId?: string;
   sequenceNo?: number;
   senderId?: string;
@@ -42,6 +78,7 @@ export interface MessagingEvent {
   createdAt?: string;
   readerId?: string;
   lastReadSeq?: number;
+  /** GROUP_MEMBERSHIP_CHANGED: ACTIVE, LEFT or REMOVED. */
   status?: string;
   userId?: string;
   online?: boolean;
@@ -55,11 +92,47 @@ type ConnectionHandler = (connected: boolean, recovered: boolean) => void;
 
 const TOKEN_PATH = '/api/v1/realtime/token';
 
+/** Body of POST /api/v1/realtime/token. */
+interface RealtimeToken {
+  token: string;
+  url: string;
+  expiresAt?: string;
+}
+
+/** Thrown for a 200 that is not a usable token: retrying soon won't fix it. */
+const MALFORMED_TOKEN = new Error('realtime token response is not usable');
+
+async function fetchToken(apiClient: ApiClient): Promise<RealtimeToken> {
+  const body = await apiClient.post<Partial<RealtimeToken> | null>(
+    TOKEN_PATH, {}, { authenticated: true });
+  if (!body || typeof body.token !== 'string' || !body.token
+      || typeof body.url !== 'string' || !/^wss?:\/\//i.test(body.url)) {
+    throw MALFORMED_TOKEN;
+  }
+  return { token: body.token, url: body.url };
+}
+
+/** Whether the token endpoint's answer means "don't keep trying". */
+function stopsRealtime(e: unknown): boolean {
+  if (e === MALFORMED_TOKEN) return true;
+  if (!ApiError.isApiError(e)) return false;
+  switch (e.httpStatus) {
+    case 503: return e.backendCode === 'REALTIME_UNAVAILABLE';
+    case 401:
+    case 403: return true;
+    case 404: return e.backendCode === 'USER_NOT_FOUND';
+    default: return false;
+  }
+}
+
 class MessagingRealtime {
-  private realtime: Ably.Realtime | null = null;
-  private channel: Ably.RealtimeChannel | null = null;
+  private client: Centrifuge | null = null;
   private userId: string | null = null;
   private connecting: Promise<void> | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryDelay = FIRST_TOKEN_RETRY_MIN_MS;
+  /** Bumped by teardown(), so late token answers of an old attempt are dropped. */
+  private generation = 0;
   private consumers = 0;
   private handlers = new Map<MessagingEventType, Set<EventHandler>>();
   private connHandlers = new Set<ConnectionHandler>();
@@ -72,17 +145,13 @@ class MessagingRealtime {
     if (this.userId !== userId) {
       this.teardown();
       this.userId = userId;
+      this.everConnected = false;
     }
-    if (this.realtime || this.connecting) {
+    if (this.client || this.connecting || this.retryTimer) {
       return this.connecting ?? Promise.resolve();
     }
     if (Date.now() < this.unavailableUntil) return Promise.resolve();
-    this.connecting = this.connect(apiClient, userId)
-      .catch(() => { /* realtime is best-effort; REST stays authoritative */ })
-      .finally(() => {
-        this.connecting = null;
-      });
-    return this.connecting;
+    return this.start(apiClient, userId);
   }
 
   release(): void {
@@ -106,7 +175,7 @@ class MessagingRealtime {
   }
 
   isConnected(): boolean {
-    return this.realtime?.connection.state === 'connected';
+    return this.client?.state === State.Connected;
   }
 
   on(type: MessagingEventType, handler: EventHandler): () => void {
@@ -121,66 +190,126 @@ class MessagingRealtime {
     return () => this.connHandlers.delete(handler);
   }
 
-  private async connect(apiClient: ApiClient, userId: string): Promise<void> {
-    let realtime: Ably.Realtime;
-    try {
-      realtime = new Ably.Realtime({
-        authCallback: (_params, callback) => {
-          apiClient
-            .post<Record<string, unknown>>(TOKEN_PATH, {}, { authenticated: true })
-            .then(t => callback(null, t as never))
-            .catch(e => {
-              callback(e instanceof Error ? e.message : String(e), null);
-              if (ApiError.isApiError(e) && e.httpStatus === 503
-                  && e.backendCode === 'REALTIME_UNAVAILABLE') {
-                // Switched off server-side: stop the client's retry loop.
-                this.unavailableUntil = Date.now() + UNAVAILABLE_BACKOFF_MS;
-                setTimeout(() => this.teardown(), 0);
-              }
-            });
-        },
-        disconnectedRetryTimeout: 5000,
-        suspendedRetryTimeout: 15000,
+  private start(apiClient: ApiClient, userId: string): Promise<void> {
+    const generation = this.generation;
+    const attempt = this.connect(apiClient, userId, generation)
+      .catch(() => { /* realtime is best-effort; REST stays authoritative */ })
+      .finally(() => {
+        if (this.connecting === attempt) this.connecting = null;
       });
-    } catch { return; }
+    this.connecting = attempt;
+    return attempt;
+  }
 
-    realtime.connection.on((state) => {
-      const recovered = this.everConnected
-        && state.current === 'connected'
-        && (state.previous === 'disconnected' || state.previous === 'suspended');
-      if (state.current === 'connected') this.everConnected = true;
-      this.connHandlers.forEach(h => h(state.current === 'connected', recovered));
+  private async connect(
+      apiClient: ApiClient, userId: string, generation: number): Promise<void> {
+    let first: RealtimeToken;
+    try {
+      first = await fetchToken(apiClient);
+    } catch (e) {
+      if (generation !== this.generation) return;
+      if (stopsRealtime(e)) {
+        this.unavailableUntil = Date.now() + UNAVAILABLE_BACKOFF_MS;
+      } else {
+        this.scheduleRetry(apiClient, userId, generation);
+      }
+      return;
+    }
+    if (generation !== this.generation) return;
+    this.retryDelay = FIRST_TOKEN_RETRY_MIN_MS;
+
+    const client = new Centrifuge(first.url, {
+      token: first.token,
+      // Called when the token is about to expire or was refused as expired.
+      // UnauthorizedError stops the client; any other error is retried by
+      // the SDK with its own backoff.
+      getToken: () => this.renewToken(apiClient, generation),
     });
+    const channel = `user:${userId}`;
+    client.on('state', (ctx: StateContext) => this.onState(ctx));
+    client.on('publication', (ctx: ServerPublicationContext) => {
+      if (ctx.channel === channel) this.dispatch(ctx.data);
+    });
+    this.client = client;
+    client.connect();
+  }
 
-    const channel = realtime.channels.get(`user:${userId}`);
-    // subscribe()'s promise rejects with "Connection closed" when teardown()
-    // closes the socket while the attach is still pending — expected, swallow.
-    channel.subscribe(msg => {
-      try {
-        const data = typeof msg.data === 'string'
-          ? JSON.parse(msg.data) : (msg.data ?? {});
-        const type = (msg.name ?? data.type) as MessagingEventType;
-        const eventId = typeof data.eventId === 'string' ? data.eventId : null;
-        if (eventId && this.seenEventIds.has(eventId)) return;
-        if (eventId) {
-          this.seenEventIds.add(eventId);
-          if (this.seenEventIds.size > 500) {
-            this.seenEventIds.delete(this.seenEventIds.values().next().value!);
-          }
-        }
-        this.handlers.get(type)?.forEach(h => h(data as MessagingEvent));
-      } catch { /* malformed — ignore */ }
-    }).catch(() => { /* closed mid-attach — teardown already ran */ });
+  private async renewToken(apiClient: ApiClient, generation: number): Promise<string> {
+    try {
+      return (await fetchToken(apiClient)).token;
+    } catch (e) {
+      if (generation === this.generation && stopsRealtime(e)) {
+        this.unavailableUntil = Date.now() + UNAVAILABLE_BACKOFF_MS;
+        // Drop the stopped client, so a later acquire() can start afresh.
+        setTimeout(() => {
+          if (generation === this.generation) this.teardown();
+        }, 0);
+        throw new UnauthorizedError('realtime refused');
+      }
+      throw e;
+    }
+  }
 
-    this.realtime = realtime;
-    this.channel = channel;
+  private scheduleRetry(apiClient: ApiClient, userId: string, generation: number): void {
+    if (this.consumers === 0) return;
+    const delay = this.retryDelay;
+    this.retryDelay = Math.min(delay * 2, FIRST_TOKEN_RETRY_MAX_MS);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (generation !== this.generation) return;
+      void this.start(apiClient, userId);
+    }, delay);
+  }
+
+  /** Handlers must never throw into the SDK: it disconnects for good if they do. */
+  private onState({ newState }: StateContext): void {
+    const connected = newState === State.Connected;
+    // Connected again after having been connected: events may have been
+    // missed while away, so consumers reload over REST.
+    const recovered = connected && this.everConnected;
+    if (connected) this.everConnected = true;
+    this.connHandlers.forEach(h => {
+      try { h(connected, recovered); } catch { /* a consumer's bug stays local */ }
+    });
+  }
+
+  private dispatch(raw: unknown): void {
+    let data: unknown;
+    try {
+      data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    } catch { return; /* malformed — ignore */ }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+    const event = data as MessagingEvent;
+    if (typeof event.type !== 'string') return;
+    const eventId = typeof event.eventId === 'string' ? event.eventId : null;
+    if (eventId) {
+      if (this.seenEventIds.has(eventId)) return;
+      this.seenEventIds.add(eventId);
+      if (this.seenEventIds.size > MAX_SEEN_EVENT_IDS) {
+        this.seenEventIds.delete(this.seenEventIds.values().next().value!);
+      }
+    }
+    this.handlers.get(event.type)?.forEach(h => {
+      try { h(event); } catch { /* a consumer's bug stays local */ }
+    });
   }
 
   private teardown(): void {
-    try { this.channel?.unsubscribe(); } catch { /* ok */ }
-    try { this.realtime?.close(); } catch { /* ok */ }
-    this.channel = null;
-    this.realtime = null;
+    this.generation++;
+    this.connecting = null;
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    this.retryDelay = FIRST_TOKEN_RETRY_MIN_MS;
+    const client = this.client;
+    this.client = null;
+    if (!client) return;
+    try {
+      client.removeAllListeners('state');
+      client.removeAllListeners('publication');
+    } catch { /* ok */ }
+    try { client.disconnect(); } catch { /* ok */ }
   }
 }
 

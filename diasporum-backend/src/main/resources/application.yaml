@@ -151,10 +151,10 @@ diasporum:
     # M4: interval between presence expiry scheduler runs (ISO-8601 duration).
     presence-check-interval: ${DIASPORUM_MSG_PRESENCE_CHECK_INTERVAL:PT30S}
     # Transactional-outbox dispatcher (M3) — polls outbox_events for
-    # destination='ABLY' rows and publishes one Ably message per participant
-    # channel (user:{id}; business side → all active members). Claimed rows
-    # use FOR UPDATE SKIP LOCKED + a stale lock timeout, so multiple backend
-    # instances can run the dispatcher safely.
+    # destination='REALTIME' rows and delivers each to every participant
+    # channel (user:{id}; business side → all active members) through
+    # Centrifugo. Claimed rows use FOR UPDATE SKIP LOCKED + a stale lock
+    # timeout, so multiple backend instances can run the dispatcher safely.
     outbox:
       # Master switch for the scheduled polling loop (the dispatcher bean
       # itself always exists — tests invoke it directly). Default on.
@@ -169,15 +169,26 @@ diasporum:
       retry-backoff: ${DIASPORUM_MSG_OUTBOX_RETRY_BACKOFF:PT10S}
       # A claim older than this is treated as stale and reclaimed.
       lock-timeout: ${DIASPORUM_MSG_OUTBOX_LOCK_TIMEOUT:PT2M}
-  # Ably realtime transport (M3) — DISABLED unless a key is configured.
-  # The key is server-side only: clients receive short-lived signed token
-  # requests from POST /api/v1/realtime/token, scoped to subscribe on their
-  # own user:{id} channel — never the raw key and never arbitrary channels.
-  ably:
-    enabled: ${ABLY_ENABLED:false}
-    api-key: ${ABLY_API_KEY:}
-    # Lifetime of issued tokens; clients renew automatically via authCallback.
-    token-ttl: ${ABLY_TOKEN_TTL:PT1H}
+  # Realtime transport: self-hosted Centrifugo (M3) — DISABLED by default.
+  # The API key and the HMAC secret are server-side only: clients receive a
+  # short-lived connection JWT from POST /api/v1/realtime/token that
+  # subscribes them to their own user:{id} channel — never a key and never
+  # a channel of their choosing. When enabled, the API key, client URL and
+  # secret must all be set (secret ≥ 32 bytes) or startup fails.
+  realtime:
+    enabled: ${CENTRIFUGO_ENABLED:false}
+    # Centrifugo server HTTP API base URL (POST {api-url}/api/publish, /api/broadcast).
+    api-url: ${CENTRIFUGO_API_URL:http://localhost:8000}
+    # Must equal Centrifugo's http_api.key.
+    api-key: ${CENTRIFUGO_API_KEY:}
+    # WebSocket URL returned to apps with each token.
+    client-url: ${CENTRIFUGO_CLIENT_URL:ws://localhost:8000/connection/websocket}
+    # Must equal Centrifugo's client.token.hmac_secret_key (HS256, ≥ 32 bytes).
+    token-hmac-secret: ${CENTRIFUGO_TOKEN_HMAC_SECRET:}
+    # Lifetime of connection tokens; the client SDK refreshes before expiry.
+    token-ttl: ${CENTRIFUGO_TOKEN_TTL:PT1H}
+    # Connect and read timeout for each server API call.
+    request-timeout: ${CENTRIFUGO_REQUEST_TIMEOUT:PT5S}
   # Expo push notifications — DISABLED by default so local dev and tests never
   # call Expo. Device tokens (PUT /api/v1/notifications/devices) are accepted
   # either way; while disabled no delivery rows are created and no dispatcher
@@ -354,6 +365,14 @@ diasporum:
       api-key: ${DIASPORUM_REVENUECAT_API_KEY:}
       webhook-authorization-header: ${DIASPORUM_REVENUECAT_WEBHOOK_AUTH:}
       base-url: ${DIASPORUM_REVENUECAT_BASE_URL:https://api.revenuecat.com/v1}
+      # Whether free test purchases (TestFlight, Google licence testers, store reviewers) pay for
+      # ads. Premium always accepts them, so a store reviewer can try it.
+      sandbox-purchases: ${DIASPORUM_REVENUECAT_SANDBOX_PURCHASES:false}
+    # Looks up the receipt of a manual transfer (veritas.et), so a matching one settles without an
+    # admin. Without a key every transfer waits in the console's payment proofs.
+    veritas:
+      api-key: ${DIASPORUM_VERITAS_API_KEY:}
+      base-url: ${DIASPORUM_VERITAS_BASE_URL:https://verifyapi.leulzenebe.pro}
   ads:
     # MANUAL (default): submit -> PENDING_REVIEW until a platform admin approves
     # via /api/v1/admin/ads, and an admin-recorded deposit is required before

@@ -88,9 +88,13 @@ public class AdAccess {
      */
     public String activateOrAwaitPayment(CampaignRow c) {
         if (!funded(c)) {
-            if (!"PENDING_PAYMENT".equals(c.status())) repository.setStatus(c.id(), "PENDING_PAYMENT");
+            if (!"PENDING_PAYMENT".equals(c.status())) {
+                repository.restartUnseenBoost(c.id());
+                repository.setStatus(c.id(), "PENDING_PAYMENT");
+            }
             return "PENDING_PAYMENT";
         }
+        repository.restartUnseenBoost(c.id());
         if ("FLAT".equals(c.chargeModel()) && c.totalSpendMinor() == 0) {
             repository.setTotalSpend(c.id(), c.fixedFeeAmountMinor());
         }

@@ -16,7 +16,6 @@ import type {
   CreativeView,
   DepositCheckoutView,
   DepositPaymentState,
-  DepositProofRequest,
   DepositRequest,
   DepositView,
   FundingView,
@@ -128,16 +127,6 @@ export function createAdvertiserApi(client: ApiClient) {
     /** Back from a hosted checkout: the backend asks the provider whether it was paid. */
     confirmDepositPayment: (paymentId: string) =>
       client.post<DepositPaymentState>(`${PAYMENTS}/${id(paymentId)}/confirm`, {}, AUTH),
-    submitDepositProof: (paymentId: string, req: DepositProofRequest) =>
-      client.post<{ id: string; status: string }>(
-        `${PAYMENTS}/${id(paymentId)}/proofs`,
-        {
-          proofReference: blank(req.proofReference),
-          mediaObjectId: blank(req.mediaObjectId),
-          notes: blank(req.notes),
-        },
-        AUTH,
-      ),
 
     // ---- creatives ----
     addCreative: (campaignId: string, input: CreativeInput) =>

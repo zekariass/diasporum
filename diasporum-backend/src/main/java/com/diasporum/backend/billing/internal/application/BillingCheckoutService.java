@@ -8,6 +8,7 @@ import com.diasporum.backend.billing.internal.domain.BillingModels.CountryBillin
 import com.diasporum.backend.billing.internal.domain.BillingModels.PriceOption;
 import com.diasporum.backend.billing.internal.domain.BillingModels.ProviderCapability;
 import com.diasporum.backend.billing.internal.domain.BillingModels.SubscriptionView;
+import com.diasporum.backend.billing.internal.domain.CheckoutRoute;
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProvider;
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProvider.PaymentInitiation;
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProviderRegistry;
@@ -46,6 +47,8 @@ public class BillingCheckoutService {
     /** Media purposes a payment receipt may already be uploaded under. */
     private static final Set<String> RECEIPT_PURPOSES = Set.of("DOCUMENT", "OTHER");
 
+    private static final int MAX_PROOFS = 8;
+
     private final BillingPurchaseRepository purchases;
     private final CountryBillingRepository config;
     private final PaymentProviderRegistry registry;
@@ -75,13 +78,21 @@ public class BillingCheckoutService {
     public record CheckoutRequest(UUID countryId, String planKey, UUID priceId,
             String billingArrangement, String billingInterval, Integer intervalCount,
             String currencyCode, String providerKey, String method, String idempotencyKey,
-            String payerPhone) {
+            String payerPhone, String platform) {
 
         public CheckoutRequest(UUID countryId, String planKey, UUID priceId,
                 String billingArrangement, String billingInterval, Integer intervalCount,
                 String currencyCode, String providerKey, String method, String idempotencyKey) {
             this(countryId, planKey, priceId, billingArrangement, billingInterval, intervalCount,
-                    currencyCode, providerKey, method, idempotencyKey, null);
+                    currencyCode, providerKey, method, idempotencyKey, null, null);
+        }
+
+        public CheckoutRequest(UUID countryId, String planKey, UUID priceId,
+                String billingArrangement, String billingInterval, Integer intervalCount,
+                String currencyCode, String providerKey, String method, String idempotencyKey,
+                String payerPhone) {
+            this(countryId, planKey, priceId, billingArrangement, billingInterval, intervalCount,
+                    currencyCode, providerKey, method, idempotencyKey, payerPhone, null);
         }
     }
 
@@ -95,17 +106,28 @@ public class BillingCheckoutService {
 
     @Transactional(readOnly = true)
     public BillingOptionsView options(UUID userId, UUID requestedCountryId) {
+        return options(userId, requestedCountryId, null);
+    }
+
+    /** {@code platform}: IOS, ANDROID or WEB as the client reports it (see {@link CheckoutRoute}). */
+    @Transactional(readOnly = true)
+    public BillingOptionsView options(UUID userId, UUID requestedCountryId, String platform) {
         requireActiveProfile(userId);
         UUID countryId = resolveBillingCountry(userId, requestedCountryId);
-        CountryBillingSettings settings = requireSettings(countryId);
+        CheckoutRoute route = CheckoutRoute.of(platform, config.settings(countryId).orElse(null));
+        CountryBillingSettings settings = requireSettings(countryId, route == CheckoutRoute.STORE);
         String iso2 = countryIso2(countryId);
 
-        var usable = config.capabilities(countryId).stream()
+        var usable = config.offeredCapabilities(countryId).stream()
+                .filter(route::offers)
                 .filter(ProviderCapability::enabled)
                 .filter(ProviderCapability::providerActive)
                 .filter(c -> payments.providerOperational(c.providerKey()))
-                .filter(this::adapterUsable)
+                .filter(c -> adapterUsable(c, iso2))
                 .toList();
+        if (route == CheckoutRoute.STORE) {
+            return view(countryId, iso2, settings, storeOptions(userId, countryId, usable));
+        }
         var prices = preferCountrySpecific(config.purchasableOptions(countryId,
                 CountryBillingRepository.arrayLiteral(settings.supportedCurrencies())));
 
@@ -125,14 +147,37 @@ public class BillingCheckoutService {
                         || !capability.supportedCurrencies().contains(price.currencyCode())) {
                     continue;
                 }
-                options.add(new BillingOption(price.planKey(), price.planDisplayName(),
-                        price.planId(), price.id(), price.amount(), price.currencyCode(),
-                        price.billingInterval(), price.intervalCount(),
-                        price.billingArrangement(), capability.providerKey(),
-                        capability.displayName(), capability.supportedMethods(),
-                        capability.requiresManualVerification(), price.storeProductId()));
+                options.add(option(price, capability));
             }
         }
+        return view(countryId, iso2, settings, options);
+    }
+
+    /** One entry per plan and term: the store charges its own local price whatever ours is in. */
+    private List<BillingOption> storeOptions(UUID userId, UUID countryId, List<ProviderCapability> stores) {
+        UUID currentPlan = purchases.liveSubscription(userId).map(SubscriptionView::planId).orElse(null);
+        var byTerm = new LinkedHashMap<String, PriceOption>();
+        for (PriceOption price : config.storeOptions(countryId)) {
+            if ((price.planOnSale() || price.planId().equals(currentPlan)) && measurableTerm(price)) {
+                byTerm.putIfAbsent(price.planId() + "|" + price.billingInterval() + "|"
+                        + price.intervalCount(), price);
+            }
+        }
+        return stores.stream().filter(ProviderCapability::supportsRecurring)
+                .flatMap(store -> byTerm.values().stream().map(price -> option(price, store))).toList();
+    }
+
+    private static BillingOption option(PriceOption price, ProviderCapability capability) {
+        return new BillingOption(price.planKey(), price.planDisplayName(),
+                price.planId(), price.id(), price.amount(), price.currencyCode(),
+                price.billingInterval(), price.intervalCount(),
+                price.billingArrangement(), capability.providerKey(),
+                capability.displayName(), capability.supportedMethods(),
+                capability.requiresManualVerification(), price.storeProductId());
+    }
+
+    private static BillingOptionsView view(UUID countryId, String iso2,
+            CountryBillingSettings settings, List<BillingOption> options) {
         return new BillingOptionsView(countryId, iso2, settings.defaultCurrency(),
                 settings.supportedCurrencies(), settings.recurringBillingEnabled(),
                 settings.prepaidTermsEnabled(), List.copyOf(options));
@@ -153,10 +198,11 @@ public class BillingCheckoutService {
     public CheckoutResult checkout(UUID userId, CheckoutRequest request) {
         requireActiveProfile(userId);
         UUID countryId = resolveBillingCountry(userId, request.countryId());
-        CountryBillingSettings settings = requireSettings(countryId);
-        PriceOption price = resolvePrice(countryId, settings, request);
-        ProviderCapability capability = requireCapability(request.providerKey(), countryId,
-                price, request.method());
+        ProviderCapability capability = requireProvider(request.providerKey(), countryId,
+                request.platform());
+        CountryBillingSettings settings = requireSettings(countryId, capability.store());
+        PriceOption price = resolvePrice(countryId, settings, request, capability.store());
+        requireSells(capability, price, request.method());
 
         Optional<UUID> replayed = purchases.orderByIdempotencyKey(userId,
                 request.idempotencyKey());
@@ -210,7 +256,8 @@ public class BillingCheckoutService {
             }
             effective = new CheckoutRequest(request.countryId(), null, previousPrice,
                     BillingModels.PREPAID, null, null, null, request.providerKey(),
-                    request.method(), request.idempotencyKey(), request.payerPhone());
+                    request.method(), request.idempotencyKey(), request.payerPhone(),
+                    request.platform());
         }
         if (!BillingModels.PREPAID.equals(effective.billingArrangement())) {
             throw error(HttpStatus.BAD_REQUEST, "BILLING_RENEWAL_MUST_BE_PREPAID");
@@ -219,12 +266,18 @@ public class BillingCheckoutService {
     }
 
     /**
-     * Submits evidence for a manual-verification payment. Verification itself
-     * is a platform-admin action; this only queues the claim.
+     * Records evidence for a manual transfer. {@link ManualTransferService} looks the receipt up;
+     * what it cannot settle waits for an admin.
      */
     @Transactional
     public UUID submitPaymentProof(UUID userId, UUID paymentId, String proofReference,
             UUID mediaObjectId, String notes) {
+        return submitPaymentProof(userId, paymentId, proofReference, mediaObjectId, notes, null, null);
+    }
+
+    @Transactional
+    public UUID submitPaymentProof(UUID userId, UUID paymentId, String proofReference,
+            UUID mediaObjectId, String notes, String bank, String payerDetail) {
         requireActiveProfile(userId);
         var payment = purchases.payment(paymentId).orElseThrow(
                 () -> error(HttpStatus.NOT_FOUND, "BILLING_PAYMENT_NOT_FOUND"));
@@ -242,17 +295,30 @@ public class BillingCheckoutService {
         if ((proofReference == null || proofReference.isBlank()) && mediaObjectId == null) {
             throw error(HttpStatus.BAD_REQUEST, "BILLING_PROOF_EVIDENCE_REQUIRED");
         }
-        if (purchases.hasPendingProof(paymentId)) {
+        if (tooLong(proofReference, 200) || tooLong(bank, 60) || tooLong(payerDetail, 40)) {
+            throw error(HttpStatus.BAD_REQUEST, "BILLING_PROOF_INVALID");
+        }
+        // Each attempt is looked up at a cost, so a payment only gets a few.
+        if (purchases.proofCount(paymentId) >= MAX_PROOFS) {
+            throw error(HttpStatus.CONFLICT, "BILLING_PROOF_LIMIT_REACHED");
+        }
+        if (purchases.hasPendingProof(paymentId) && (proofReference == null
+                || purchases.replaceCheckedProof(paymentId) == 0)) {
             throw error(HttpStatus.CONFLICT, "BILLING_PROOF_ALREADY_SUBMITTED");
         }
         if (mediaObjectId != null) {
             requireOwnedReceipt(userId, mediaObjectId);
         }
         UUID proofId = purchases.insertProof(paymentId, userId,
-                proofReference == null ? null : proofReference.trim(), mediaObjectId, notes);
+                proofReference == null ? null : proofReference.trim(), mediaObjectId, notes,
+                normalized(bank), payerDetail == null || payerDetail.isBlank() ? null : payerDetail.trim());
         purchases.audit(userId, "BILLING_PAYMENT_PROOF_SUBMITTED", "BILLING_PAYMENT_PROOF",
                 proofId, BillingSubscriptionService.json("paymentId", paymentId.toString()));
         return proofId;
+    }
+
+    private static boolean tooLong(String text, int max) {
+        return text != null && text.trim().length() > max;
     }
 
     // ---- resolution and validation ----
@@ -278,9 +344,11 @@ public class BillingCheckoutService {
         return countryId;
     }
 
-    private CountryBillingSettings requireSettings(UUID countryId) {
-        CountryBillingSettings settings = config.settings(countryId).orElseThrow(
-                () -> error(HttpStatus.CONFLICT, "BILLING_COUNTRY_NOT_CONFIGURED"));
+    /** The app store sells in countries nobody configured too; other methods need the settings. */
+    private CountryBillingSettings requireSettings(UUID countryId, boolean store) {
+        CountryBillingSettings settings = config.settings(countryId)
+                .or(() -> store ? Optional.of(CountryBillingSettings.storeOnly(countryId)) : Optional.empty())
+                .orElseThrow(() -> error(HttpStatus.CONFLICT, "BILLING_COUNTRY_NOT_CONFIGURED"));
         if (!settings.active() || !settings.billingEnabled()) {
             throw error(HttpStatus.CONFLICT, "BILLING_NOT_ENABLED_IN_COUNTRY");
         }
@@ -291,7 +359,7 @@ public class BillingCheckoutService {
     }
 
     private PriceOption resolvePrice(UUID countryId, CountryBillingSettings settings,
-            CheckoutRequest request) {
+            CheckoutRequest request, boolean store) {
         PriceOption price;
         if (request.priceId() != null) {
             price = config.priceById(request.priceId()).orElseThrow(
@@ -311,10 +379,11 @@ public class BillingCheckoutService {
                     .orElseThrow(() -> error(HttpStatus.NOT_FOUND,
                             "BILLING_PRICE_NOT_AVAILABLE"));
         }
-        if (!settings.supportsCurrency(price.currencyCode())) {
+        // The store charges its own local price and renews by itself, whatever the country allows.
+        if (!store && !settings.supportsCurrency(price.currencyCode())) {
             throw error(HttpStatus.CONFLICT, "BILLING_CURRENCY_NOT_SUPPORTED");
         }
-        if (!settings.supportsArrangement(price.billingArrangement())) {
+        if (!store && !settings.supportsArrangement(price.billingArrangement())) {
             throw error(HttpStatus.CONFLICT, "BILLING_ARRANGEMENT_NOT_AVAILABLE");
         }
         if (!measurableTerm(price)) {
@@ -323,29 +392,32 @@ public class BillingCheckoutService {
         return price;
     }
 
-    private ProviderCapability requireCapability(String providerKey, UUID countryId,
-            PriceOption price, String method) {
+    private ProviderCapability requireProvider(String providerKey, UUID countryId, String platform) {
         if (providerKey == null || providerKey.isBlank()) {
             throw error(HttpStatus.BAD_REQUEST, "PAYMENT_PROVIDER_REQUIRED");
         }
-        ProviderCapability capability = config.capability(normalized(providerKey), countryId)
+        ProviderCapability capability = config.offeredCapability(normalized(providerKey), countryId)
                 .orElseThrow(() -> error(HttpStatus.CONFLICT,
                         "PAYMENT_PROVIDER_NOT_AVAILABLE"));
-        if (!capability.enabled() || !capability.providerActive()
+        CheckoutRoute route = CheckoutRoute.of(platform, config.settings(countryId).orElse(null));
+        if (!capability.enabled() || !capability.providerActive() || !route.offers(capability)
                 || !payments.providerOperational(capability.providerKey())) {
             throw error(HttpStatus.CONFLICT, "PAYMENT_PROVIDER_NOT_AVAILABLE");
         }
+        return capability;
+    }
+
+    private static void requireSells(ProviderCapability capability, PriceOption price, String method) {
         if (!capability.supportsArrangement(price.billingArrangement())) {
             throw error(HttpStatus.CONFLICT, "PAYMENT_PROVIDER_ARRANGEMENT_UNSUPPORTED");
         }
-        if (!capability.supportedCurrencies().contains(price.currencyCode())) {
+        if (!capability.store() && !capability.supportedCurrencies().contains(price.currencyCode())) {
             throw error(HttpStatus.CONFLICT, "BILLING_CURRENCY_NOT_SUPPORTED");
         }
         if (method != null && !method.isBlank()
                 && !capability.supportedMethods().contains(normalized(method))) {
             throw error(HttpStatus.CONFLICT, "PAYMENT_METHOD_NOT_SUPPORTED");
         }
-        return capability;
     }
 
     /**
@@ -436,9 +508,15 @@ public class BillingCheckoutService {
         return initiation;
     }
 
-    private boolean adapterUsable(ProviderCapability capability) {
+    /** Whether a provider is switched on and set up; {@code countryIso2} may be null for a store. */
+    boolean usable(String providerKey, String countryIso2) {
+        return payments.providerOperational(providerKey) && registry.find(providerKey)
+                .map(p -> p.available(providerConfig(providerKey), countryIso2)).orElse(false);
+    }
+
+    private boolean adapterUsable(ProviderCapability capability, String countryIso2) {
         return registry.find(capability.providerKey())
-                .map(p -> p.available(providerConfig(capability.providerKey())))
+                .map(p -> p.available(providerConfig(capability.providerKey()), countryIso2))
                 .orElse(false);
     }
 

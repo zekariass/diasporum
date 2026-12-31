@@ -19,6 +19,8 @@ jest.mock("expo-router", () => ({
   router: { push: (...args: unknown[]) => mockRouter.push(...args) },
   useLocalSearchParams: () => ({ postId: "post-1", postTitle: "Coffee morning" }),
 }));
+const mockStore = { products: {} as Record<string, unknown>, loading: false, purchase: jest.fn() };
+jest.mock("@/features/billing/hooks/use-store-products", () => ({ useStoreProducts: () => mockStore }));
 jest.mock("@/core/session/session-provider", () => ({ useSession: () => ({ apiClient: mockClient }) }));
 
 const options = (over: Partial<BoostOptions> = {}): BoostOptions => ({
@@ -34,6 +36,8 @@ const options = (over: Partial<BoostOptions> = {}): BoostOptions => ({
   paidAvailable: true,
   free: { included: true, remaining: 1, limit: 1, views: 2000, days: 3 },
   runningCampaignId: null,
+  payWith: "LOCAL",
+  packs: [],
   ...over,
 });
 
@@ -46,11 +50,9 @@ const mount = (node: React.ReactElement) =>
     </SafeAreaProvider>,
   );
 
-const PLATFORMS = "EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS";
-
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env[PLATFORMS] = "ios,android";
+  mockStore.products = {};
   mockClient.post.mockResolvedValue({ id: "campaign-1" });
 });
 
@@ -96,15 +98,45 @@ describe("BoostScreen", () => {
     );
   });
 
-  it("keeps the free boost and hides paid ones where the app may not take payment", async () => {
-    delete process.env[PLATFORMS];
-    mockClient.get.mockResolvedValue(options());
+  it("sells view packs at the store's price where the app store takes the payment", async () => {
+    mockStore.products = { boost_1k: { priceString: "£4.99" }, boost_5k: { priceString: "£19.99" } };
+    mockClient.get.mockResolvedValue(
+      options({
+        payWith: "STORE",
+        packs: [
+          { id: "small", views: 1000, days: 3, storeProductId: "boost_1k" },
+          { id: "big", views: 5000, days: 7, storeProductId: "boost_5k" },
+          { id: "unsold", views: 9000, days: 7, storeProductId: "boost_9k" },
+        ],
+        free: { included: false, remaining: 0, limit: null, views: 0, days: 0 },
+      }),
+    );
+    await mount(<BoostScreen />);
+
+    await fireEvent.press(await screen.findByText("5,000 views"));
+    expect(screen.queryByText("9,000 views")).toBeNull();
+    expect(screen.queryByText("BUDGET")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Boost post"));
+    await waitFor(() =>
+      expect(mockClient.post).toHaveBeenCalledWith(
+        "/api/v1/ads/boosts",
+        { postId: "post-1", audience: "COMMUNITY", free: false, packId: "big" },
+        { authenticated: true },
+      ),
+    );
+    // Paying comes after approval; nothing is bought here.
+    expect(mockStore.purchase).not.toHaveBeenCalled();
+    expect(await screen.findByText(/you pay for it through App Store/)).toBeTruthy();
+  });
+
+  it("keeps the free boost and hides paid ones where nothing can be paid", async () => {
+    mockClient.get.mockResolvedValue(options({ paidAvailable: false, payWith: null }));
     const premium = await mount(<BoostScreen />);
     expect(await screen.findByText("Use your free boost")).toBeTruthy();
     expect(screen.queryByText("Set your own budget")).toBeNull();
     await premium.unmount();
 
-    mockClient.get.mockResolvedValue(options({ free: { included: false, remaining: 0, limit: null, views: 0, days: 0 } }));
+    mockClient.get.mockResolvedValue(options({ paidAvailable: false, payWith: null, free: { included: false, remaining: 0, limit: null, views: 0, days: 0 } }));
     await mount(<BoostScreen />);
     expect(await screen.findByText("Boost for free with Premium")).toBeTruthy();
     expect(screen.queryByText("BUDGET")).toBeNull();

@@ -107,6 +107,15 @@ export interface LedgerEntryView {
   createdAt: string;
 }
 
+/** Views members buy through the App Store or Google Play, which hold the price (`AdModels.BoostPackView`). */
+export interface BoostPackView {
+  id: string;
+  views: number;
+  days: number;
+  storeProductId: string;
+  active: boolean;
+}
+
 /** One row of the platform rate card (`AdModels.RateCardView`). Null {@code countryId} = global default. */
 export interface RateCardView {
   id: string;

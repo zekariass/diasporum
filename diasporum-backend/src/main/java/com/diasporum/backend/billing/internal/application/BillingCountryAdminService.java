@@ -3,6 +3,8 @@ package com.diasporum.backend.billing.internal.application;
 import com.diasporum.backend.billing.internal.domain.BillingModels.CountryBillingSettings;
 import com.diasporum.backend.billing.internal.domain.BillingModels.PaymentProofView;
 import com.diasporum.backend.billing.internal.domain.BillingModels.ProviderCapability;
+import com.diasporum.backend.billing.internal.domain.TransferBank;
+import com.diasporum.backend.billing.internal.infrastructure.integration.VeritasClient;
 import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingPurchaseRepository;
 import com.diasporum.backend.billing.internal.infrastructure.persistence.CountryBillingRepository;
 import com.diasporum.backend.payments.PaymentsApi;
@@ -11,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,15 +37,17 @@ public class BillingCountryAdminService {
     private final BillingPurchaseRepository purchases;
     private final BillingOrderFulfilment fulfilment;
     private final PaymentsApi payments;
+    private final VeritasClient veritas;
 
     public BillingCountryAdminService(BillingAdminService admin,
             CountryBillingRepository config, BillingPurchaseRepository purchases,
-            BillingOrderFulfilment fulfilment, PaymentsApi payments) {
+            BillingOrderFulfilment fulfilment, PaymentsApi payments, VeritasClient veritas) {
         this.admin = admin;
         this.config = config;
         this.purchases = purchases;
         this.fulfilment = fulfilment;
         this.payments = payments;
+        this.veritas = veritas;
     }
 
     // ---- country billing policy ----
@@ -208,25 +213,42 @@ public class BillingCountryAdminService {
         if (!"PENDING".equals(proof.status())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "BILLING_PROOF_NOT_PENDING");
         }
-        if (purchases.verifyProof(proofId, actor) == 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "BILLING_PROOF_NOT_PENDING");
+        // Same order as the automatic check (payment first), so the two cannot both settle it.
+        purchases.paymentForUpdate(proof.paymentId());
+        try {
+            if (purchases.verifyProof(proofId, actor, settledReference(proof)) == 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "BILLING_PROOF_NOT_PENDING");
+            }
+        } catch (DuplicateKeyException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "BILLING_PROOF_REFERENCE_USED");
         }
         var payment = purchases.payment(proof.paymentId()).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "BILLING_PAYMENT_NOT_FOUND"));
-        // Only the call that wins the PENDING -> SUCCEEDED claim fulfils the order.
-        if ("PENDING".equals(payment.status())
-                && purchases.markPaymentSucceeded(payment.id(), null) > 0) {
-            if (payment.orderId() != null) {
-                purchases.markOrderPaid(payment.orderId());
-                fulfilment.fulfil(payment.orderId(), payment.id());
-            }
-        }
+        fulfilment.settle(payment.id());
         purchases.audit(actor, "BILLING_PAYMENT_PROOF_VERIFIED", "BILLING_PAYMENT_PROOF",
                 proofId, BillingSubscriptionService.json("paymentId", payment.id().toString(),
                         "orderId", payment.orderId() == null ? null
                                 : payment.orderId().toString()));
         return purchases.proof(proofId).orElseThrow();
+    }
+
+    /**
+     * The receipt's own reference when the check found it, else the one the member entered. A link
+     * that hides it could pay again later under the plain reference, so it is not accepted.
+     */
+    private String settledReference(PaymentProofView proof) {
+        if (proof.bank() == null || proof.proofReference() == null) {
+            return null;
+        }
+        String entered = purchases.receiptReference(proof.id()).orElse(proof.proofReference());
+        String reference = TransferBank.of(proof.bank())
+                .map(bank -> ManualTransferService.settledReference(bank, entered))
+                .orElseGet(() -> proof.bank() + ":" + entered.toUpperCase(Locale.ROOT));
+        if (reference.contains("/") && veritas.configured() && TransferBank.of(proof.bank()).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "BILLING_PROOF_REFERENCE_UNREADABLE");
+        }
+        return reference;
     }
 
     /** Rejects a proof. The payment stays PENDING so the customer can resubmit. */

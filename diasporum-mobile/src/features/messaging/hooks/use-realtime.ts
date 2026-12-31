@@ -1,5 +1,5 @@
 /**
- * Realtime lifecycle hook — acquires the shared Ably connection for the
+ * Realtime lifecycle hook — acquires the shared Centrifugo connection for the
  * signed-in user while the screen is mounted and releases it on unmount
  * (refcounted; the last release disconnects, so sign-out tears down the
  * socket). Acquisition never rejects — realtime absence leaves REST intact.

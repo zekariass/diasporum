@@ -51,6 +51,7 @@ export default function AppLayout() {
   const mode = Array.isArray(params.mode) ? params.mode[0] : params.mode;
   const requiredModule = communityModuleForPath(pathname, mode);
   const clipsPath = /(?:^|\/)reels(?:\/|$)/.test(pathname.split("?")[0]);
+  const groupsPath = /(?:^|\/)groups(?:\/|$)/.test(pathname.split("?")[0]);
 
   const settling = authState.status === "loading" || isLoading;
   const blocked =
@@ -74,6 +75,10 @@ export default function AppLayout() {
   }
 
   if (!FEATURE_FLAGS.clips && clipsPath) {
+    return <Redirect href="/(app)/(tabs)" />;
+  }
+
+  if (!FEATURE_FLAGS.groupChats && groupsPath) {
     return <Redirect href="/(app)/(tabs)" />;
   }
 
@@ -102,7 +107,15 @@ export default function AppLayout() {
             {/* Drawers open from header buttons only: screen-edge swipes are
                 the system Back gesture on Android and on pushed iOS screens. */}
             <NavigationThemeProvider value={navigationTheme}>
-              <Stack screenOptions={{ headerShown: false }} />
+              {/* iOS 26 goes back from a swipe anywhere on the screen, which
+                  would take the like swipe in Dating; there, only the edge. */}
+              <Stack
+                screenOptions={({ route }) =>
+                  route.name === "matchmaking"
+                    ? { headerShown: false, fullScreenGestureEnabled: false }
+                    : { headerShown: false }
+                }
+              />
             </NavigationThemeProvider>
             <AppDrawers />
           </NavigationDrawerProvider>

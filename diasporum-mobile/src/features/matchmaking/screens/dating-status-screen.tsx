@@ -1,16 +1,15 @@
 import React, { useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { useTheme } from "@/hooks/use-theme";
 import { useSession } from "@/core/session/session-provider";
 import { createProfileApi } from "@/features/profile/services/profile-api";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
-import { ScreenHeader } from "../components/matchmaking-ui";
+import { Spacing } from "@/shared/theme/spacing";
+import { DatingHeader } from "../components/dating-header";
+import { DatingScreen } from "../components/dating-kit";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { matchmakingError } from "../services/matchmaking-errors";
 import type { MatchmakingEligibility } from "../types/matchmaking-types";
@@ -88,7 +87,7 @@ export default function DatingStatusScreen({
         };
       case "PROFILE_PAUSED":
         return {
-          icon: "pause-circle-outline",
+          icon: "pause",
           title: "Dating is paused",
           body: "Your Dating profile is hidden from discovery. Existing matches and conversations stay available — resume when you are ready.",
           action: "Resume Dating",
@@ -135,23 +134,35 @@ export default function DatingStatusScreen({
 
   const { icon, title, body, action, secondary } = content();
   return (
-    <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
-        <ScreenHeader title="Dating" />
-        <ScrollView contentContainerStyle={styles.content}>
-          <View
-            style={[styles.iconWrap, { backgroundColor: theme.brandSubtle }]}
+    <DatingScreen>
+      <DatingHeader title="Dating" />
+      <ScrollView contentContainerStyle={styles.content}>
+        <View style={[styles.iconWrap, { backgroundColor: theme.brandSubtle }]}>
+          <Ionicons name={icon} size={44} color={theme.brand} />
+        </View>
+        <View style={styles.copy}>
+          <ThemedText
+            style={[TextStyles.largeTitle, styles.centred]}
+            accessibilityRole="header"
           >
-            <Ionicons name={icon} size={34} color={theme.brand} />
-          </View>
-          <ThemedText style={[TextStyles.largeTitle, styles.center]} accessibilityRole="header">
             {title}
           </ThemedText>
-          <ThemedText themeColor="textSecondary" style={styles.body}>
+          <ThemedText
+            style={[TextStyles.body, styles.centred]}
+            themeColor="textSecondary"
+          >
             {body}
           </ThemedText>
+        </View>
+      </ScrollView>
+      {action || secondary || error ? (
+        <View style={styles.footer}>
           {error ? (
-            <ThemedText themeColor="error" accessibilityRole="alert">
+            <ThemedText
+              style={[TextStyles.caption, styles.centred]}
+              themeColor="danger"
+              accessibilityRole="alert"
+            >
               {error}
             </ThemedText>
           ) : null}
@@ -159,7 +170,6 @@ export default function DatingStatusScreen({
             <PrimaryButton
               label={action}
               loading={busy}
-              style={styles.cta}
               onPress={() => {
                 if (eligibility.reason === "AGE_CONFIRMATION_REQUIRED")
                   void confirmAge();
@@ -177,8 +187,7 @@ export default function DatingStatusScreen({
           {secondary ? (
             <PrimaryButton
               label={secondary}
-              variant="secondary"
-              style={styles.cta}
+              variant="outline"
               onPress={() => {
                 router.push(
                   eligibility.reason === "PROFILE_PAUSED"
@@ -188,29 +197,32 @@ export default function DatingStatusScreen({
               }}
             />
           ) : null}
-        </ScrollView>
-      </SafeAreaView>
-    </ThemedView>
+        </View>
+      ) : null}
+    </DatingScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
   content: {
     flexGrow: 1,
     alignItems: "center",
     justifyContent: "center",
     padding: Spacing.four,
-    gap: Spacing.four,
+    gap: Spacing.three,
   },
   iconWrap: {
-    width: 76,
-    height: 76,
-    borderRadius: BorderRadius.full,
+    width: 96,
+    height: 96,
+    borderRadius: 48,
     alignItems: "center",
     justifyContent: "center",
   },
-  center: { textAlign: "center" },
-  cta: { alignSelf: "stretch" },
-  body: { textAlign: "center", fontSize: 15, lineHeight: 22, maxWidth: 330 },
+  copy: { gap: Spacing.two, maxWidth: 340 },
+  centred: { textAlign: "center" },
+  footer: {
+    gap: 12,
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.three,
+  },
 });

@@ -145,7 +145,7 @@ public class NotificationService implements NotificationsApi {
         // before delivery; it is stripped from what the client receives.
         jdbc.update("INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,"
                 + "destination,destination_key,payload,event_dedupe_key)"
-                + " VALUES('USER',?,'NOTIFICATION_CREATED','ABLY',?,"
+                + " VALUES('USER',?,'NOTIFICATION_CREATED','REALTIME',?,"
                 + "jsonb_strip_nulls(jsonb_build_object('notificationId',?::text,"
                 + "'notificationType',?::text,'actorUserId',?::text)),?)"
                 + " ON CONFLICT(event_dedupe_key) DO NOTHING",

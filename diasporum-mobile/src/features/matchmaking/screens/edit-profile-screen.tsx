@@ -1,15 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { safeBackOrHome } from "@/core/navigation/safe-back";
-import { Ionicons } from "@expo/vector-icons";
-import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
-import { ErrorState } from "@/shared/components/error-state";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
 import { editTab, ProfileForm } from "../components/profile-form";
+import { DatingHeader } from "../components/dating-header";
+import { DatingError, DatingScreen } from "../components/dating-kit";
 import { EmptyState } from "../components/matchmaking-ui";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { matchmakingError } from "../services/matchmaking-errors";
@@ -84,94 +82,51 @@ export default function EditProfileScreen() {
     profile && ["DRAFT", "ACTIVE", "PAUSED"].includes(profile.status);
 
   return (
-    <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
-        <View style={styles.header}>
-          <Pressable
-            onPress={safeBackOrHome}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            style={({ pressed }) => [
-              styles.backButton,
-              { backgroundColor: theme.backgroundElement },
-              pressed && styles.pressed,
-            ]}
-          >
-            <Ionicons name="arrow-back" size={24} color={theme.text} />
-          </Pressable>
-          <ThemedText type="title" style={styles.headerTitle}>
-            Edit Profile
-          </ThemedText>
-          <View style={styles.headerSpacer} />
-        </View>
-
-        <View style={styles.screenBody}>
-          {loading ? (
-            <ActivityIndicator style={styles.loader} color={theme.brand} />
-          ) : error && (!profile || !references) ? (
-            <ErrorState message={error} onRetry={() => void load()} />
-          ) : profile && references && editable ? (
-            <>
-              {error ? (
-                <ThemedText
-                  type="small"
-                  accessibilityRole="alert"
-                  style={[styles.inlineError, { color: theme.error }]}
-                >
-                  {error}
-                </ThemedText>
-              ) : null}
-              <ProfileForm
-                profile={profile}
-                references={references}
-                status={
-                  profile.status === "ACTIVE" || profile.status === "PAUSED"
-                    ? profile.status
-                    : "DRAFT"
-                }
-                saving={saving}
-                submitLabel="Save Changes"
-                initialTab={editTab(tab)}
-                onSubmit={save}
-              />
-            </>
-          ) : (
-            <EmptyState
-              title="Profile unavailable"
-              body="This profile cannot be edited in its current state."
-              icon="heart-outline"
+    <DatingScreen>
+      <DatingHeader title="Edit profile" />
+      <View style={styles.screenBody}>
+        {loading ? (
+          <ActivityIndicator style={styles.loader} color={theme.brand} />
+        ) : error && (!profile || !references) ? (
+          <DatingError message={error} onRetry={() => void load()} />
+        ) : profile && references && editable ? (
+          <>
+            {error ? (
+              <ThemedText
+                type="small"
+                accessibilityRole="alert"
+                style={[styles.inlineError, { color: theme.error }]}
+              >
+                {error}
+              </ThemedText>
+            ) : null}
+            <ProfileForm
+              profile={profile}
+              references={references}
+              status={
+                profile.status === "ACTIVE" || profile.status === "PAUSED"
+                  ? profile.status
+                  : "DRAFT"
+              }
+              saving={saving}
+              submitLabel="Save Changes"
+              initialTab={editTab(tab)}
+              onSubmit={save}
             />
-          )}
-        </View>
-      </SafeAreaView>
-    </ThemedView>
+          </>
+        ) : (
+          <EmptyState
+            title="Profile unavailable"
+            body="This profile cannot be edited in its current state."
+            icon="heart-outline"
+          />
+        )}
+      </View>
+    </DatingScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  header: {
-    minHeight: 68,
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  backButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerTitle: {
-    flex: 1,
-    textAlign: "center",
-    fontSize: 24,
-    lineHeight: 30,
-    fontWeight: "700",
-  },
-  headerSpacer: { width: 42 },
   screenBody: { flex: 1, width: "100%", maxWidth: 720, alignSelf: "center" },
   loader: { flex: 1 },
   inlineError: {
@@ -179,5 +134,4 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.two,
     textAlign: "center",
   },
-  pressed: { opacity: 0.7 },
 });

@@ -1,11 +1,7 @@
 import React, { useEffect } from 'react';
-import { StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ThemedView } from '@/components/themed-view';
-import { ErrorState } from '@/shared/components/error-state';
-import { LoadingScreen } from '@/shared/components/loading-screen';
-import { ScreenHeader } from '../components/matchmaking-ui';
+import { DatingHeader } from '../components/dating-header';
+import { DatingError, DatingLoading, DatingScreen } from '../components/dating-kit';
 import { useMatchmakingEligibility } from '../hooks/use-matchmaking-eligibility';
 import DatingDobScreen from './dob-screen';
 import DatingIntroScreen from './dating-intro-screen';
@@ -30,16 +26,14 @@ export default function MatchmakingEntryScreen() {
   // Re-checks on focus run behind the list: replacing it would lose the
   // member's place, and the backend enforces eligibility on every request.
   if (eligibility?.eligible) return <DiscoveryScreen />;
-  if (loading || (!eligibility && !error)) return <LoadingScreen message="Opening Dating" />;
+  if (loading || (!eligibility && !error)) return <DatingLoading message="Opening Dating" />;
   if (error || !eligibility) {
     return (
-      <ThemedView style={styles.root}>
-        <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
-          <ScreenHeader title="Dating" />
-          <ErrorState message={error ?? 'Dating status could not be loaded.'}
-            onRetry={() => void refresh()} />
-        </SafeAreaView>
-      </ThemedView>
+      <DatingScreen>
+        <DatingHeader title="Dating" />
+        <DatingError message={error ?? 'Dating status could not be loaded.'}
+          onRetry={() => void refresh()} />
+      </DatingScreen>
     );
   }
   // No stored DOB → collect it before anything else; saving refreshes
@@ -49,10 +43,6 @@ export default function MatchmakingEntryScreen() {
   }
   if (eligibility.reason === 'NO_PROFILE') return <DatingIntroScreen />;
   // PROFILE_INCOMPLETE redirects to setup in the effect above.
-  if (eligibility.reason === 'PROFILE_INCOMPLETE') return <LoadingScreen />;
+  if (eligibility.reason === 'PROFILE_INCOMPLETE') return <DatingLoading />;
   return <DatingStatusScreen eligibility={eligibility} onChanged={() => void refresh()} />;
 }
-
-const styles = StyleSheet.create({
-  root: { flex: 1 },
-});

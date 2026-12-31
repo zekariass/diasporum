@@ -26,7 +26,7 @@ jest.mock('@/global.css', () => ({}));
 jest.mock('@/core/config/env', () => ({ appConfig: { apiBaseUrl: 'http://localhost:8080' } }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 jest.mock('expo-status-bar', () => ({ StatusBar: () => null }));
-jest.mock('ably');
+jest.mock('centrifuge');
 
 jest.mock('expo-router', () => ({
   router: { push: jest.fn(), back: jest.fn() },
@@ -91,6 +91,7 @@ function mockApi(opts: {
       return Promise.resolve({ items, nextCursor: null });
     }
     if (path.startsWith('/api/v1/message-requests')) return Promise.resolve(opts.requests ?? []);
+    if (path === '/api/v1/groups' || path === '/api/v1/groups/invites') return Promise.resolve([]);
     return Promise.reject(new Error('unexpected ' + path));
   });
 }
@@ -163,16 +164,18 @@ describe('mergeFirstPage', () => {
 });
 
 describe('Messages screen — header', () => {
-  it('has no drawer hamburger: the title, a new-message button, search and the filter chips', async () => {
+  it('has no drawer hamburger: the title, a new-chat button, search and the filter chips', async () => {
     mockApi();
     await mount(<MessagesScreen />);
     expect(await screen.findByText('Inbox')).toBeTruthy();
     expect(screen.queryByLabelText('Open navigation menu')).toBeNull();
     expect(screen.getByLabelText('Search conversations')).toBeTruthy();
-    for (const name of ['All', 'Unread', 'Social', 'Marketplace']) {
+    for (const name of ['All', 'Unread', 'Groups', 'Social', 'Marketplace']) {
       expect(screen.getByRole('tab', { name })).toBeTruthy();
     }
-    await fireEvent.press(screen.getByLabelText('New message'));
+    // "+" opens a sheet: a one-to-one message or a new group.
+    await fireEvent.press(screen.getByLabelText('New chat'));
+    await fireEvent.press(await screen.findByText('New message'));
     expect(jest.mocked(router.push)).toHaveBeenCalledWith('/(app)/people');
   });
 

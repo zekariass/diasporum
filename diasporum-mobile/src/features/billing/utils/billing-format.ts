@@ -35,15 +35,6 @@ export function optionPriceLabel(o: BillingOption): string {
   return `${formatAmount(o.amount, o.currencyCode)} / ${formatInterval(o.billingInterval, o.intervalCount)}`;
 }
 
-export function humanizeKey(key: string): string {
-  return key
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[_-]+/g, " ")
-    .trim()
-    .toLowerCase()
-    .replace(/^./, (c) => c.toUpperCase());
-}
-
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);

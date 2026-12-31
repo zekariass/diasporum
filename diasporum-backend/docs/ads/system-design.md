@@ -140,9 +140,13 @@ A model with no row in a market is simply unavailable there — the editor hides
 
 - *Admin-recorded:* `POST /api/v1/admin/ads/campaigns/{id}/deposits` records a payment confirmed
   outside Diasporum. The idempotency key is required and is checked against the amount.
-- *In-app ("Add funds", V106):* the advertiser pays through the same billing rails as Premium
-  checkout in their billing country (ArifPay hosted checkout, manual bank transfer + proof). No
-  new provider integration; RevenueCat/SDK-receipt providers are excluded.
+- *In-app ("Add funds", V106, V112):* the advertiser pays through the same billing rails as Premium
+  checkout. `X-Client-Platform` and `country_billing_settings.local_payment_platforms` decide which:
+  the country's own methods (`payWith = LOCAL`: ArifPay, manual transfer) or the app store through
+  RevenueCat (`payWith = STORE`), never both.
+  - In a store the advertiser buys a pack of views (`ad_boost_packs`; `packId` instead of an
+    amount). The store holds the price; the campaign is credited with the pack's views at its own
+    CPM rate, so only CPM campaigns can be paid this way.
   - `GET /api/v1/ads/campaigns/{id}/funding` says what can be paid: a FLAT fee in full (minus
     credits already received), or for prepaid budgets 1..(budget limit − credits). Fundable
     statuses are PENDING_PAYMENT, ACTIVE, PAUSED and BUDGET_EXHAUSTED, before `ends_at`. When it
@@ -154,7 +158,8 @@ A model with no row in a market is simply unavailable there — the editor hides
     (`ad-deposit:{campaign}:{key}`, replays return the same checkout) and the provider call are
     billing's. The response carries the hosted page URL or the transfer instructions.
   - Confirmation is server-side only: `POST /me/billing/payments/{paymentId}/confirm` (provider
-    pull, also run by the billing reconcile job) or an admin verifying the transfer proof at
+    pull, also run by the billing reconcile job), a store event from RevenueCat, the veritas.et check
+    of a manual transfer (`ManualTransferService`), or an admin verifying the transfer proof at
     `/api/v1/admin/billing/payment-proofs/{id}/verify` (web console: Billing → Payment proofs).
     On settlement `BillingOrderFulfilment` publishes `OneTimePurchasePaidEvent`; the ads listener
     runs in the same transaction, locks the campaign, and appends one DEPOSIT (key
@@ -276,10 +281,9 @@ To add a surface, call `useSponsoredSlots(<placement>, communityId)`, interleave
   also accepts `http`.
 - **Payment:** "Add funds" (`/(app)/ads/funds[?campaignId=]`, `add-funds-screen`) starts an
   in-app deposit; `funds/checkout` runs the hosted page and asks the backend to confirm,
-  `funds/transfer` shows transfer instructions and takes the proof. The billing screen lists
-  payments in progress. `EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS` ("android,ios" by default)
-  hides in-app funding per platform, in case a store requires its own in-app purchase; hidden
-  platforms keep the "the Diasporum team will contact you" flow.
+  `funds/transfer` shows the accounts and checks the reference. With `payWith = STORE` the screen
+  sells the packs instead. The billing screen lists payments in progress. Which methods a platform
+  offers is set per country in the admin console (Billing → Payment methods), not in the app.
 - **Conversions:** the analytics screen shows conversions and conversion rate (conversions per
   valid click) and states the definition below.
 
@@ -289,8 +293,8 @@ To add a surface, call `useSponsoredSlots(<placement>, communityId)`, interleave
   (mobile), and anywhere on web.
 - An admin review UI. Review exists only as a REST API.
 - Rendering carousel and video creatives. `SponsoredCard` shows the best still image only.
-- Store in-app purchase (Apple/Google) for ad funding, and an automatic refund of unspent budget
-  on cancel (use an admin adjustment).
+- Store in-app purchase for flat-fee and per-click campaigns, and an automatic refund of unspent
+  budget on cancel (use an admin adjustment).
 - Community sponsorships (`ad_community_sponsorships`): the table exists but no API uses it.
 - View-through conversions and advertiser-defined conversion events (pixels, web purchases).
 - Integration with the moderation queue: review is the admin API only.

@@ -282,14 +282,14 @@ public class AdsRepository {
         return jdbc.query("SELECT id,individual_user_id,business_account_id,status,pricing_model,charge_model,"
                         + "bid_amount_minor,currency_code,fixed_fee_amount_minor,budget_limit_minor,starts_at,ends_at,"
                         + "timezone,frequency_cap_count,frequency_cap_window_hours,total_impressions,total_clicks,"
-                        + "billable_units,total_spend_minor,benefit_feature_key,benefit_usage_id FROM ad_campaigns WHERE id=?" + (lock ? " FOR UPDATE" : ""),
+                        + "billable_units,total_spend_minor,benefit_feature_key,benefit_usage_id,boost_pack_id FROM ad_campaigns WHERE id=?" + (lock ? " FOR UPDATE" : ""),
                 (rs, i) -> new CampaignRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getObject(3, UUID.class), rs.getString(4), rs.getString(5), rs.getString(6),
                         rs.getObject(7, Long.class), rs.getString(8), rs.getObject(9, Long.class),
                         rs.getObject(10, Long.class), instant(rs, 11), instant(rs, 12), rs.getString(13),
                         rs.getObject(14, Integer.class), rs.getObject(15, Integer.class), rs.getLong(16),
                         rs.getLong(17), rs.getLong(18), rs.getLong(19), rs.getString(20),
-                        rs.getObject(21, UUID.class)), id).stream().findFirst();
+                        rs.getObject(21, UUID.class), rs.getObject(22, UUID.class)), id).stream().findFirst();
     }
 
     private static final String VIEW_COLS = "c.id,c.individual_user_id,c.business_account_id,c.name,c.description,"
@@ -394,6 +394,28 @@ public class AdsRepository {
     /** Starts the schedule now and keeps its length. */
     public void restartSchedule(UUID campaignId) {
         jdbc.update("UPDATE ad_campaigns SET starts_at=now(),ends_at=now()+(ends_at-starts_at) WHERE id=?",
+                campaignId);
+    }
+
+    /** {@code packId}: the store pack it was made with, if any. */
+    public void markBoost(UUID campaignId, UUID packId) {
+        jdbc.update("UPDATE ad_campaigns SET is_boost=true,boost_pack_id=? WHERE id=?", packId, campaignId);
+    }
+
+    /** The member chose other dates: they are kept instead of restarting on approval or payment. */
+    public void keepSchedule(UUID campaignId) {
+        jdbc.update("UPDATE ad_campaigns SET is_boost=false WHERE id=?", campaignId);
+    }
+
+    /** The budget is no longer the pack's, so the pack no longer pays for all of it. */
+    public void forgetPack(UUID campaignId) {
+        jdbc.update("UPDATE ad_campaigns SET boost_pack_id=NULL WHERE id=?", campaignId);
+    }
+
+    /** A boost promises days of running, so waiting for review or payment does not use them up. */
+    public void restartUnseenBoost(UUID campaignId) {
+        jdbc.update("UPDATE ad_campaigns SET starts_at=now(),ends_at=now()+(ends_at-starts_at) WHERE id=?"
+                + " AND is_boost AND total_impressions=0 AND status IN ('PENDING_REVIEW','PENDING_PAYMENT')",
                 campaignId);
     }
 
@@ -928,6 +950,16 @@ public class AdsRepository {
                 billingPaymentId, reference, createdBy, "ad-billing-order:" + billingOrderId).stream().findFirst();
     }
 
+    /** Takes a refunded deposit back off the ledger, once per billing order; false when it was before. */
+    public boolean reverseDeposit(UUID campaignId, long amountMinor, String currency, UUID paidBy,
+            UUID billingOrderId, UUID billingPaymentId) {
+        return jdbc.update("INSERT INTO ad_campaign_budget_ledger(campaign_id,entry_type,amount_minor,currency_code,"
+                        + "created_by_user_id,billing_order_id,billing_payment_id,adjustment_reason,idempotency_key)"
+                        + " VALUES(?,'ADJUSTMENT',?,?,?,?,?,'Refunded by the app store',?)"
+                        + " ON CONFLICT(idempotency_key) DO NOTHING", campaignId, -amountMinor, currency,
+                paidBy, billingOrderId, billingPaymentId, "ad-billing-refund:" + billingOrderId) > 0;
+    }
+
     public record LedgerKeyRow(UUID campaignId, String entryType, long amountMinor) {
     }
 
@@ -971,8 +1003,13 @@ public class AdsRepository {
                 + " ON CONFLICT(idempotency_key) DO NOTHING");
     }
 
+    /**
+     * An unpaid boost waits a week longer: its days only start once it is paid, and a transfer may
+     * still be with an admin.
+     */
     public List<UUID> endedCampaigns(String status) {
         return jdbc.queryForList("SELECT id FROM ad_campaigns WHERE status=? AND ends_at<=now()"
+                + " AND NOT (status='PENDING_PAYMENT' AND is_boost AND ends_at>now()-interval '7 days')"
                 + " ORDER BY ends_at LIMIT 500 FOR UPDATE SKIP LOCKED", UUID.class, status);
     }
 

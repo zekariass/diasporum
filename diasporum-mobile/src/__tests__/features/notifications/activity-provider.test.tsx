@@ -16,6 +16,7 @@ const mockMessaging = {
   goOffline: jest.fn(() => Promise.resolve()),
 };
 const mockNotifications = { unreadCount: jest.fn() };
+const mockGroups = { list: jest.fn(), invites: jest.fn() };
 const mockHandlers = new Map<string, () => void>();
 const mockRealtime = {
   on: (type: string, h: () => void) => {
@@ -37,6 +38,9 @@ jest.mock("@/features/messaging/services/messaging-api", () => ({
 jest.mock("@/features/notifications/services/notifications-api", () => ({
   createNotificationsApi: () => mockNotifications,
 }));
+jest.mock("@/features/groups/services/groups-api", () => ({
+  createGroupsApi: () => mockGroups,
+}));
 
 jest.mock("expo-notifications", () => ({ setBadgeCountAsync: jest.fn(async () => true) }));
 
@@ -53,6 +57,8 @@ beforeEach(() => {
   mockHandlers.clear();
   mockMessaging.unreadCount.mockResolvedValue({ messages: 2, pendingRequests: 1, total: 3 });
   mockNotifications.unreadCount.mockResolvedValue({ unread: 4 });
+  mockGroups.list.mockResolvedValue([]);
+  mockGroups.invites.mockResolvedValue([]);
   jest.spyOn(AppState, "addEventListener").mockImplementation((_type, listener) => {
     appStateListener = listener as (s: string) => void;
     return { remove: jest.fn() } as never;
@@ -109,5 +115,45 @@ describe("ActivityProvider", () => {
       jest.advanceTimersByTime(500);
     });
     expect(screen.getByText("m=3 n=5")).toBeTruthy();
+  });
+
+  it("adds unread groups (not those set to Off) and group invites to the messages badge", async () => {
+    mockGroups.list.mockResolvedValue([
+      { id: "g1", unreadCount: 2, notificationLevel: "ALL" },
+      { id: "g2", unreadCount: 1, notificationLevel: "MENTIONS" },
+      { id: "g3", unreadCount: 9, notificationLevel: "OFF" },
+    ]);
+    mockGroups.invites.mockResolvedValue([{ groupId: "g4" }]);
+    await act(async () => {
+      render(<ActivityProvider><Badges /></ActivityProvider>);
+    });
+    expect(screen.getByText("m=7 n=4")).toBeTruthy();
+  });
+
+  it("keeps the other badges when the groups request fails", async () => {
+    mockGroups.list.mockRejectedValue(new Error("offline"));
+    mockGroups.invites.mockRejectedValue(new Error("offline"));
+    await act(async () => {
+      render(<ActivityProvider><Badges /></ActivityProvider>);
+    });
+    expect(screen.getByText("m=3 n=4")).toBeTruthy();
+  });
+
+  it("refreshes on my own group read, not on other members' reads", async () => {
+    await act(async () => {
+      render(<ActivityProvider><Badges /></ActivityProvider>);
+    });
+    mockGroups.list.mockClear();
+    const onRead = mockHandlers.get("GROUP_READ") as unknown as (e: { readerId?: string }) => void;
+    await act(async () => {
+      onRead({ readerId: "someone-else" });
+      jest.advanceTimersByTime(500);
+    });
+    expect(mockGroups.list).not.toHaveBeenCalled();
+    await act(async () => {
+      onRead({ readerId: "me" });
+      jest.advanceTimersByTime(500);
+    });
+    expect(mockGroups.list).toHaveBeenCalledTimes(1);
   });
 });

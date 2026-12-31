@@ -177,6 +177,19 @@ export interface BoostOptions {
   /** `limit`/`remaining` null means no limit. */
   free: { included: boolean; remaining: number | null; limit: number | null; views: number; days: number };
   runningCampaignId: string | null;
+  /** STORE: buy one of `packs` in the app store. LOCAL: choose a budget. */
+  payWith: PayWith | null;
+  packs: BoostPack[];
+}
+
+export type PayWith = "STORE" | "LOCAL";
+
+/** Views and days sold as one app-store product, which carries the price. */
+export interface BoostPack {
+  id: string;
+  views: number;
+  days: number;
+  storeProductId: string;
 }
 
 export interface BoostInput {
@@ -185,6 +198,7 @@ export interface BoostInput {
   free: boolean;
   budgetMinor?: number;
   days?: number;
+  packId?: string;
 }
 
 export interface CampaignView {
@@ -302,12 +316,16 @@ export interface FundingView {
   fundable: boolean;
   reason: FundingReason | string | null;
   methods: FundingMethodView[];
+  payWith: PayWith | null;
+  packs: BoostPack[];
 }
 
 export interface DepositRequest {
-  amountMinor: number;
+  amountMinor?: number;
+  /** Instead of an amount: what is bought in the app store. */
+  packId?: string;
   providerKey: string;
-  method: string;
+  method?: string;
   payerPhone?: string | null;
   idempotencyKey: string;
 }
@@ -331,7 +349,8 @@ export type DepositStatus =
   | "AWAITING_PAYMENT"
   | "AWAITING_VERIFICATION"
   | "PROOF_REJECTED"
-  | "FAILED";
+  | "FAILED"
+  | "REFUNDED";
 
 /** GET /api/v1/ads/deposits. */
 export interface DepositView {
@@ -355,8 +374,3 @@ export interface DepositPaymentState {
   status: "PENDING" | "SUCCEEDED" | "FAILED" | "CANCELED" | string;
 }
 
-export interface DepositProofRequest {
-  proofReference?: string | null;
-  mediaObjectId?: string | null;
-  notes?: string | null;
-}

@@ -5,38 +5,46 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Switch,
-  View,
-} from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import Slider from "@react-native-community/slider";
 import * as Location from "expo-location";
 import { Ionicons } from "@expo/vector-icons";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, type Edge } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import { safeBackOrHome } from "@/core/navigation/safe-back";
 import DatingPreferencesScreen from "./dating-preferences-screen";
-import { joinedCommunities, preferencesRequest } from "../utils/dating-communities";
+import {
+  joinedCommunities,
+  preferencesRequest,
+} from "../utils/dating-communities";
 
 import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
-import { ErrorState } from "@/shared/components/error-state";
 import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
 import {
   OptionSheetField,
   type OptionSheetOption,
 } from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import { Card } from "@/shared/components/concept-kit";
+import { Toggle } from "@/shared/components/toggle";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { useTheme } from "@/hooks/use-theme";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useSession } from "@/core/session/session-provider";
 import { createProfileApi } from "@/features/profile/services/profile-api";
 import { Sheet } from "@/shared/components/sheet";
-import { StepQuestion, WizardHeader } from "../components/wizard-ui";
+import {
+  PrivacyNote,
+  StepQuestion,
+  WizardHeader,
+} from "../components/wizard-ui";
+import {
+  DatingError,
+  DatingGroup,
+  DatingRow,
+  PillButton,
+  RowCard,
+} from "../components/dating-kit";
 import { ProfileDetails } from "../components/candidate-profile";
 import { profileRequestFrom } from "../components/profile-form";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
@@ -53,11 +61,8 @@ import type {
 import {
   CHILDREN_PREFERENCES,
   WANTS_CHILDREN_PREFERENCES,
+  type Choice,
 } from "../types/matchmaking-options";
-import { useThemedStyles } from '@/hooks/use-themed-styles';
-import { AccentColors, StaticColors, type ThemeTokens } from '@/constants/theme';
-
-type IconName = keyof typeof Ionicons.glyphMap;
 
 const DEFAULTS: MatchmakingPreferencesRequest = {
   minAge: 18,
@@ -74,158 +79,81 @@ const DEFAULTS: MatchmakingPreferencesRequest = {
 const MIN_AGE = 18;
 const MAX_AGE = 110;
 const MAX_DISTANCE_SLIDER = 500;
-const ACCENTS = {
-  pink: AccentColors.pink,
-  blue: AccentColors.blue,
-  green: AccentColors.green,
-  violet: AccentColors.violet,
-} as const;
-const CHILDREN_ICONS: Record<string, IconName> = {
-  ANY: "remove",
-  YES: "heart",
-  NO: "close-circle",
-};
 
-/** Floating accent label (icon badge + uppercase text) over a rounded card. */
+/** Overline heading over a white card. */
 function PrefSection({
-  accent,
-  icon,
   title,
   hint,
-  card,
   children,
 }: {
-  accent: string;
-  icon: IconName;
   title: string;
   hint?: string;
-  /** Card background — supplied by the screen so dark mode stays grouped. */
-  card: string;
   children: ReactNode;
 }) {
-  const styles = useThemedStyles(createStyles);
-  const theme = useTheme();
   return (
-    <View style={styles.section}>
-      <View style={styles.sectionHeader}>
-        <View style={[styles.sectionBadge, { backgroundColor: `${accent}18` }]}>
-          <Ionicons name={icon} size={14} color={accent} />
-        </View>
-        <ThemedText style={[styles.sectionLabel, { color: accent }]}>
-          {title}
-        </ThemedText>
-      </View>
-      <View
-        style={[
-          styles.sectionCard,
-          { backgroundColor: card, borderColor: theme.border },
-        ]}
-      >
+    <DatingGroup title={title}>
+      <Card style={styles.card}>
         {hint ? (
-          <ThemedText style={styles.cardHint} themeColor="textSecondary">
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary">
             {hint}
           </ThemedText>
         ) : null}
         {children}
-      </View>
-    </View>
+      </Card>
+    </DatingGroup>
   );
 }
 
-function CardDivider() {
-  const styles = useThemedStyles(createStyles);
-  const theme = useTheme();
-  return (
-    <View
-      style={[styles.cardDivider, { backgroundColor: theme.border }]}
-      accessibilityElementsHidden
-      importantForAccessibility="no"
-    />
-  );
-}
-
-function SheetToggleRow({
-  icon,
-  iconBg,
+/** Single choice as pills; the chosen one is dark, as in the other steps. */
+function ChoicePills({
   label,
-  desc,
+  options,
   value,
   onChange,
 }: {
-  icon: IconName;
-  iconBg: string;
   label: string;
-  desc?: string;
-  value: boolean;
-  onChange: (value: boolean) => void;
+  options: Choice[];
+  value: string;
+  onChange: (value: string) => void;
 }) {
-  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
-    <View style={styles.toggleRow}>
-      <View style={[styles.toggleIcon, { backgroundColor: iconBg }]}>
-        <Ionicons name={icon} size={17} color={StaticColors.white} />
+    <View style={styles.choice}>
+      <ThemedText style={TextStyles.name}>{label}</ThemedText>
+      <View style={styles.pills}>
+        {options.map((option) => {
+          const selected = option.value === value;
+          return (
+            <Pressable
+              key={option.value}
+              onPress={() => onChange(option.value)}
+              accessibilityRole="radio"
+              accessibilityState={{ selected }}
+              accessibilityLabel={`${label}: ${option.label}`}
+              style={({ pressed }) => [
+                styles.pill,
+                {
+                  borderColor: selected
+                    ? theme.inverseBackground
+                    : theme.borderDefault,
+                  backgroundColor: selected
+                    ? theme.inverseBackground
+                    : theme.surfaceRaised,
+                },
+                pressed && styles.pressed,
+              ]}
+            >
+              <ThemedText
+                style={TextStyles.labelSmall}
+                themeColor={selected ? "inverseText" : "textSecondary"}
+              >
+                {option.label}
+              </ThemedText>
+            </Pressable>
+          );
+        })}
       </View>
-      <View style={styles.toggleCopy}>
-        <ThemedText style={styles.toggleLabel}>{label}</ThemedText>
-        {desc ? (
-          <ThemedText style={styles.toggleDesc} themeColor="textSecondary">
-            {desc}
-          </ThemedText>
-        ) : null}
-      </View>
-      <Switch
-        value={value}
-        onValueChange={onChange}
-        accessibilityLabel={label}
-        trackColor={{ false: theme.border, true: theme.primaryLight }}
-        thumbColor={value ? theme.brand : theme.textMuted}
-      />
     </View>
-  );
-}
-
-function SheetChip({
-  label,
-  icon,
-  selected,
-  accent,
-  multi,
-  onPress,
-  accessibilityLabel,
-}: {
-  label: string;
-  icon?: IconName;
-  selected: boolean;
-  accent: string;
-  /** Multi-select chips report as checkboxes; single-select groups as radio. */
-  multi?: boolean;
-  onPress: () => void;
-  accessibilityLabel?: string;
-}) {
-  const styles = useThemedStyles(createStyles);
-  const theme = useTheme();
-  const color = selected ? accent : theme.textSecondary;
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole={multi ? "checkbox" : "radio"}
-      accessibilityState={{ selected }}
-      accessibilityLabel={accessibilityLabel}
-      style={({ pressed }) => [
-        styles.chip,
-        {
-          borderColor: selected ? accent : theme.border,
-          backgroundColor: selected ? `${accent}18` : "transparent",
-        },
-        pressed && styles.pressed,
-      ]}
-    >
-      {icon ? <Ionicons name={icon} size={13} color={color} /> : null}
-      <ThemedText style={[styles.chipLabel, { color: color }]}>
-        {label}
-      </ThemedText>
-    </Pressable>
   );
 }
 
@@ -242,25 +170,31 @@ export default function PreferencesScreen({
 }) {
   const params = useLocalSearchParams<{ activate?: string }>();
   return onboarding || params.activate === "true" ? (
-    <PreferencesStep onBack={onBack} />
+    <PreferencesStep
+      onBack={onBack}
+      // Setup already keeps its content inside the safe area.
+      edges={onboarding ? [] : ["top", "bottom"]}
+    />
   ) : (
     <DatingPreferencesScreen onBack={onBack} />
   );
 }
 
-function PreferencesStep({ onBack }: { onBack?: () => void }) {
-  const styles = useThemedStyles(createStyles);
+function PreferencesStep({
+  onBack,
+  edges,
+}: {
+  onBack?: () => void;
+  edges: Edge[];
+}) {
   const theme = useTheme();
-  const scheme = useColorScheme();
-  const canvas = scheme === "dark" ? theme.background : theme.backgroundElement;
-  const card = scheme === "dark" ? theme.backgroundElement : theme.background;
   const api = useMatchmakingApi();
   const { apiClient, session } = useSession();
   const profileApi = useMemo(() => createProfileApi(apiClient), [apiClient]);
   const [form, setForm] = useState<MatchmakingPreferencesRequest>(DEFAULTS);
-  const [communityOptions, setCommunityOptions] = useState<
-    OptionSheetOption[]
-  >([]);
+  const [communityOptions, setCommunityOptions] = useState<OptionSheetOption[]>(
+    [],
+  );
   const [profile, setProfile] = useState<MatchmakingProfile | null>(null);
   const [hasDiscoveryLocation, setHasDiscoveryLocation] = useState<
     boolean | null
@@ -315,7 +249,9 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
         ]);
       setProfile(profileResult);
       setForm(
-        preferencesResult ? preferencesRequest(preferencesResult, joined) : { ...DEFAULTS },
+        preferencesResult
+          ? preferencesRequest(preferencesResult, joined)
+          : { ...DEFAULTS },
       );
       setReferences(referencesResult);
       setCommunityOptions(loadCommunityOptions());
@@ -433,25 +369,10 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
     }
   };
 
-  const header = preview ? null : (
-    <WizardHeader
-      step={4}
-      total={5}
-      title="Dating preferences"
-      icon="options"
-      onBack={goBack}
-    />
-  );
-
   const formContent = references ? (
     <>
-      <PrefSection
-        accent={theme.brand}
-        icon="people-outline"
-        title="Who you see"
-        card={card}
-      >
-        <ThemedText type="small" themeColor="textSecondary">
+      <PrefSection title="Who you see">
+        <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
           {profile?.genderKey === "MALE"
             ? "You discover women, and women discover you."
             : profile?.genderKey === "FEMALE"
@@ -461,11 +382,8 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
       </PrefSection>
 
       <PrefSection
-        accent={ACCENTS.blue}
-        icon="earth-outline"
         title="Dating communities"
         hint="From the communities you’ve joined. You see, and are seen by, members who choose them too."
-        card={card}
       >
         <OptionSheetField
           title="Dating communities"
@@ -475,45 +393,16 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
           values={form.communityIds}
           onChange={(ids) => set("communityIds", ids)}
           placeholder="Current community only"
-          inputStyle={{ backgroundColor: canvas }}
         />
       </PrefSection>
 
-      <PrefSection
-        accent={theme.brand}
-        icon="calendar-outline"
-        title="Age range"
-        card={card}
-      >
-        <View style={styles.ageReadout}>
-          <View style={styles.ageValue}>
-            <ThemedText style={[styles.ageNumber, { color: theme.brand }]}>
-              {form.minAge}
-            </ThemedText>
-            <ThemedText style={styles.ageUnit} themeColor="textSecondary">
-              Min
-            </ThemedText>
-          </View>
-          <View
-            style={[styles.ageDivider, { backgroundColor: theme.border }]}
-            accessibilityElementsHidden
-            importantForAccessibility="no"
-          />
-          <View style={styles.ageValue}>
-            <ThemedText style={[styles.ageNumber, { color: theme.brand }]}>
-              {form.maxAge}
-            </ThemedText>
-            <ThemedText style={styles.ageUnit} themeColor="textSecondary">
-              Max
-            </ThemedText>
-          </View>
-        </View>
+      <PrefSection title="Age range">
+        <ThemedText style={[TextStyles.title, styles.centred]}>
+          {form.minAge}–{form.maxAge}
+        </ThemedText>
         <View style={styles.sliderColumns}>
           <View style={styles.sliderColumn}>
-            <ThemedText
-              style={styles.sliderCaption}
-              themeColor="textSecondary"
-            >
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary">
               Minimum age
             </ThemedText>
             <Slider
@@ -524,16 +413,13 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
               step={1}
               onValueChange={(value) => set("minAge", value)}
               minimumTrackTintColor={theme.brand}
-              maximumTrackTintColor={theme.border}
+              maximumTrackTintColor={theme.borderStrong}
               thumbTintColor={theme.brand}
               accessibilityLabel="Minimum age"
             />
           </View>
           <View style={styles.sliderColumn}>
-            <ThemedText
-              style={styles.sliderCaption}
-              themeColor="textSecondary"
-            >
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary">
               Maximum age
             </ThemedText>
             <Slider
@@ -544,7 +430,7 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
               step={1}
               onValueChange={(value) => set("maxAge", value)}
               minimumTrackTintColor={theme.brand}
-              maximumTrackTintColor={theme.border}
+              maximumTrackTintColor={theme.borderStrong}
               thumbTintColor={theme.brand}
               accessibilityLabel="Maximum age"
             />
@@ -552,181 +438,90 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
         </View>
       </PrefSection>
 
-      <PrefSection
-        accent={ACCENTS.pink}
-        icon="navigate-outline"
-        title="Location & distance"
-        card={card}
-      >
-        <SheetToggleRow
-          icon="navigate"
-          iconBg={ACCENTS.pink}
-          label="Limit maximum distance"
-          desc="Turn off to include members at any distance."
-          value={distanceEnabled}
-          onChange={setDistanceEnabled}
-        />
-        {distanceEnabled ? (
-          <>
-            <CardDivider />
-            <View
-              style={[
-                styles.distanceBadge,
-                { backgroundColor: `${ACCENTS.pink}14` },
-              ]}
-            >
-              <Ionicons name="navigate" size={18} color={ACCENTS.pink} />
-              <ThemedText
-                style={[styles.distanceValue, { color: ACCENTS.pink }]}
-              >
+      <DatingGroup title="Location & distance">
+        <RowCard>
+          <DatingRow
+            icon="navigate-outline"
+            title="Limit maximum distance"
+            subtitle="Turn off to include members at any distance."
+            trailing={
+              <Toggle
+                value={distanceEnabled}
+                onValueChange={setDistanceEnabled}
+                accessibilityLabel="Limit maximum distance"
+              />
+            }
+          />
+          {distanceEnabled ? (
+            <View style={styles.card}>
+              <ThemedText style={[TextStyles.title, styles.centred]}>
                 {form.maxDistanceKm} km
               </ThemedText>
-              <ThemedText
-                style={styles.distanceHint}
-                themeColor="textSecondary"
-              >
-                radius from you
-              </ThemedText>
+              <Slider
+                style={styles.slider}
+                value={Math.min(form.maxDistanceKm ?? 50, MAX_DISTANCE_SLIDER)}
+                minimumValue={1}
+                maximumValue={MAX_DISTANCE_SLIDER}
+                step={5}
+                onValueChange={(value) => set("maxDistanceKm", value)}
+                minimumTrackTintColor={theme.brand}
+                maximumTrackTintColor={theme.borderStrong}
+                thumbTintColor={theme.brand}
+                accessibilityLabel="Maximum distance"
+              />
             </View>
-            <Slider
-              style={styles.slider}
-              value={Math.min(
-                form.maxDistanceKm ?? 50,
-                MAX_DISTANCE_SLIDER,
-              )}
-              minimumValue={1}
-              maximumValue={MAX_DISTANCE_SLIDER}
-              step={5}
-              onValueChange={(value) => set("maxDistanceKm", value)}
-              minimumTrackTintColor={ACCENTS.pink}
-              maximumTrackTintColor={theme.border}
-              thumbTintColor={ACCENTS.pink}
-              accessibilityLabel="Maximum distance"
-            />
-            <View style={styles.sliderEnds}>
-              <ThemedText style={styles.sliderEnd} themeColor="textSecondary">
-                1 km
-              </ThemedText>
-              <ThemedText style={styles.sliderEnd} themeColor="textSecondary">
-                500 km
-              </ThemedText>
-            </View>
-            <CardDivider />
-            <Pressable
-              onPress={() => void allowLocation()}
-              disabled={locating}
-              accessibilityRole="button"
-              accessibilityLabel={
+          ) : null}
+          {distanceEnabled ? (
+            <DatingRow
+              icon={
+                hasDiscoveryLocation === true ? "location" : "location-outline"
+              }
+              title={
                 hasDiscoveryLocation === true
-                  ? "Update approximate location"
-                  : "Allow approximate location"
+                  ? "Approximate location saved"
+                  : "Approximate location"
               }
-              style={({ pressed }) => [styles.locationRow, pressed && styles.pressed]}
-            >
-              <View
-                style={[
-                  styles.toggleIcon,
-                  {
-                    backgroundColor:
-                      hasDiscoveryLocation === true
-                        ? theme.success
-                        : theme.warning,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name={
+              subtitle="Required for distance matching"
+              trailing={
+                <PillButton
+                  label={hasDiscoveryLocation === true ? "Update" : "Allow"}
+                  accessibilityLabel={
                     hasDiscoveryLocation === true
-                      ? "location-sharp"
-                      : "location-outline"
+                      ? "Update approximate location"
+                      : "Allow approximate location"
                   }
-                  size={17}
-                  color={StaticColors.white}
+                  loading={locating}
+                  onPress={() => void allowLocation()}
                 />
-              </View>
-              <View style={styles.toggleCopy}>
-                <ThemedText style={styles.toggleLabel}>
-                  {hasDiscoveryLocation === true
-                    ? "Approximate location saved"
-                    : "Approximate location"}
-                </ThemedText>
-                <ThemedText
-                  style={styles.toggleDesc}
-                  themeColor="textSecondary"
-                >
-                  Required for distance matching
-                </ThemedText>
-              </View>
-              {locating ? (
-                <ActivityIndicator size="small" color={theme.brand} />
-              ) : (
-                <ThemedText
-                  style={[styles.locationAction, { color: theme.brand }]}
-                >
-                  {hasDiscoveryLocation === true ? "Update" : "Allow"}
-                </ThemedText>
-              )}
-            </Pressable>
-          </>
-        ) : null}
+              }
+            />
+          ) : null}
+        </RowCard>
+      </DatingGroup>
+
+      <PrefSection title="Family & children">
+        <ChoicePills
+          label="Already has children"
+          options={CHILDREN_PREFERENCES}
+          value={form.hasChildrenPreference}
+          onChange={(value) =>
+            set("hasChildrenPreference", value as "ANY" | "YES" | "NO")
+          }
+        />
+        <ChoicePills
+          label="Wants children"
+          options={WANTS_CHILDREN_PREFERENCES}
+          value={form.wantsChildrenPreference}
+          onChange={(value) =>
+            set(
+              "wantsChildrenPreference",
+              value as "ANY" | "YES" | "NO" | "UNSURE",
+            )
+          }
+        />
       </PrefSection>
 
-      <PrefSection
-        accent={ACCENTS.green}
-        icon="people-outline"
-        title="Family & children"
-        card={card}
-      >
-        <ThemedText style={styles.subLabel} themeColor="textSecondary">
-          Already has children
-        </ThemedText>
-        <View style={styles.chipRow}>
-          {CHILDREN_PREFERENCES.map((option) => (
-            <SheetChip
-              key={option.value}
-              accent={ACCENTS.green}
-              icon={CHILDREN_ICONS[option.value]}
-              label={option.label}
-              selected={form.hasChildrenPreference === option.value}
-              onPress={() =>
-                set(
-                  "hasChildrenPreference",
-                  option.value as "ANY" | "YES" | "NO",
-                )
-              }
-              accessibilityLabel={`Already has children: ${option.label}`}
-            />
-          ))}
-        </View>
-        <CardDivider />
-        <ThemedText style={styles.subLabel} themeColor="textSecondary">
-          Wants children
-        </ThemedText>
-        <View style={styles.chipRow}>
-          {WANTS_CHILDREN_PREFERENCES.map((option) => (
-            <SheetChip
-              key={option.value}
-              accent={ACCENTS.green}
-              label={option.label}
-              selected={form.wantsChildrenPreference === option.value}
-              onPress={() =>
-                set(
-                  "wantsChildrenPreference",
-                  option.value as "ANY" | "YES" | "NO" | "UNSURE",
-                )
-              }
-              accessibilityLabel={`Wants children: ${option.label}`}
-            />
-          ))}
-        </View>
-      </PrefSection>
-
-      <PrefSection
-        accent={ACCENTS.violet}
-        icon="book-outline"
-        title="Religion"
-        card={card}
-      >
+      <PrefSection title="Religion">
         <OptionSheetField
           title="Religion"
           options={references.religions}
@@ -734,16 +529,10 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
           values={form.religionIds}
           onChange={(ids) => set("religionIds", ids)}
           placeholder="All religions"
-          inputStyle={{ backgroundColor: canvas }}
         />
       </PrefSection>
 
-      <PrefSection
-        accent={ACCENTS.pink}
-        icon="language-outline"
-        title="Languages"
-        card={card}
-      >
+      <PrefSection title="Languages">
         <OptionSheetField
           title="Languages"
           options={languageOptions}
@@ -751,80 +540,87 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
           values={form.languageIds}
           onChange={(ids) => set("languageIds", ids)}
           placeholder="All languages"
-          inputStyle={{ backgroundColor: canvas }}
         />
       </PrefSection>
+
+      <PrivacyNote>
+        Your profile is private by default and only becomes discoverable when
+        you activate it.
+      </PrivacyNote>
     </>
   ) : null;
 
   return (
-    <ThemedView style={[styles.root, { backgroundColor: canvas }]}>
-      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
-        {header}
+    <View style={[styles.root, { backgroundColor: theme.surface }]}>
+      <SafeAreaView style={styles.root} edges={edges}>
+        {preview ? null : <WizardHeader step={4} total={5} onBack={goBack} />}
         <KeyboardAwareScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.activatingContent}
+          style={styles.root}
+          contentContainerStyle={styles.content}
         >
-            {!preview ? (
-              <StepQuestion
-                icon="options"
-                title="Who would you like to meet?"
-              />
-            ) : null}
-            {loading ? (
-              <ActivityIndicator style={styles.loader} color={theme.brand} />
-            ) : error && !references ? (
-              <ErrorState message={error} onRetry={() => void load()} />
-            ) : preview ? (
-              <View style={styles.allSetWrap}>
-                <View
-                  style={[
-                    styles.allSetMark,
-                    { backgroundColor: theme.success },
-                  ]}
-                >
-                  <Ionicons name="checkmark" size={56} color={StaticColors.white} />
-                </View>
-                <View style={styles.previewHeading}>
-                  <ThemedText style={styles.previewTitle}>
-                    All set up!
-                  </ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    Your dating profile is ready to go live.
-                  </ThemedText>
-                </View>
-                <PrimaryButton
-                  label="See how you will appear"
-                  variant="secondary"
-                  onPress={() => setPreviewOpen(true)}
-                />
-                <Sheet
-                  visible={previewOpen}
-                  title="How you will appear"
-                  onClose={() => setPreviewOpen(false)}
-                >
-                  <ProfileDetails
-                    profile={preview}
-                    references={references}
-                  />
-                </Sheet>
+          {preview ? null : (
+            <StepQuestion
+              icon="options-outline"
+              stage="Dating preferences"
+              title="Who would you like to meet?"
+            />
+          )}
+          {loading ? (
+            <ActivityIndicator style={styles.loader} color={theme.brand} />
+          ) : error && !references ? (
+            <DatingError message={error} onRetry={() => void load()} />
+          ) : preview ? (
+            <View style={styles.done}>
+              <View
+                style={[
+                  styles.doneMark,
+                  { backgroundColor: theme.successSubtle },
+                ]}
+              >
+                <Ionicons name="checkmark" size={48} color={theme.success} />
               </View>
-            ) : (
-              formContent
-            )}
-            {!loading && error ? (
-              <ThemedText type="small" style={styles.error}>
+              <ThemedText
+                style={[TextStyles.largeTitle, styles.centred]}
+                accessibilityRole="header"
+              >
+                All set up!
+              </ThemedText>
+              <ThemedText
+                style={[TextStyles.body, styles.centred]}
+                themeColor="textSecondary"
+              >
+                Your dating profile is ready to go live.
+              </ThemedText>
+              <PrimaryButton
+                label="See how you will appear"
+                variant="outline"
+                onPress={() => setPreviewOpen(true)}
+              />
+              <Sheet
+                visible={previewOpen}
+                title="How you will appear"
+                onClose={() => setPreviewOpen(false)}
+              >
+                <ProfileDetails profile={preview} references={references} />
+              </Sheet>
+            </View>
+          ) : (
+            formContent
+          )}
+        </KeyboardAwareScrollView>
+        {!loading && references ? (
+          <View style={styles.footer}>
+            {error ? (
+              <ThemedText
+                style={[TextStyles.caption, styles.centred]}
+                themeColor="danger"
+                accessibilityRole="alert"
+              >
                 {error}
               </ThemedText>
             ) : null}
-            {!preview ? (
-              <ThemedText type="small" themeColor="textSecondary">
-                Your profile is private by default and only becomes discoverable
-                when you activate it.
-              </ThemedText>
-            ) : null}
             {preview ? (
-              <View style={styles.footer}>
+              <>
                 <PrimaryButton
                   label="Activate my profile"
                   onPress={() => void activate()}
@@ -837,168 +633,47 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
                   onPress={() => setPreview(null)}
                   disabled={activatingProfile}
                 />
-              </View>
-            ) : !loading && references ? (
-              <View style={styles.footer}>
-                <Pressable
-                  onPress={() => void save()}
-                  disabled={saving}
-                  accessibilityRole="button"
-                  accessibilityLabel="Save and preview profile"
-                  style={({ pressed }) => [
-                    styles.footerSave,
-                    { backgroundColor: theme.brand, shadowColor: theme.brand },
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  {saving ? (
-                    <ActivityIndicator size="small" color={theme.background} />
-                  ) : (
-                    <>
-                      <Ionicons name="checkmark" size={18} color={theme.background} />
-                      <ThemedText style={[styles.footerSaveLabel, { color: theme.background }]}>
-                        Save and preview profile
-                      </ThemedText>
-                    </>
-                  )}
-                </Pressable>
-              </View>
-            ) : null}
-        </KeyboardAwareScrollView>
+              </>
+            ) : (
+              <PrimaryButton
+                label="Save and preview profile"
+                onPress={() => void save()}
+                loading={saving}
+              />
+            )}
+          </View>
+        ) : null}
       </SafeAreaView>
-    </ThemedView>
+    </View>
   );
 }
 
-const createStyles = (theme: ThemeTokens) => StyleSheet.create({
+const styles = StyleSheet.create({
   root: { flex: 1 },
-  scroll: { flex: 1 },
-  activatingContent: {
-    paddingHorizontal: Spacing.three - Spacing.one,
-    paddingTop: Spacing.four,
-    paddingBottom: Spacing.seven,
+  content: {
+    paddingHorizontal: Spacing.four,
+    paddingTop: 12,
+    paddingBottom: Spacing.five,
     gap: Spacing.four,
     flexGrow: 1,
   },
   loader: { marginTop: Spacing.six },
-  section: { gap: Spacing.two },
-  sectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.half,
-  },
-  sectionBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: 8,
-    alignItems: "center",
+  card: { padding: Spacing.three, gap: Spacing.three },
+  centred: { textAlign: "center" },
+  choice: { gap: Spacing.two },
+  pills: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
+  pill: {
+    minHeight: 40,
     justifyContent: "center",
-  },
-  sectionLabel: {
-    fontSize: 13,
-    fontWeight: "600",
-    letterSpacing: 0.4,
-    textTransform: "uppercase",
-  },
-  sectionCard: {
-    borderWidth: 1,
-    borderRadius: BorderRadius.lg,
-    padding: Spacing.three,
-    gap: Spacing.three - 2,
-  },
-  cardHint: { fontSize: 13, lineHeight: 18 },
-  cardDivider: {
-    height: StyleSheet.hairlineWidth,
-    marginVertical: Spacing.half,
-  },
-  toggleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two + 2,
-  },
-  toggleIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: BorderRadius.md,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  toggleCopy: { flex: 1, gap: 2 },
-  toggleLabel: { fontSize: 15, fontWeight: "600" },
-  toggleDesc: { fontSize: 13, lineHeight: 17 },
-  chipRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: Spacing.two,
-  },
-  chip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.one + 2,
-    paddingVertical: Spacing.two,
-    paddingHorizontal: 14,
+    paddingHorizontal: Spacing.three,
     borderRadius: BorderRadius.full,
     borderWidth: 1,
   },
-  chipLabel: { fontSize: 13, fontWeight: "600" },
-  subLabel: { fontSize: 13, fontWeight: "600" },
-  ageReadout: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: Spacing.four,
-  },
-  ageValue: { alignItems: "center", minWidth: 64 },
-  ageNumber: { fontSize: 34, fontWeight: "800", lineHeight: 38 },
-  ageUnit: {
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 1,
-    textTransform: "uppercase",
-  },
-  ageDivider: { width: 1, height: 40 },
-  sliderColumns: {
-    flexDirection: "row",
-    gap: Spacing.three,
-  },
+  sliderColumns: { flexDirection: "row", gap: Spacing.three },
   sliderColumn: { flex: 1, gap: Spacing.half },
-  sliderCaption: {
-    fontSize: 12,
-    fontWeight: "600",
-    textAlign: "center",
-  },
   slider: { height: 36 },
-  sliderEnds: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginTop: -Spacing.two,
-  },
-  sliderEnd: { fontSize: 11, fontWeight: "600" },
-  distanceBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: Spacing.two,
-    borderRadius: BorderRadius.lg,
-    paddingVertical: Spacing.three - 2,
-  },
-  distanceValue: { fontSize: 22, fontWeight: "800" },
-  distanceHint: { fontSize: 12 },
-  locationRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two + 2,
-  },
-  locationAction: { fontSize: 14, fontWeight: "700" },
-  previewHeading: { gap: Spacing.two, alignItems: "center" },
-  previewTitle: { fontSize: 22, fontWeight: "800", textAlign: "center" },
-  allSetWrap: {
-    flexGrow: 1,
-    justifyContent: "center",
-    gap: Spacing.four,
-  },
-  allSetMark: {
+  done: { flexGrow: 1, justifyContent: "center", gap: Spacing.three },
+  doneMark: {
     width: 96,
     height: 96,
     borderRadius: 48,
@@ -1006,20 +681,10 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  error: { textAlign: "center" },
-  footer: { gap: Spacing.three - 2, paddingTop: Spacing.two },
-  footerSave: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
+  footer: {
     gap: Spacing.two,
-    borderRadius: BorderRadius.full,
+    paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.three,
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 8,
   },
-  footerSaveLabel: { fontSize: 15, fontWeight: "600" },
   pressed: { opacity: 0.75 },
 });

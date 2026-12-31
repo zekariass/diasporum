@@ -177,20 +177,71 @@ Shared posts, events and invites open in the Diasporum app when it’s installed
 
 ## Messages and notifications
 
-Private messages live in **Inbox**. Everything else that happens to you (follows, replies, reactions, tickets) arrives in notifications, and as a push on your phone if you allow it.
+Private messages and group chats live in **Inbox**. Everything else that happens to you (follows, replies, reactions, tickets) arrives in notifications, and as a push on your phone if you allow it.
 
 ### Send and receive messages
 
-1. Open **Inbox** and tap **+** (**New message**), then pick a person. Or tap **Message** on their profile.
+1. Open **Inbox**, tap **+** and choose **New message**, then pick a person. Or tap **Message** on their profile.
 2. Type your message. You can attach a **Photo** or a **Document**.
 
 You see when the other person is typing and whether they’re online.
 
-To find a chat, use **Search conversations**, or filter by **All**, **Unread**, **Social** or **Marketplace** (shop chats). Verified businesses show a badge.
+To find a chat, use **Search conversations**, or filter by **All**, **Unread**, **Groups**, **Social** or **Marketplace** (shop chats). Verified businesses show a badge.
 
 ### Message requests
 
 A message from someone you haven’t talked to arrives as a request. Tap **Accept** to reply, or **Decline**. Who can message you at all is set in Settings → Privacy & safety (see Settings, privacy and safety).
+
+Group invites arrive in the same **Requests** list (see Group chats).
+
+### Group chats
+
+A group is a private chat for up to 50 people. Only its members can see it.
+
+**Start a group**
+
+1. In **Inbox**, tap **+** and choose **New group**.
+2. Pick people. People you follow, your followers and people you’ve messaged appear, and each one shows what will happen:
+   - **Follows you · joins straight away**: they join as soon as you create the group;
+   - **Gets an invite**: they get an invite they can accept or decline;
+   - **Doesn’t take messages from you**: you can’t add them.
+3. Tap **Next**. Give the group a name (up to 60 characters) and, if you like, a description.
+4. Choose the settings. **Members can add people** lets everyone add people under the same rules. **Only admins can send** makes it an announcement group.
+5. Tap **Create group**. You are its first admin.
+
+**In the chat**
+
+- Type **@** to mention someone.
+- Press and hold a message to **Reply** to it or **Report** it. You can **Delete** your own messages; admins can delete anyone’s.
+- Under your latest message, **Seen by** shows who has read it. Tap it to see who hasn’t yet.
+- You see who is typing.
+- People who join later see only the messages sent after they joined.
+
+**Group info**
+
+Tap the group name at the top of the chat.
+
+- **Notifications**: **All messages** sends a push for every message. **Mentions and replies** sends one only when someone @mentions you or replies to you. **Off** sends none; the group still shows unread messages in Inbox, but they don’t add to your unread count.
+- Tap a member to **Message** them or **View profile**.
+- Admins can **Edit** the name and settings, and tap a member to **Make admin**, **Remove as admin** or **Remove from group**.
+- **Add people** is there for admins, and for everyone when **Members can add people** is on.
+- Admins, and whoever sent an invite, can **Cancel invite** for someone who hasn’t joined yet.
+- **Leave group** to stop getting its messages. Someone has to add you again for you to come back. If the last admin leaves, the member who has been there longest becomes admin.
+- **Report group** sends it to the moderators.
+
+**Invites**
+
+An invite arrives in **Inbox → Requests** and as a notification. Open it to see who invited you and who else is in the group, then:
+
+- **Join group** to start chatting;
+- **Decline**; the person who invited you isn’t told, and no one can invite you to that group again for 30 days;
+- **Report and decline** to send the group to the moderators; you won’t get invites from that person again.
+
+Who can add you without asking is set in Settings → Privacy & safety.
+
+**Limits**
+
+Each person can start 10 groups a day, send 50 invites a day and be in up to 200 groups.
 
 ### Notifications
 
@@ -203,6 +254,7 @@ You get notifications for:
 
 - new followers, replies, comments and reactions;
 - messages and message requests;
+- group invites, being added to a group, and group messages and mentions (as set in each group’s Notifications);
 - moderation decisions about your content;
 - subscription renewal reminders;
 - ticket purchases (they open your tickets) and event payouts (they open your sales).
@@ -395,11 +447,11 @@ Dating is a separate, opt-in space for members aged 18 or over. Your dating prof
 
 ### Use the deck
 
-Each card shows one person. Use the buttons at the bottom:
+Each card shows one person. Swipe the card or use the buttons at the bottom:
 
-- **Like**: shows interest; you confirm before it is sent.
-- **Not interested**: hides the person.
-- **Not for now**: skips them for now. Swiping the card up does the same. There is no left or right swipe.
+- **Like** (swipe right): shows interest. If it uses credits or an allowance, you confirm before it is sent.
+- **Not interested** (swipe left): passes on the person and hides them.
+- **Not for now** (swipe up): skips them for now. This is not a pass; they come back after everyone you have not seen yet.
 
 Tap **Show skipped profiles** to bring back people you skipped, or **Show everyone** to widen past your preferences. The card menu has **Block** and **Report**.
 
@@ -443,13 +495,14 @@ Open either from **+ Create → Promote** or **Settings → Advertising**. The f
 1. On your own post, tap **···** → **Boost**.
 2. Choose how to boost:
    - **Use your free boost**, included in Premium: about 2,000 views over 3 days, once a month by default.
-   - **Set your own budget**: choose an amount and **3 days**, **1 week** or **2 weeks**. This is switched off in the app for now.
+   - **Buy more views**: choose a pack of views. You pay through the App Store or Google Play.
+   - **Set your own budget**, in Ethiopia: choose an amount and **3 days**, **1 week** or **2 weeks**. You pay with ArifPay or a manual transfer.
 3. Choose who sees it: the community you posted in, everyone from your origin country, or everyone in your country of residence. The wider choices show only when they reach more than one community.
 4. Tap **Boost post**.
 
 While a boost to a wider audience runs, people outside the community can open the post and comment on it.
 
-Every boost is reviewed, usually within a few hours. A free boost then starts by itself; a paid one, where those are switched on, starts once you pay with **Add funds** in Ads Manager. A post can have one boost at a time. If a free boost is rejected or never shown, you get it back.
+Every boost is reviewed, usually within a few hours. A free boost then starts by itself; a paid one starts once it is approved and you pay for it with **Add funds** in Ads Manager. A post can have one boost at a time. If a free boost is rejected or never shown, you get it back.
 
 ### Ads Manager
 
@@ -474,7 +527,7 @@ On a campaign you can **Pause**, **Resume**, **Edit**, **Add ad**, **Withdraw fr
 
 ### Paying for ads
 
-The **Billing** page shows your deposits and spend. Paying inside the app is switched off for now, so the Diasporum team sends you payment details once a campaign is approved. Where it is switched on, tap **Add funds** on the campaign; a bank transfer counts once an admin has verified your proof of payment. Campaigns spend from that balance. On a business plan with included ad views, those pay first.
+The **Billing** page shows your deposits and spend. Once a campaign is approved, tap **Add funds** on it. In most countries you buy a pack of views through the App Store or Google Play. In Ethiopia you choose an amount and pay with ArifPay or a manual transfer (see Ways to pay). Campaigns spend from that balance. Campaigns with a fixed daily price or a price per click can’t be paid through the app stores; the Diasporum team helps with those. On a business plan with included ad views, those pay first.
 
 ### What members see
 
@@ -517,12 +570,12 @@ If you see **Subscriptions aren’t available in your country yet.**, plans have
 
 | Method | How it works |
 | --- | --- |
-| App Store / Google Play | Pay with your store account. Renews automatically; cancel in your store settings. |
-| ArifPay | Opens a secure checkout page; you return to the app when done. |
-| Bank transfer | Pay by transfer, upload proof and tap **Submit for verification**. It shows **Pending verification** until an admin approves it. |
+| App Store / Google Play | Everywhere outside Ethiopia. Pay with your store account. Renews automatically; cancel in your store settings. |
+| ArifPay | In Ethiopia. Opens a secure checkout page; you return to the app when done. |
+| Manual transfer | In Ethiopia. Send the exact amount to one of the accounts shown, choose the account you used, enter the reference from your receipt and tap **Check my transfer**. It is checked with your bank straight away. If the receipt can’t be found yet, the app keeps looking and confirms it later. Anything unclear is checked by the Diasporum team. |
 | Prepaid term | Pay for a fixed term. Tap **Renew for another term** before it ends. |
 
-Which methods you see depends on your country and device.
+Which methods you see depends on your country and device. Members in Ethiopia may also be asked to pay through the App Store or Google Play.
 
 ### Manage your subscription
 
@@ -555,6 +608,7 @@ Choose **System**, **Light** or **Dark**.
 | Allow followers | Let people follow you |
 | Message requests | Let people you don’t know send a request first |
 | Direct messages | Who can message you: **Everyone**, **My communities**, **Mutual follows**, **People I’ve dealt with** or **Nobody** |
+| Group adds | **People I follow can add me to groups without asking**. On by default. Turn it off and everyone sends an invite instead |
 | Show Premium badge | Premium members only. Show or hide the diamond next to your name |
 | Personalised ads | Off by default. Turn on to let ads use your interests. |
 
@@ -630,7 +684,19 @@ Open **Plans and billing**. Changes apply right away, without a new app version,
 - **Prices**: add a monthly and a yearly price per country, or one for all other countries. For phones, enter the store product ID and set the same amount in App Store Connect and Google Play, because the store charges its own price. A warning shows when yearly is no cheaper than twelve months. To change a price, add the new one and retire the old one; people already paying keep the old price.
 - **Businesses → Who has what**: search a business, choose its plan and, if you like, its last day. Use this once a business has paid you.
 
-Members can pay for boosts and ads with their own money only when **Create ad campaign** (under **Reach**) is included in their plan, and only in app versions where paying for ads is switched on (see `EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS`). Switch it on for the **Free** plan too if everyone should be able to pay for boosts.
+Members can pay for boosts and ads with their own money only when **Create ad campaign** (under **Reach**) is included in their plan. Switch it on for the **Free** plan too if everyone should be able to pay for boosts.
+
+**Payment methods** (button at the top of **Plans and billing**) sets how members pay for Premium, ads and boosts:
+
+- Everywhere, members pay through the App Store or Google Play, unless their country has its own methods. Today that is Ethiopia, with ArifPay and manual transfer.
+- **Where these methods replace the app store**: tick iPhone and iPad, Android, or both. Ticked, members there see only ArifPay and manual transfer; unticked, only the app store. The change works right away, without a new app version.
+- **Before you leave a platform ticked**: Apple and Google ask apps to sell Premium and boosts through their own stores, and can turn down an app that offers other methods. Untick the platform if a review is refused for this.
+- **Methods**: switch ArifPay or manual transfer on or off. **Ready** means members are really offered it.
+- **Accounts for manual transfer**: the accounts members pay into. Write the holder’s name exactly as the bank prints it on receipts. Use each bank once.
+
+Manual transfers are checked with veritas.et. A transfer is confirmed by itself only when the reference, amount, receiving account, name and date all match and the receipt was never used before. Everything else waits in **Payment proofs**, with what the check found. If a member sends a link that doesn’t show the bank’s reference, reject it and ask for the reference on the receipt (for CBE, the FT number); otherwise the same transfer could be used twice.
+
+**Boost packs** are on the **Ad pricing** page. Each pack is a number of views over some days, sold as one product in the App Store and Google Play. Create the product (consumable) in both stores with the same ID and set the price there. Until there is a pack, boosts can’t be bought through the stores. If you change a pack or switch it off, members who already chose it still pay for what they agreed; a pack with unpaid boosts can’t be deleted. If a store refunds a pack, its budget is taken back and the boost stops. For Ethiopia, also add a price per 1,000 views in birr (ETB) on the same page.
 
 ### Admin tasks with no screen yet
 
@@ -653,6 +719,7 @@ Diasporum is three apps in one repository: a Spring Boot server (`diasporum-back
 3. **Website.** In `diasporum-web`, copy `.env.example` to `.env.local` and run `npm run dev` (port 3000).
 4. **Mobile app.** In `diasporum-mobile`, copy `.env.example` to `.env`, set `EXPO_PUBLIC_APP_ENV=development` and `EXPO_PUBLIC_API_BASE_URL`, then run `npx expo start`. Use `http://10.0.2.2:8080` on the Android emulator, `http://localhost:8080` on the iOS simulator, and your computer’s network address on a real phone.
 5. **Sample data (optional).** Load `seed_reference_data.sql`, `seed_communities.sql` and `seed_categories.sql` with `psql`. The `local` profile also adds a demo shop with about 12 products.
+6. **Live updates (optional).** Set `CENTRIFUGO_ENABLED=true`, `CENTRIFUGO_API_KEY` and `CENTRIFUGO_TOKEN_HMAC_SECRET` in `diasporum-backend/.env`, then run `docker compose --env-file diasporum-backend/.env --profile realtime up -d centrifugo` and restart the server. On the Android emulator set `CENTRIFUGO_CLIENT_URL=ws://10.0.2.2:8000/connection/websocket`. Without it, chat and badges still work and refresh when you open a screen. Details: `centrifugo/README.md`.
 
 The `local` profile allows shortcuts: temporary sign-in keys, emails written to the log, automatic approval and funding of ads, and automatic approval of shop items. The server refuses to start with any of these outside `local`.
 
@@ -680,7 +747,8 @@ Secrets are marked. Durations use ISO format, for example `PT15M` (15 minutes) o
 | `DIASPORUM_RATE_LIMIT_ENABLED` |  | true | Limits requests per person and address |
 | `DIASPORUM_ACCOUNT_DELETION_GRACE_PERIOD` |  | 30 days | Time before a deleted account is erased; signing in cancels it |
 | `R2_ENABLED`, `CLOUDFLARE_R2_*` | Secret access key | off | Photo and video storage on Cloudflare R2; uploads up to 25 MB |
-| `ABLY_ENABLED`, `ABLY_API_KEY` | API key | off | Live updates for chat, typing and presence |
+| `CENTRIFUGO_ENABLED`, `CENTRIFUGO_API_KEY`, `CENTRIFUGO_TOKEN_HMAC_SECRET` | API key, token secret | off | Live updates for chat, typing, presence, matches and badges, through your own Centrifugo server. Both values must equal Centrifugo’s; make each with `openssl rand -hex 32`. |
+| `CENTRIFUGO_API_URL`, `CENTRIFUGO_CLIENT_URL`, `CENTRIFUGO_TOKEN_TTL` |  | `http://localhost:8000`, `ws://localhost:8000/connection/websocket`, 1 hour | Where the server reaches Centrifugo, the websocket address handed to the apps (`wss://…` in production), and how long a live-updates sign-in lasts |
 | `DIASPORUM_MSG_*` |  | 30 new chats an hour, 60 messages a minute | Messaging limits |
 | `DIASPORUM_PUSH_ENABLED`, `EXPO_ACCESS_TOKEN` | Access token | off | Sends push notifications through Expo |
 | `DIASPORUM_TRANSLATION_PROVIDER`, `OPENAI_API_KEY` or `GOOGLE_TRANSLATE_API_KEY` | Keys | `openai` | Post translation: `openai`, `google`, or empty to turn it off |
@@ -692,7 +760,9 @@ Secrets are marked. Durations use ISO format, for example `PT15M` (15 minutes) o
 | `DIASPORUM_SHOP_PAYMENT_RETURN_URL`, `_CANCEL_URL` |  | none | Required before buyers can place orders |
 | `DIASPORUM_SHOP_MODERATION_MODE` |  | MANUAL | New sellers, shops and products wait for review |
 | `DIASPORUM_ARIFPAY_*` | API key | none | ArifPay checkout in Ethiopia (ETB), for subscriptions, the shop and tickets |
-| `DIASPORUM_REVENUECAT_API_KEY`, `_WEBHOOK_AUTH` | Yes | none | In-app subscription purchases |
+| `DIASPORUM_VERITAS_API_KEY`, `DIASPORUM_VERITAS_BASE_URL` | API key | none, the address in the veritas.et docs | Checks manual transfers automatically. Without the key, each one waits for an admin. |
+| `DIASPORUM_REVENUECAT_API_KEY`, `_WEBHOOK_AUTH` | Yes | none | Premium and boost packs bought through the App Store and Google Play. The second is any long random text that you also enter as the webhook’s Authorization header in RevenueCat; without it, store refunds of boosts are ignored |
+| `DIASPORUM_REVENUECAT_SANDBOX_PURCHASES` |  | false | Lets free test purchases pay for boosts. Set it to true on test servers and while Apple or Google reviews the app, then back to false |
 | `DIASPORUM_ADS_MODERATION_MODE`, `DIASPORUM_ADS_FUNDING_MODE` |  | MANUAL, MANUAL | Ads wait for admin review and a recorded deposit |
 
 The Google ads switch is not a setting: it is the `ADS_NETWORK_FILL` flag, changed in the admin console.
@@ -718,9 +788,7 @@ Everything starting `EXPO_PUBLIC_` is built into the app and visible to anyone, 
 | `EXPO_PUBLIC_APP_ENV`, `EXPO_PUBLIC_API_BASE_URL` | App start (required) | Environment and server address |
 | `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID`, `_IOS_CLIENT_ID`, `_WEB_CLIENT_ID`, `EXPO_PUBLIC_APPLE_CLIENT_ID` | App start | Google and Apple sign-in |
 | `EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY` | App start | Paying for tickets by card |
-| `EXPO_PUBLIC_REVENUECAT_APPLE_API_KEY`, `_GOOGLE_API_KEY` | App start | In-app subscriptions |
-| `EXPO_PUBLIC_EXTERNAL_SUBSCRIPTION_CHECKOUT_PLATFORMS` | App start | Where ArifPay subscription checkout is offered; store rules may require `android` or empty |
-| `EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS` | App start | Where members can pay for ads and boosts in the app (`android,ios`). Empty = off, as Apple and Google require their own billing |
+| `EXPO_PUBLIC_REVENUECAT_APPLE_API_KEY`, `_GOOGLE_API_KEY` | App start | Premium and boost packs through the App Store and Google Play |
 | `EXPO_PUBLIC_SITE_URL` | App and build | Share links, and the website the app opens links from |
 | `EXPO_PUBLIC_SENTRY_DSN` | App start | Crash reports |
 | `EXPO_PUBLIC_EAS_PROJECT_ID` | Build | Project for push tokens (usually written by `eas init`) |
@@ -741,15 +809,15 @@ Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clip
    3. Set up the GDPR consent and iOS tracking messages in AdMob’s Privacy & messaging.
    4. Set `ADMOB_PUBLISHER_ID` on the website.
    5. Turn the switch on in the admin console.
-5. **Payments.** Tickets: Stripe keys on the server and the publishable key in the app. Shop: Stripe or ArifPay, plus payment routes in the admin console (checkout offers nothing until a route exists). The step-by-step guide is `diasporum-backend/docs/shop-payments/deployment-and-migration.md`. Subscriptions: RevenueCat on both sides.
-6. **Email, storage, live chat and translation.** Set the mail provider, R2, Ably and the translation provider.
+5. **Payments.** Tickets: Stripe keys on the server and the publishable key in the app. Shop: Stripe or ArifPay, plus payment routes in the admin console (checkout offers nothing until a route exists). The step-by-step guide is `diasporum-backend/docs/shop-payments/deployment-and-migration.md`. Premium and boosts: RevenueCat on both sides, with a product in each store for every Premium price and boost pack, and the RevenueCat webhook pointing at the server. Ethiopia: the ArifPay key, a veritas.et key, and the receiving accounts under **Plans and billing → Payment methods**.
+6. **Email, storage, live chat and translation.** Set the mail provider, R2 and the translation provider, and run Centrifugo for live chat: TLS in front of it, the same API key and token secret as the server, and its API kept off the internet (see `centrifugo/README.md`).
 
 ### Release the mobile app
 
 - The `ios` and `android` folders are generated; change the apps only through `app.json`, `app.config.ts` and plugins.
 - Expo Go does not run push notifications, Google ads, in-app purchases, Google sign-in or Sentry. Use a development build (`npx expo run:android` or `run:ios`) or an EAS build (`npx eas-cli@latest build`).
 - Changing the AdMob app ids, `EXPO_PUBLIC_SITE_URL` or the Sentry build settings needs a new build.
-- Store checklist: subscriptions sold through in-app purchase; “contains ads” and privacy labels filled in; the website listed as the developer site so `app-ads.txt` is found.
+- Store checklist: Premium and boosts sold through in-app purchase (see **Payment methods** for Ethiopia); “contains ads” and privacy labels filled in; the website listed as the developer site so `app-ads.txt` is found.
 
 ### Known gaps
 
@@ -779,7 +847,8 @@ Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clip
 | No push notifications | Push needs a development or store build (not Expo Go) and push turned on on the server. |
 | Paid tickets don’t appear | Stripe is not configured on the server. |
 | Shop checkout shows no payment method | No payment routes are set for that country. |
-| Ads never go live | In MANUAL funding mode the campaign needs funds: the advertiser pays with **Add funds** (off unless `EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS` is set), or an admin verifies the transfer under **Plans and billing → Payment proofs** or records a deposit through the admin API. |
+| Members can’t pay for Premium or boosts | Open **Plans and billing → Payment methods**: it says what is missing. Outside Ethiopia it is RevenueCat, the store products or, for boosts, a boost pack. |
+| Ads never go live | In MANUAL funding mode the campaign needs funds: the advertiser pays with **Add funds**, or an admin verifies the transfer under **Plans and billing → Payment proofs** or records a deposit through the admin API. |
 | Google ads don’t show | The switch is off, the viewer is a subscriber, the AdMob unit id is missing, or Google had no ad to fill. |
 | Links open the website, not the app | Set APPLE\_TEAM\_ID and the Android signing fingerprints on the web server, then make a new app build. |
 | Everyone is signed out after a server restart | The local profile uses temporary signing keys. Set fixed keys outside local. |

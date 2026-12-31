@@ -2,11 +2,13 @@ package com.diasporum.backend.billing.internal.api.rest;
 
 import com.diasporum.backend.billing.internal.application.BillingPaymentConfirmationService;
 import com.diasporum.backend.billing.internal.application.BillingStripeWebhookService;
+import com.diasporum.backend.billing.internal.application.StoreEventService;
 import com.diasporum.backend.billing.internal.infrastructure.integration.RevenueCatProperties;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.HtmlUtils;
 
 /**
@@ -31,12 +34,15 @@ public class BillingProviderCallbackController {
     private final BillingPaymentConfirmationService confirmations;
     private final RevenueCatProperties revenueCatProperties;
     private final BillingStripeWebhookService stripeWebhooks;
+    private final StoreEventService storeEvents;
     private final String appReturnUrl;
 
     public BillingProviderCallbackController(BillingPaymentConfirmationService confirmations,
+            StoreEventService storeEvents,
             RevenueCatProperties revenueCatProperties, BillingStripeWebhookService stripeWebhooks,
             @Value("${diasporum.billing.app-return-url:diasporummobile://billing}") String appReturnUrl) {
         this.confirmations = confirmations;
+        this.storeEvents = storeEvents;
         this.revenueCatProperties = revenueCatProperties;
         this.stripeWebhooks = stripeWebhooks;
         this.appReturnUrl = appReturnUrl;
@@ -66,7 +72,10 @@ public class BillingProviderCallbackController {
         if (!revenueCatProperties.webhookAuthorizationMatches(authorization)) {
             return Map.of("received", false, "error", "unauthorized");
         }
-        confirmations.onProviderCallback("REVENUECAT", body == null ? Map.of() : body);
+        if (!storeEvents.handle(body == null ? Map.of() : body)) {
+            // Anything but a 200 makes RevenueCat send the event again.
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "STORE_EVENT_NOT_PROCESSED");
+        }
         return Map.of("received", true);
     }
 

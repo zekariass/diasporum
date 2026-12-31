@@ -12,6 +12,11 @@ export interface ContactPrivacy {
   allowMessageRequests: boolean;
   dmPermission: DmPermission;
   showPremiumBadge?: boolean;
+  /**
+   * People I follow can add me to group chats without an invite. Absent on
+   * servers without group chats: treat as on (the server default).
+   */
+  allowGroupAddByFollowing?: boolean;
 }
 
 export const DM_PERMISSIONS: readonly { id: DmPermission; label: string; sublabel?: string }[] = [

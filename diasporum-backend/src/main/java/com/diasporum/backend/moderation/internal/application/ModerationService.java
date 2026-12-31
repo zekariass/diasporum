@@ -22,7 +22,7 @@ public class ModerationService implements ModerationApi {
             "FEED_COMMENT", "CHAT_MESSAGE", "DIRECT_MESSAGE", "VOICE_ROOM",
             "VOICE_ROOM_MESSAGE", "BUSINESS", "BUSINESS_REVIEW", "EVENT", "JOB",
             "MATCHMAKING_PROFILE", "MATCHMAKING_MATCH", "SHOP", "PRODUCT", "PRODUCT_REVIEW",
-            "SHOP_REVIEW");
+            "SHOP_REVIEW", "CHAT_ROOM");
 
     private final JdbcTemplate jdbc;
 
@@ -38,6 +38,15 @@ public class ModerationService implements ModerationApi {
                         + " AND (?::uuid IS NULL OR community_id IS NULL OR community_id=?)"
                         + " AND starts_at<=now() AND (ends_at IS NULL OR ends_at>now()))",
                 Boolean.class, userId, scope, communityId, communityId));
+    }
+
+    @Override
+    public boolean hasOpenReport(UUID reporterUserId, String targetType, UUID targetId) {
+        Integer open = jdbc.queryForObject("SELECT count(*) FROM reports"
+                        + " WHERE reporter_id=? AND target_type::text=?"
+                        + " AND target_id=? AND status='OPEN'", Integer.class,
+                reporterUserId, targetType, targetId);
+        return open != null && open > 0;
     }
 
     @Override
