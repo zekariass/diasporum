@@ -48,7 +48,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class SellerOrderService {
-    private static final Set<String> FILTERS = Set.of("ALL", "PLACED", "ACCEPTED", "PROCESSING",
+    private static final Set<String> FILTERS = Set.of("ALL", "TO_SEND", "PLACED", "ACCEPTED", "PROCESSING",
             "PARTIALLY_DISPATCHED", "DISPATCHED", "DELIVERED", "CANCEL_REQUESTED", "CANCELLED",
             "RETURN_REQUESTED", "PARTIALLY_RETURNED", "RETURNED", "PARTIALLY_REFUNDED", "REFUNDED");
 
@@ -117,7 +117,8 @@ public class SellerOrderService {
 
     // ------------------------------------------------------------------ list / detail
 
-    public Page<SellerOrderSummary> list(UUID actor, UUID shopId, String filter, String cursor, Integer size) {
+    public Page<SellerOrderSummary> list(UUID actor, UUID shopId, String filter, String q, String cursor,
+            Integer size) {
         policy.requireShop(actor, shopId, ORDERS);
         String f = filter == null ? "ALL" : filter.toUpperCase();
         if (!FILTERS.contains(f)) {
@@ -134,9 +135,18 @@ public class SellerOrderService {
             // Refunds no longer overwrite the fulfilment status: these filters read the refund state.
             sql.append(" AND so.refund_status=?");
             args.add(f);
+        } else if ("TO_SEND".equals(f)) {
+            sql.append(" AND so.status IN ('ACCEPTED','PROCESSING','PARTIALLY_DISPATCHED')");
         } else if (!"ALL".equals(f)) {
             sql.append(" AND so.status=?");
             args.add(f);
+        }
+        if (trim(q) != null) {
+            sql.append(" AND (so.seller_order_number ILIKE ? OR EXISTS(SELECT 1 FROM order_items i WHERE i.seller_order_id=so.id "
+                    + "AND i.product_name_snapshot ILIKE ?) OR EXISTS(SELECT 1 FROM order_addresses a WHERE "
+                    + "a.seller_order_id=so.id AND a.recipient_name ILIKE ?))");
+            String like = "%" + q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            args.addAll(List.of(like, like, like));
         }
         String[] c = ShopSupport.decodeCursor(cursor, "CREATED");
         if (c != null) {

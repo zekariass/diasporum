@@ -2665,7 +2665,7 @@ class ShopPaymentLifecycleIntegrationTest {
         assertFalse(view.canCancelUnshipped());
         assertEquals("NONE", view.refundStatus());
         assertNotNull(sellerOrders.detail(sellerUser, shopId, so).shipBy());
-        assertNotNull(sellerOrders.list(sellerUser, shopId, null, null, null).items().getFirst().shipBy());
+        assertNotNull(sellerOrders.list(sellerUser, shopId, null, null, null, null).items().getFirst().shipBy());
         // Before the deadline the buyer cannot cancel a paid order.
         assertEquals("SELLER_ORDER_NOT_CANCELLABLE", assertThrows(ResponseStatusException.class,
                 () -> fulfilment.buyerCancelUndispatched(buyerUser, so)).getReason());
@@ -2899,7 +2899,7 @@ class ShopPaymentLifecycleIntegrationTest {
                 String.class, so));
         assertEquals("PARTIALLY_REFUNDED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class,
                 orderId));
-        var summary = sellerOrders.list(sellerUser, shopId, "PARTIALLY_REFUNDED", null, null).items();
+        var summary = sellerOrders.list(sellerUser, shopId, "PARTIALLY_REFUNDED", null, null, null).items();
         assertEquals(1, summary.size());
         assertEquals("ACCEPTED", summary.getFirst().status());
         assertEquals("PARTIALLY_REFUNDED", summary.getFirst().refundStatus());
@@ -2922,8 +2922,8 @@ class ShopPaymentLifecycleIntegrationTest {
         assertEquals("CANCELLED", soStatus(so));
         assertEquals("SELLER_ORDER_NOT_SHIPPABLE", assertThrows(ResponseStatusException.class,
                 () -> externalShipment(so, 1, "TRK-R")).getReason());
-        assertEquals(0, sellerOrders.list(sellerUser, shopId, "PLACED", null, null).items().size());
-        assertEquals(1, sellerOrders.list(sellerUser, shopId, "REFUNDED", null, null).items().size());
+        assertEquals(0, sellerOrders.list(sellerUser, shopId, "PLACED", null, null, null).items().size());
+        assertEquals(1, sellerOrders.list(sellerUser, shopId, "REFUNDED", null, null, null).items().size());
     }
 
     @Test
