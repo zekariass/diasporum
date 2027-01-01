@@ -1,0 +1,139 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useSearchParams, useSelectedLayoutSegment } from "next/navigation";
+import { initials } from "@/lib/business/format";
+import { accountPath } from "@/lib/business/paths";
+
+/* The parts of the dashboard's frame that react to where the viewer is. */
+
+export interface AccountChoice {
+  id: string;
+  name: string;
+  /** "Personal", or "Business, owner". */
+  detail: string;
+}
+
+const PAGES = [
+  { page: "", segment: null, label: "Overview", icon: "M4 13h6V4H4v9Zm0 7h6v-5H4v5Zm10 0h6v-9h-6v9Zm0-16v5h6V4h-6Z" },
+  { page: "orders", segment: "orders", label: "Orders", icon: "M4 7l8-4 8 4v10l-8 4-8-4V7Zm0 0 8 4 8-4M12 11v10" },
+  { page: "products", segment: "products", label: "Products", icon: "M5 8h14l-1 12H6L5 8Zm4 0V6a3 3 0 0 1 6 0v2" },
+] as const;
+
+function Icon({ d, className = "size-[18px]" }: { d: string; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 ${className}`} aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** Links to the account's pages; keeps the chosen shop and time range. */
+export function Pages({ account, variant }: { account: string; variant: "sidebar" | "tabs" }) {
+  const active = useSelectedLayoutSegment();
+  const search = useSearchParams();
+  const keep = { shop: search.get("shop"), days: search.get("days") };
+  const look = variant === "sidebar"
+    ? { list: "flex flex-col gap-1", link: "flex min-h-11 items-center gap-3 rounded-lg px-3", on: "bg-brand-50 text-brand-800", off: "text-ink-soft hover:bg-background hover:text-ink" }
+    : { list: "flex gap-1 overflow-x-auto", link: "flex min-h-11 items-center gap-2 whitespace-nowrap border-b-2 px-3", on: "border-brand-600 text-brand-800", off: "border-transparent text-ink-soft" };
+  return (
+    <nav aria-label="Business dashboard">
+      <ul className={look.list}>
+        {PAGES.map((p) => (
+          <li key={p.label}>
+            <Link
+              href={accountPath(account, p.page, keep)}
+              aria-current={active === p.segment ? "page" : undefined}
+              className={`text-sm font-medium transition ${look.link} ${active === p.segment ? look.on : look.off}`}
+            >
+              <Icon d={p.icon} />
+              {p.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+function Avatar({ choice, className }: { choice: AccountChoice; className: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`grid shrink-0 place-items-center font-bold text-white ${choice.detail === "Personal" ? "bg-teal-700" : "bg-brand-800"} ${className}`}
+    >
+      {initials(choice.name)}
+    </span>
+  );
+}
+
+function Names({ choice }: { choice: AccountChoice }) {
+  return (
+    <span className="flex min-w-0 flex-1 flex-col">
+      <span className="truncate text-sm font-semibold text-ink">{choice.name}</span>
+      <span className="truncate text-xs text-muted">{choice.detail}</span>
+    </span>
+  );
+}
+
+/** Which account the pages show. Plain text when there is only one. */
+export function AccountSwitcher({ accounts, current }: { accounts: AccountChoice[]; current: string }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const shown = accounts.find((a) => a.id === current) ?? accounts[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+
+  const frame = "flex min-h-14 w-full items-center gap-2.5 rounded-xl border border-[#d3cfc8] bg-white px-2.5 py-2 text-left";
+  if (accounts.length < 2) {
+    return (
+      <div className={frame}>
+        <Avatar choice={shown} className="size-9 rounded-[9px] text-[13px]" />
+        <Names choice={shown} />
+      </div>
+    );
+  }
+  return (
+    <div
+      ref={box}
+      className="relative"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !open) return;
+        setOpen(false);
+        box.current?.querySelector("button")?.focus();
+      }}
+    >
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={`Change account. Now showing ${shown.name}`} className={`${frame} hover:bg-background`}>
+        <Avatar choice={shown} className="size-9 rounded-[9px] text-[13px]" />
+        <Names choice={shown} />
+        <Icon d="M8 10l4-4 4 4M8 14l4 4 4-4" className="size-[18px] text-muted" />
+      </button>
+      {open && (
+        <ul className="absolute inset-x-0 top-full z-40 mt-1.5 flex max-h-80 flex-col gap-0.5 overflow-y-auto rounded-xl border border-line bg-white p-1 shadow-[0_8px_24px_rgba(21,20,26,0.08)]">
+          {accounts.map((a) => (
+            <li key={a.id}>
+              <Link
+                href={accountPath(a.id)}
+                onClick={() => setOpen(false)}
+                aria-current={a.id === current ? "true" : undefined}
+                className="flex min-h-12 items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-background"
+              >
+                <Avatar choice={a} className="size-8 rounded-lg text-xs" />
+                <Names choice={a} />
+                {a.id === current && <Icon d="M5 12l5 5 9-10" className="size-[18px] text-brand-600" />}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
