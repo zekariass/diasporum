@@ -1,8 +1,8 @@
 # Diasporum Web
 
 Next.js 16 / React 19 / Tailwind CSS 4 / TypeScript 5 — web frontend for the
-Diasporum platform: public landing page, public events pages (backend public events API), and a
-hidden platform-admin console wired to the backend.
+Diasporum platform: public landing page, public events pages (backend public events API), a
+business dashboard for sellers, and a hidden platform-admin console wired to the backend.
 
 ## Current state
 
@@ -11,28 +11,32 @@ hidden platform-admin console wired to the backend.
 - `/p/[id]`, `/invite` — landing pages for links shared from the app (`components/share/`, `lib/share/`). Fixed copy only: no post content (posts are members-only) and nothing from the URL is rendered; "Open in the app" uses `diasporummobile://posts/<id>` / `community/<c>` (valid UUID `?c=`) / home. Both noindex; robots disallows `/p/`
 - `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json` — app-link verification for `/p/*`, `/events/*`, `/invite`, built per request from `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` (unset → 404); excluded from the proxy matcher
 - Admin console — mounted at `/{ADMIN_CONSOLE_SLUG}/...` (see below); ad review, moderation, billing (read-only) and shop finance (manual payouts, payee accounts, failures, reconciliation, markets, provider accounts), ticketing (organiser payouts, payout accounts, refunds, fee rules), community access (module flags, community activation, country-change waivers) and taxonomy (country categories) are wired end to end
+- Business dashboard — `/business/...` (see below): sign-in, account switcher, Overview, Orders and Products with graphs. Events, ads, directory, team, returns, shipping labels and buyer messages are in the app only
 - `robots.ts` / `sitemap.ts` list public pages only (event URLs come from the public API)
 - Unit tests: `npm test` (Node's built-in runner on `lib/**/*.test.ts`; keep tested modules import-free or use `.ts` extensions)
 
 ## Structure
 
 ```
-proxy.ts                ← admin-console gate + single-flight token refresh
+proxy.ts                ← gate of the console and /business + single-flight token refresh
 app/
   page.tsx              ← landing page
   events/               ← events discovery
   admin-console/        ← console routes (internal path; never served directly)
     login/              ← console sign-in
     (dashboard)/        ← shell layout + one folder per admin section
+  business/             ← business dashboard: login/, upload/ (photo route), [account]/ pages
 components/
   site/                 ← shared header, footer, logo (used by landing + events)
   landing/              ← landing sections
   events/               ← event UI (EventsHeader wraps site/SiteHeader)
   console/              ← console UI primitives, sidebar, review panel
+  business/             ← dashboard UI kit (ui.tsx), graphs (chart.tsx, bars.tsx), forms
 lib/
   api/                  ← server API client (apiFetch), ApiError envelope
   auth/                 ← session cookies, refresh, auth DTOs
   console/              ← slug config, access probe, section registry (nav.ts)
+  business/             ← dashboard access, API calls, and unit-tested rules (series, product-input, …)
   ads/ billing/ taxonomy/ events/ ticketing/ community-access/  ← per-domain types.ts + api.ts
 ```
 
@@ -56,6 +60,18 @@ lib/
   hard-code the slug or `/admin-console`.
 - **Adding a section:** add an entry in `lib/console/nav.ts` (`ready: true`), create
   `app/admin-console/(dashboard)/{segment}/page.tsx`, and put its calls in `lib/{domain}/api.ts`.
+
+## Business dashboard
+
+- `/business/{account}/...`: `{account}` is a business account id or `personal`. Each page calls
+  `requireAccount()` itself (layouts and pages render in parallel) and picks a shop with `pickShop()`
+  (`?shop=`). `can(shop, capability)` only decides what is shown; the backend checks every call.
+- Read with `signedIn` (401 → login), `ifAllowed` (403 → null) or `orNotFound` (404 page); change with
+  `attempt`, which turns API codes into words from `lib/business/messages.ts`, then `refreshDashboard()`.
+- Ids go into API paths only through `seg()`, which refuses anything but a UUID.
+- Filters, tabs, paging, the open order and the time range are URL params. Days and times use the
+  viewer's timezone, from the `dsp_tz` cookie that `TimezoneCookie` sets.
+- Saving a product replaces all of it: `buildProductInput` sends back what the form doesn't show.
 
 ## Conventions
 

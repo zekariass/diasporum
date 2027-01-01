@@ -66,6 +66,14 @@ public interface MessagingApi {
             java.time.Instant since);
 
     /**
+     * Context conversations started in [{@code from}, {@code to}) about any of {@code contextIds},
+     * per calendar day of {@code zone}; days without one are left out. Read-only aggregate.
+     */
+    java.util.Map<java.time.LocalDate, Long> countContextConversationsByDay(String contextType,
+            java.util.Collection<UUID> contextIds, java.time.Instant from, java.time.Instant to,
+            java.time.ZoneId zone);
+
+    /**
      * Whether personal user {@code actorUserId} could reach personal user
      * {@code targetUserId} by direct message today, under the target's DM privacy
      * ({@code dm_permission} / {@code allow_message_requests}): straight into a thread

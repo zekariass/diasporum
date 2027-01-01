@@ -1069,6 +1069,26 @@ public class MessagingService {
                 java.sql.Timestamp.from(since))).orElse(0L);
     }
 
+    public Map<java.time.LocalDate, Long> countContextConversationsByDay(String contextType,
+            java.util.Collection<UUID> contextIds, java.time.Instant from, java.time.Instant to,
+            java.time.ZoneId zone) {
+        if (contextIds.isEmpty()) {
+            return Map.of();
+        }
+        var args = new ArrayList<Object>(List.of(zone.getId(), contextType));
+        args.addAll(contextIds);
+        args.add(java.sql.Timestamp.from(from));
+        args.add(java.sql.Timestamp.from(to));
+        var counts = new java.util.HashMap<java.time.LocalDate, Long>();
+        jdbc.query("SELECT (created_at AT TIME ZONE ?)::date,count(*) FROM direct_conversations"
+                + " WHERE context_type=? AND context_id IN ("
+                + String.join(",", java.util.Collections.nCopies(contextIds.size(), "?"))
+                + ") AND created_at>=? AND created_at<? GROUP BY 1", rs -> {
+                    counts.put(rs.getObject(1, java.time.LocalDate.class), rs.getLong(2));
+                }, args.toArray());
+        return counts;
+    }
+
     // =================== listing / detail ===================
 
     /** SQL fragment matching conversations where {@code actor} occupies a

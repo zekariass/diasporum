@@ -254,7 +254,12 @@ public final class ShopModels {
     }
 
     public record SellerProductRow(UUID id, String name, String status, UUID imageMediaId,
-            String imageUrl, Money price, int stockOnHand, int stockAvailable, Instant updatedAt) {
+            String imageUrl, Money price, int stockOnHand, int stockAvailable, Instant updatedAt,
+            String categoryName, boolean lowStock) {
+    }
+
+    /** {@code byStatus} leaves out statuses without products; {@code lowStock} counts what the seller still sells. */
+    public record ProductCounts(long total, long lowStock, Map<String, Long> byStatus) {
     }
 
     // ------------------------------------------------------------------ inventory

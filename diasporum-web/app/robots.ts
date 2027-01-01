@@ -7,11 +7,12 @@ import { siteUrl } from "@/lib/site";
  * metadata instead (see proxy.ts and app/admin-console/layout.tsx).
  *
  * Shared-post links (`/p/{id}`) are disallowed: every one is the same members-only stub, so there
- * is nothing to index (the pages are noindex as well).
+ * is nothing to index (the pages are noindex as well). The business dashboard (`/business`) is for
+ * signed-in members only.
  */
 export default function robots(): MetadataRoute.Robots {
   return {
-    rules: { userAgent: "*", allow: "/", disallow: "/p/" },
+    rules: { userAgent: "*", allow: "/", disallow: ["/p/", "/business"] },
     sitemap: new URL("/sitemap.xml", siteUrl()).toString(),
   };
 }

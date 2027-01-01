@@ -10,6 +10,7 @@ const COLUMNS: { heading: string; links: { label: string; href: string }[] }[] =
       { label: "Features", href: "/#features" },
       { label: "Marketplace", href: "/#marketplace" },
       { label: "Get the app", href: "/#download" },
+      { label: "Business dashboard", href: "/business" },
     ],
   },
   {

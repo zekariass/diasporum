@@ -19,6 +19,7 @@ import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.MediaIte
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Money;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Page;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PriceInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ProductCounts;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ProductInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.SellerPrice;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.SellerProduct;
@@ -46,6 +47,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class ProductService {
     static final Set<String> STATUSES = Set.of("DRAFT", "PENDING_REVIEW", "PUBLISHED", "PAUSED", "OUT_OF_STOCK",
             "ARCHIVED", "REMOVED", "REJECTED");
+    /** An active variant at or under its low-stock level, as on the seller dashboard. */
+    private static final String LOW_STOCK = "(p.status NOT IN ('ARCHIVED','REMOVED') AND EXISTS(SELECT 1 FROM inventory_items ii "
+            + "JOIN product_variants v ON v.id=ii.variant_id AND v.status='ACTIVE' WHERE v.product_id=p.id "
+            + "AND ii.quantity_on_hand<=ii.low_stock_threshold))";
     private static final int MAX_MEDIA = 20;
     private static final int MAX_VARIANTS = 100;
 
@@ -68,7 +73,8 @@ public class ProductService {
         this.properties = properties;
     }
 
-    public Page<SellerProductRow> list(UUID actor, UUID shopId, String status, String q, String cursor, Integer size) {
+    public Page<SellerProductRow> list(UUID actor, UUID shopId, String status, String q, boolean lowStock,
+            String cursor, Integer size) {
         policy.requireShop(actor, shopId, null);
         int limit = ShopSupport.pageSize(size);
         List<Object> args = new ArrayList<>(List.of(shopId));
@@ -80,8 +86,10 @@ public class ProductService {
                 + "(SELECT COALESCE(sum(ii.quantity_on_hand),0) FROM inventory_items ii JOIN product_variants v ON v.id=ii.variant_id "
                 + "AND v.status='ACTIVE' WHERE v.product_id=p.id) AS on_hand,"
                 + "(SELECT COALESCE(sum(" + String.format(CatalogQueryService.AVAILABLE_FOR_VARIANT, "v.id") + "),0) "
-                + "FROM product_variants v WHERE v.product_id=p.id AND v.status='ACTIVE') AS available "
-                + "FROM products p WHERE p.shop_id=? AND p.deleted_at IS NULL");
+                + "FROM product_variants v WHERE v.product_id=p.id AND v.status='ACTIVE') AS available,"
+                + "(SELECT COALESCE(ct.name,c.category_key) FROM product_categories c LEFT JOIN product_category_translations ct "
+                + "ON ct.category_id=c.id AND ct.language_code='en' WHERE c.id=p.category_id) AS category,"
+                + LOW_STOCK + " AS low FROM products p WHERE p.shop_id=? AND p.deleted_at IS NULL");
         if (status != null && !status.isBlank()) {
             String s = status.toUpperCase();
             if (!STATUSES.contains(s)) {
@@ -91,6 +99,9 @@ public class ProductService {
             args.add(s);
         } else {
             sql.append(" AND p.status<>'REMOVED'");
+        }
+        if (lowStock) {
+            sql.append(" AND ").append(LOW_STOCK);
         }
         if (trim(q) != null) {
             sql.append(" AND p.name ILIKE ?");
@@ -113,7 +124,7 @@ public class ProductService {
             }
             return new SellerProductRow(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("status"),
                     rs.getObject("image", UUID.class), null, money, rs.getInt("on_hand"), rs.getInt("available"),
-                    instant(rs, "updated_at"));
+                    instant(rs, "updated_at"), rs.getString("category"), rs.getBoolean("low"));
         }, args.toArray());
         String next = null;
         if (rows.size() > limit) {
@@ -123,7 +134,21 @@ public class ProductService {
         }
         Map<UUID, String> urls = support.urls(rows.stream().map(SellerProductRow::imageMediaId).toList());
         return new Page<>(rows.stream().map(r -> new SellerProductRow(r.id(), r.name(), r.status(), r.imageMediaId(),
-                urls.get(r.imageMediaId()), r.price(), r.stockOnHand(), r.stockAvailable(), r.updatedAt())).toList(), next);
+                urls.get(r.imageMediaId()), r.price(), r.stockOnHand(), r.stockAvailable(), r.updatedAt(),
+                r.categoryName(), r.lowStock())).toList(), next);
+    }
+
+    public ProductCounts counts(UUID actor, UUID shopId) {
+        policy.requireShop(actor, shopId, null);
+        Map<String, Long> byStatus = new LinkedHashMap<>();
+        long[] sums = new long[2];
+        jdbc.query("SELECT p.status,count(*),count(*) FILTER (WHERE " + LOW_STOCK + ") FROM products p WHERE p.shop_id=? "
+                + "AND p.deleted_at IS NULL AND p.status<>'REMOVED' GROUP BY 1 ORDER BY 1", rs -> {
+                    byStatus.put(rs.getString(1), rs.getLong(2));
+                    sums[0] += rs.getLong(2);
+                    sums[1] += rs.getLong(3);
+                }, shopId);
+        return new ProductCounts(sums[0], sums[1], byStatus);
     }
 
     public SellerProduct get(UUID actor, UUID shopId, UUID productId) {

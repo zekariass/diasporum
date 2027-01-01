@@ -6,6 +6,9 @@ import com.diasporum.backend.shopmarketplace.internal.application.EarningsServic
 import com.diasporum.backend.shopmarketplace.internal.application.InventoryService;
 import com.diasporum.backend.shopmarketplace.internal.application.ProductService;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerOrderService;
+import com.diasporum.backend.shopmarketplace.internal.application.SellerReportService;
+import com.diasporum.backend.shopmarketplace.internal.application.SellerReportService.ShopDailyReport;
+import com.diasporum.backend.shopmarketplace.internal.application.SellerReportService.ShopProductReport;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerService;
 import com.diasporum.backend.shopmarketplace.internal.application.ShippingConfigService;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Dashboard;
@@ -22,6 +25,7 @@ import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShopComm
 import com.diasporum.backend.shopmarketplace.internal.application.BuyerCaseService;
 import com.diasporum.backend.shopmarketplace.internal.application.ShopCommunityService;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PaymentAccount;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ProductCounts;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ProductInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.RateView;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ReturnRequestView;
@@ -82,12 +86,14 @@ public class ShopSellerController {
     private final com.diasporum.backend.shopmarketplace.internal.application.SellerPayoutService payouts;
     private final BuyerCaseService cases;
     private final ShopCommunityService communities;
+    private final SellerReportService reports;
 
     public ShopSellerController(SellerService sellers, ProductService products,
             InventoryService inventory, ShippingConfigService shipping, DiscountService discounts,
             SellerOrderService orders, EarningsService earnings,
             com.diasporum.backend.shopmarketplace.internal.application.SellerPayoutService payouts,
-            BuyerCaseService cases, ShopCommunityService communities) {
+            BuyerCaseService cases, ShopCommunityService communities, SellerReportService reports) {
+        this.reports = reports;
         this.payouts = payouts;
         this.cases = cases;
         this.communities = communities;
@@ -190,6 +196,23 @@ public class ShopSellerController {
         return sellers.dashboard(p.userId(), shopId);
     }
 
+    // ------------------------------------------------------------------ reports
+
+    @GetMapping("/shops/{shopId}/reports/daily")
+    public ShopDailyReport dailyReport(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId, @RequestParam(defaultValue = "30") int days,
+            @RequestParam(required = false) String timezone) {
+        return reports.daily(p.userId(), shopId, days, timezone);
+    }
+
+    @GetMapping("/shops/{shopId}/reports/products")
+    public ShopProductReport productReport(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId, @RequestParam(defaultValue = "30") int days,
+            @RequestParam(required = false) String timezone,
+            @RequestParam(required = false) String currency) {
+        return reports.products(p.userId(), shopId, days, timezone, currency);
+    }
+
     // ------------------------------------------------------------------ payment account
 
     @GetMapping("/shops/{shopId}/payment-account")
@@ -229,9 +252,16 @@ public class ShopSellerController {
             @PathVariable UUID shopId,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "false") boolean lowStock,
             @RequestParam(required = false) String cursor,
             @RequestParam(required = false) Integer size) {
-        return products.list(p.userId(), shopId, status, q, cursor, size);
+        return products.list(p.userId(), shopId, status, q, lowStock, cursor, size);
+    }
+
+    @GetMapping("/shops/{shopId}/products/counts")
+    public ProductCounts productCounts(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId) {
+        return products.counts(p.userId(), shopId);
     }
 
     @GetMapping("/shops/{shopId}/products/{productId}")
@@ -387,9 +417,10 @@ public class ShopSellerController {
     public Page<SellerOrderSummary> sellerOrders(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID shopId,
             @RequestParam(required = false) String filter,
+            @RequestParam(required = false) @Size(max = 120) String q,
             @RequestParam(required = false) String cursor,
             @RequestParam(required = false) Integer size) {
-        return orders.list(p.userId(), shopId, filter, cursor, size);
+        return orders.list(p.userId(), shopId, filter, q, cursor, size);
     }
 
     @GetMapping("/shops/{shopId}/orders/{sellerOrderId}")

@@ -4,6 +4,7 @@ import com.diasporum.backend.businessdirectory.internal.application.BusinessBran
 import com.diasporum.backend.businessdirectory.internal.application.BusinessDirectoryAdminService;
 import com.diasporum.backend.businessdirectory.internal.application.BusinessDirectoryService;
 import com.diasporum.backend.businessdirectory.internal.application.BusinessEngagementService;
+import com.diasporum.backend.businessdirectory.internal.application.DirectoryReportService;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.BranchView;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.BusinessView;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.CategoryView;
@@ -45,10 +46,12 @@ public class BusinessDirectoryController {
     private final BusinessBranchService branches;
     private final BusinessEngagementService engagement;
     private final BusinessDirectoryAdminService admin;
+    private final DirectoryReportService reports;
 
     public BusinessDirectoryController(BusinessDirectoryService directory,
             BusinessBranchService branches, BusinessEngagementService engagement,
-            BusinessDirectoryAdminService admin) {
+            BusinessDirectoryAdminService admin, DirectoryReportService reports) {
+        this.reports = reports;
         this.directory = directory;
         this.branches = branches;
         this.engagement = engagement;
@@ -381,6 +384,15 @@ public class BusinessDirectoryController {
             @AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID businessId) {
         return engagement.rating(principal.userId(), businessId);
+    }
+
+    /** Enquiries and saves per day across the caller's profiles, or those of a business account they manage. */
+    @GetMapping("/me/businesses/reports/daily")
+    public DirectoryReportService.DirectoryDailyReport dailyReport(
+            @AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam(required = false) UUID businessAccountId,
+            @RequestParam(defaultValue = "30") int days, @RequestParam(required = false) String timezone) {
+        return reports.daily(principal.userId(), businessAccountId, days, timezone);
     }
 
     @GetMapping("/businesses/{businessId}/metrics")

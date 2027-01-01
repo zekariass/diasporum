@@ -1,0 +1,153 @@
+import "server-only";
+import { cache } from "react";
+import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
+import { notFound, redirect } from "next/navigation";
+import { apiFetch } from "@/lib/api/server";
+import { ApiError, isApiError } from "@/lib/api/types";
+import { hasSession } from "@/lib/auth/session";
+import { problemText } from "./messages";
+import { BUSINESS_PREFIX, PERSONAL_ACCOUNT, TIMEZONE_COOKIE, isUuid, loginPath, safeTimezone } from "./paths";
+import type { BusinessAccount, Capability, SellerOnboarding, SellerShop } from "./types";
+
+/** One entry of the account switcher: the signed-in person, or a business they work for. */
+export interface Account {
+  /** "personal" or the business account id; the first path segment of its pages. */
+  id: string;
+  name: string;
+  kind: "Personal" | "Business";
+  /** Null for the personal account. */
+  role: string | null;
+  businessAccountId: string | null;
+  shops: SellerShop[];
+}
+
+interface Profile {
+  displayName: string | null;
+  username: string | null;
+}
+
+export interface Workspace {
+  /** Null while the person has no profile. */
+  name: string | null;
+  accounts: Account[];
+}
+
+/**
+ * Everything the signed-in person can run, once per request (React `cache`). Redirects to the
+ * sign-in page when signed out. Roles only decide what is shown: the backend checks every call.
+ */
+export const getWorkspace = cache(async (): Promise<Workspace> => {
+  if (!(await hasSession())) redirect(loginPath());
+  const [profile, businesses, seller] = await signedIn(() => Promise.all([
+    apiFetch<Profile>("/me/profile").catch((e: unknown): Profile => {
+      // Signed up but never finished the profile in the app; they may still work for a business.
+      if (isApiError(e) && e.code === "PROFILE_NOT_FOUND") return { displayName: null, username: null };
+      throw e;
+    }),
+    apiFetch<{ items: BusinessAccount[] }>("/business-accounts"),
+    apiFetch<SellerOnboarding>("/shop/seller/onboarding"),
+  ]));
+  const ownerOf = new Map(seller.sellers.map((s) => [s.seller.id, s.seller.businessAccountId]));
+  const shopsOf = (businessAccountId: string | null) =>
+    seller.shops.filter((s) => ownerOf.has(s.sellerId) && ownerOf.get(s.sellerId) === businessAccountId);
+  const name = profile.displayName ?? profile.username;
+  return {
+    name,
+    accounts: [
+      ...businesses.items.filter((b) => b.status === "ACTIVE").map((b): Account => ({
+        id: b.id, name: b.accountName, kind: "Business", role: b.role, businessAccountId: b.id, shops: shopsOf(b.id),
+      })),
+      { id: PERSONAL_ACCOUNT, name: name ?? "You", kind: "Personal", role: null, businessAccountId: null, shops: shopsOf(null) },
+    ],
+  };
+});
+
+/** The account to open first: one with a shop, else the first business, else the person. */
+export function defaultAccount({ accounts }: Workspace): Account {
+  return accounts.find((a) => a.shops.length > 0) ?? accounts[0];
+}
+
+export async function requireAccount(id: string): Promise<Account> {
+  const { accounts } = await getWorkspace();
+  return accounts.find((a) => a.id === id) ?? notFound();
+}
+
+/** The shop asked for, when it belongs to the account; otherwise its first one. */
+export function pickShop(account: Account, shopId: unknown): SellerShop | null {
+  return account.shops.find((s) => s.id === shopId) ?? account.shops[0] ?? null;
+}
+
+export function can(shop: SellerShop | null, capability: Capability): boolean {
+  return shop !== null && shop.capabilities.includes(capability);
+}
+
+export async function viewerTimezone(): Promise<string> {
+  return safeTimezone((await cookies()).get(TIMEZONE_COOKIE)?.value);
+}
+
+/** Runs API calls for a page or action; an ended session goes to the sign-in page. */
+export async function signedIn<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (e) {
+    if (!isApiError(e) || e.status !== 401) throw e;
+  }
+  redirect(loginPath("expired"));
+}
+
+/** Like `signedIn`, but null when the member's role doesn't include this (403). */
+export async function ifAllowed<T>(call: () => Promise<T>): Promise<T | null> {
+  return signedIn(async () => {
+    try {
+      return await call();
+    } catch (e) {
+      if (isApiError(e) && e.status === 403) return null;
+      throw e;
+    }
+  });
+}
+
+/** Like `signedIn`, but the normal 404 page when the record is gone or belongs to someone else. */
+export async function orNotFound<T>(call: () => Promise<T>): Promise<T> {
+  let missing = false;
+  const result = await signedIn(async () => {
+    try {
+      return await call();
+    } catch (e) {
+      if (!isApiError(e) || e.status !== 404) throw e;
+      missing = true;
+      return null;
+    }
+  });
+  if (missing) notFound();
+  return result as T;
+}
+
+export type Outcome<T> = { ok: true; data: T } | { ok: false; error: string };
+
+/** Runs an API call for a Server Action: known problems come back as words to show next to the button. */
+export async function attempt<T>(call: () => Promise<T>): Promise<Outcome<T>> {
+  return signedIn(async () => {
+    try {
+      return { ok: true as const, data: await call() };
+    } catch (e) {
+      if (!isApiError(e) || e.status === 401) throw e;
+      return { ok: false as const, error: problemText(e) };
+    }
+  });
+}
+
+/**
+ * After a change: fetch the open page again and drop the other pages the browser prepared, so that
+ * no count or list is out of date. Server Actions only.
+ */
+export function refreshDashboard(): void {
+  revalidatePath(BUSINESS_PREFIX, "layout");
+}
+
+/** Path part for an id. Anything that isn't a UUID is refused before it can reach a URL. */
+export function seg(id: string): string {
+  if (!isUuid(id)) throw new ApiError({ status: 404, code: "NOT_FOUND", message: "Not found." });
+  return id;
+}

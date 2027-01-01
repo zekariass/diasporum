@@ -8,6 +8,7 @@ import {
 } from "@/lib/auth/cookies";
 import { accessTokenNeedsRefresh, refreshSession } from "@/lib/auth/refresh";
 import type { AuthTokens } from "@/lib/auth/types";
+import { BUSINESS_LOGIN, BUSINESS_PREFIX, isBusinessLogin, isBusinessPath } from "@/lib/business/paths";
 import {
   CONSOLE_INTERNAL_PREFIX,
   NOT_FOUND_REWRITE,
@@ -17,17 +18,18 @@ import {
 } from "@/lib/console/config";
 
 /**
- * Admin-console gate (runs before rendering, so blocked paths get a real 404 status):
+ * Gate for the two signed-in areas (runs before rendering, so blocked paths get a real 404 status):
  *
  * 1. Direct requests for the internal `/admin-console/...` route → the normal 404 page.
  * 2. `/{ADMIN_CONSOLE_SLUG}/...` → rewritten onto `/admin-console/...`, marked noindex and
  *    no-referrer (signed media URLs must not receive the slug in a Referer header).
- * 3. On console requests only, refreshes an expiring access token once (single-flight, see
+ * 3. `/business/...` → served where it is, marked noindex.
+ * 4. In both areas only, refreshes an expiring access token once (single-flight, see
  *    lib/auth/refresh.ts) and forwards the new cookies to both the render and the browser.
- *    Signed-out page loads are redirected to the console login.
+ *    Signed-out page loads are redirected to the area's login.
  *
  * Everything else passes through untouched. This is not the security boundary — the
- * backend authorizes every /api/v1/admin/** call, and console pages re-check access.
+ * backend authorizes every call, and the pages re-check access.
  */
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
@@ -36,11 +38,41 @@ export async function proxy(request: NextRequest) {
     return NextResponse.rewrite(new URL(NOT_FOUND_REWRITE, request.url));
   }
 
+  if (isBusinessPath(pathname)) {
+    return gate(request, {
+      login: BUSINESS_LOGIN,
+      isLogin: isBusinessLogin(pathname),
+      isHome: pathname === BUSINESS_PREFIX,
+      proceed: () => NextResponse.next({ request: { headers: request.headers } }),
+    });
+  }
+
   const slug = consoleSlug();
   const route = slug ? consoleRoute(pathname, slug) : null;
   if (!slug || route === null) return NextResponse.next();
 
-  const isLogin = route === "/login" || route.startsWith("/login/");
+  return gate(request, {
+    login: `/${slug}/login`,
+    isLogin: route === "/login" || route.startsWith("/login/"),
+    isHome: route === "" || route === "/",
+    proceed: () =>
+      NextResponse.rewrite(new URL(`${CONSOLE_INTERNAL_PREFIX}${route}${search}`, request.url), {
+        request: { headers: request.headers },
+      }),
+  });
+}
+
+interface Area {
+  login: string;
+  isLogin: boolean;
+  /** The area's first page: the login goes there by itself, so no `next` is needed. */
+  isHome: boolean;
+  /** Called after the request's cookies are up to date. */
+  proceed: () => NextResponse;
+}
+
+async function gate(request: NextRequest, { login: loginPath, isLogin, isHome, proceed }: Area): Promise<NextResponse> {
+  const { pathname, search } = request.nextUrl;
   let access = request.cookies.get(ACCESS_COOKIE)?.value;
   const refresh = request.cookies.get(REFRESH_COOKIE)?.value;
   let issued: AuthTokens | null = null;
@@ -51,7 +83,7 @@ export async function proxy(request: NextRequest) {
     if (outcome.kind === "refreshed") {
       issued = outcome.tokens;
       access = issued.accessToken;
-      // Visible to this request's render (forwarded below) …
+      // Visible to this request's render (forwarded by `proceed`) …
       request.cookies.set(ACCESS_COOKIE, issued.accessToken);
       request.cookies.set(REFRESH_COOKIE, issued.refreshToken);
     } else if (outcome.kind === "rejected") {
@@ -65,13 +97,12 @@ export async function proxy(request: NextRequest) {
   const isPageLoad = request.method === "GET" || request.method === "HEAD";
   let response: NextResponse;
   if (!access && !isLogin && isPageLoad) {
-    const login = new URL(`/${slug}/login`, request.url);
-    if (route && route !== "/") login.searchParams.set("next", `${pathname}${search}`);
+    const login = new URL(loginPath, request.url);
+    if (!isHome) login.searchParams.set("next", `${pathname}${search}`);
     if (ended) login.searchParams.set("reason", "expired");
     response = NextResponse.redirect(login);
   } else {
-    const target = new URL(`${CONSOLE_INTERNAL_PREFIX}${route}${search}`, request.url);
-    response = NextResponse.rewrite(target, { request: { headers: request.headers } });
+    response = proceed();
   }
 
   // … and persisted in the browser.

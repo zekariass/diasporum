@@ -1,5 +1,6 @@
 package com.diasporum.backend.events.internal.api.rest;
 
+import com.diasporum.backend.events.internal.application.ticketing.EventReportService;
 import com.diasporum.backend.events.internal.application.ticketing.EventTicketingSetupService;
 import com.diasporum.backend.events.internal.application.ticketing.EventTicketingSetupService.PromoCodeCommand;
 import com.diasporum.backend.events.internal.application.ticketing.EventTicketingSetupService.PromoCodeView;
@@ -48,10 +49,12 @@ public class EventTicketingController {
     private final OrganiserPayoutService payouts;
     private final TicketRefundService refunds;
     private final TicketSalesReportService salesReport;
+    private final EventReportService reports;
 
     public EventTicketingController(EventTicketingSetupService setup, TicketOrderService orders,
             OrganiserPayoutService payouts, TicketRefundService refunds,
-            TicketSalesReportService salesReport) {
+            TicketSalesReportService salesReport, EventReportService reports) {
+        this.reports = reports;
         this.salesReport = salesReport;
         this.setup = setup;
         this.orders = orders;
@@ -64,6 +67,14 @@ public class EventTicketingController {
     }
 
     public record RejectRequest(@Size(max = 2000) String note) {
+    }
+
+    /** Tickets sold per day across the caller's events, or those of a business account they manage. */
+    @GetMapping("/me/events/reports/daily")
+    public EventReportService.EventDailyReport dailyReport(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @RequestParam(required = false) UUID businessAccountId,
+            @RequestParam(defaultValue = "30") int days, @RequestParam(required = false) String timezone) {
+        return reports.daily(p.userId(), businessAccountId, days, timezone);
     }
 
     // settings

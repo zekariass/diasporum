@@ -53,6 +53,13 @@ public class MessagingApiImpl implements MessagingApi {
     }
 
     @Override
+    public java.util.Map<java.time.LocalDate, Long> countContextConversationsByDay(String contextType,
+            java.util.Collection<UUID> contextIds, java.time.Instant from, java.time.Instant to,
+            java.time.ZoneId zone) {
+        return service.countContextConversationsByDay(contextType, contextIds, from, to, zone);
+    }
+
+    @Override
     public DmReach dmReach(UUID actorUserId, UUID targetUserId) {
         return service.dmReach(actorUserId, targetUserId);
     }

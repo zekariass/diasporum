@@ -1,6 +1,6 @@
 # Diasporum user manual
 
-Last updated: 30 December 2026
+Last updated: 1 January 2027
 
 ## About this manual
 
@@ -375,6 +375,22 @@ Your seller dashboard has:
 - New products are reviewed before they go live. A product is in one of these states: **Drafts**, **In review**, **Live**, **Paused**, **Rejected**, **Out of stock** or **Archived**.
 - For each order: **Accept** or **Decline**, then **Start processing**, then **Dispatch**. You can buy a label (**Get label rates**, **Print label**) or **Mark shipped (manual)**.
 - Payouts pause while your seller account is under review.
+
+### Run your shop on the website
+
+Open `/business` on the Diasporum website and sign in with the email and password you use in the app. If you sign in with Google or Apple, choose **Forgot password** on the app’s sign-in screen first to set a password.
+
+If you run a business as well as your own shop, switch between them at the top. There are three pages:
+
+| Page | What you can do |
+| --- | --- |
+| Overview | See what needs you today, your next event, and graphs of shop sales, tickets sold, ad views and directory enquiries |
+| Orders | See graphs of sales and orders, find an order, **Accept order**, **Start getting it ready**, **Mark as sent** with the delivery company and tracking number, or cancel a new order and refund the buyer |
+| Products | See what sells best, add or change products with photos, sizes and prices, set the stock, **Pause** a product or **Put on sale** |
+
+Graphs cover 7 days, 30 days or 12 weeks. **Table** shows the same numbers as a list.
+
+What you see depends on your role in the business: for example, only owners and administrators can change prices. Shipping labels, returns, messages to buyers, payouts and shop settings are in the app, and so are events, ads, the directory and your team.
 
 The shop opens country by country. A country’s checkout or seller sign-up can be off until the platform switches it on.
 
