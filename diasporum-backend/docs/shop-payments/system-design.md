@@ -386,6 +386,8 @@ one run per provider, listed under `providerStatements` in the response):
 - `GET reviews` is cursor-paginated (`Page<Review>`) and includes reviews still in moderation.
 - Every shipment, label and tracking action checks that the seller order belongs to `{shopId}`, and
   that the shipment belongs to the seller order.
+- A label's cost is taken from `SELLER_PAYABLE` when it is bought, once per label. Voiding an unused
+  label posts the reverse at once; the platform carries the cost if the carrier later refuses the refund.
 - `GET cases` lists the shop's buyer cases. `POST cases/{caseId}/response` with `{response}` is a
   single answer, allowed while the case is NEEDS_RESPONSE; it needs the ORDERS permission.
 - `GET` and `PUT communities` manage the shop's community targeting, with body

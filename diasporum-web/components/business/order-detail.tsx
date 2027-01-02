@@ -1,18 +1,23 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { accept, cancel, markSent, send, startProcessing } from "@/app/business/[account]/orders/actions";
-import { longDate, money, plural, shortTime } from "@/lib/business/format";
+import { accept, cancel, cancelLabel, markSent, removeParcel, send, startProcessing } from "@/app/business/[account]/orders/actions";
+import { country, longDate, money, plural, shortTime } from "@/lib/business/format";
 import { isPlain, orderStatus, shipmentStatus } from "@/lib/business/labels";
-import { canMarkSent, linesToSend, sendBy } from "@/lib/business/orders";
+import { canMarkSent, canPrintLabel, canRemoveParcel, linesToSend, needsLabel, sendBy } from "@/lib/business/orders";
 import { reasonLabel, toAnswer, waitingForParcel } from "@/lib/business/returns";
 import type { Money, SellerOrderDetail, Shipment } from "@/lib/business/types";
 import { ActionForm } from "./action-form";
-import { INPUT, Notice, Status, Thumb } from "./ui";
+import { AskFirst } from "./ask-first";
+import { INPUT, Notice, PRIMARY, SECONDARY, Status, Thumb } from "./ui";
 
 /** One order: what to do next, what is in it, where it goes and what it pays. */
-export function OrderDetail({ shopId, order, message, returnHref, timezone, now }: {
+export function OrderDetail({ shopId, order, buysLabels, labelHref, message, returnHref, timezone, now }: {
   shopId: string;
   order: SellerOrderDetail;
+  /** Labels are sold for this order. */
+  buysLabels: boolean;
+  /** The page to buy a label: for a parcel that waits for one, or for a new one. */
+  labelHref: (parcel: string | null) => string;
   /** Opens the chat with the buyer; null when it can't be opened. */
   message: ReactNode;
   returnHref: (item: { id: string; status: string }) => string;
@@ -85,7 +90,17 @@ export function OrderDetail({ shopId, order, message, returnHref, timezone, now 
 
         {maySend && (
           <Part title="Send this order">
-            <ActionForm action={send.bind(null, shopId, order.id)} label="Mark as sent" busy="Saving…" primary>
+            {buysLabels && (
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-x-5 gap-y-3 rounded-xl border border-line px-4 py-3.5">
+                <p className="min-w-0 flex-[1_1_240px] text-sm leading-[22px] text-ink-soft">
+                  <strong className="block text-ink">Buy a label here</strong>
+                  Compare what delivery companies ask. The price comes off your earnings.
+                </p>
+                <Link href={labelHref(null)} className={PRIMARY}>See prices</Link>
+              </div>
+            )}
+            {buysLabels && <p className="mb-2.5 text-sm font-semibold text-ink">Or send it yourself</p>}
+            <ActionForm action={send.bind(null, shopId, order.id)} label="Mark as sent" busy="Saving…" primary={!buysLabels}>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="flex flex-col gap-1.5 text-sm font-medium text-ink-soft">
                   Delivered by
@@ -97,7 +112,7 @@ export function OrderDetail({ shopId, order, message, returnHref, timezone, now 
                 </label>
               </div>
               <p className="text-[13px] text-muted">
-                This covers everything still to be sent, and the buyer is told it is on its way. To buy a label or send it in parts, use the app.
+                This covers everything still to be sent, and the buyer is told it is on its way.
               </p>
             </ActionForm>
           </Part>
@@ -107,7 +122,7 @@ export function OrderDetail({ shopId, order, message, returnHref, timezone, now 
           <Part title={order.shipments.length > 1 ? "Parcels" : "Parcel"}>
             <ul className="flex flex-col gap-3">
               {order.shipments.map((s) => (
-                <Parcel key={s.id} shipment={s} shopId={shopId} orderId={order.id} />
+                <Parcel key={s.id} shipment={s} shopId={shopId} orderId={order.id} labelHref={labelHref(s.id)} />
               ))}
             </ul>
           </Part>
@@ -150,7 +165,7 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Parcel({ shipment, shopId, orderId }: { shipment: Shipment; shopId: string; orderId: string }) {
+function Parcel({ shipment, shopId, orderId, labelHref }: { shipment: Shipment; shopId: string; orderId: string; labelHref: string }) {
   const units = shipment.items.reduce((n, l) => n + l.quantity, 0);
   // Only web addresses: the link comes from whoever recorded the parcel.
   const link = shipment.trackingUrl && /^https?:\/\//i.test(shipment.trackingUrl) ? shipment.trackingUrl : null;
@@ -158,7 +173,7 @@ function Parcel({ shipment, shopId, orderId }: { shipment: Shipment; shopId: str
     <li className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line px-4 py-3">
       <div className="min-w-0">
         <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink">
-          {shipment.carrierName ?? "Parcel"}
+          {(!needsLabel(shipment) && [shipment.carrierName, shipment.serviceName].filter(Boolean).join(", ")) || "Parcel"}
           <Status look={shipmentStatus(shipment.status)} />
         </p>
         <p className="mt-1 break-words text-[13px] text-muted">
@@ -177,8 +192,32 @@ function Parcel({ shipment, shopId, orderId }: { shipment: Shipment; shopId: str
           )}
         </p>
       </div>
-      {canMarkSent(shipment) && (
-        <ActionForm action={markSent.bind(null, shopId, orderId, shipment.id)} label="Mark as sent" busy="Saving…" />
+      <div className="flex flex-wrap items-start gap-2 empty:hidden">
+        {needsLabel(shipment) && <Link href={labelHref} prefetch={false} className={PRIMARY}>Choose a label</Link>}
+        {canPrintLabel(shipment) && (
+          <a href={`/business/label?${new URLSearchParams({ shop: shopId, order: orderId, parcel: shipment.id })}`} target="_blank" rel="noopener noreferrer" className={shipment.status === "LABEL_CREATED" ? PRIMARY : SECONDARY}>
+            Print label<span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        )}
+        {canMarkSent(shipment) && <ActionForm action={markSent.bind(null, shopId, orderId, shipment.id)} label="Mark as sent" busy="Saving…" />}
+      </div>
+      {shipment.status === "LABEL_CREATED" && canPrintLabel(shipment) && (
+        <AskFirst
+          label="Cancel label"
+          busyLabel="Cancelling…"
+          question="Cancel this label?"
+          detail="Only cancel a label you haven't used. You get back what it cost, and the parcel waits for another label."
+          action={cancelLabel.bind(null, shopId, orderId, shipment.id)}
+        />
+      )}
+      {canRemoveParcel(shipment) && (
+        <AskFirst
+          label="Remove parcel"
+          busyLabel="Removing…"
+          question="Remove this parcel?"
+          detail="What is in it can then go into another parcel."
+          action={removeParcel.bind(null, shopId, orderId, shipment.id)}
+        />
       )}
     </li>
   );
@@ -194,14 +233,6 @@ function Address({ address }: { address: NonNullable<SellerOrderDetail["shipping
       ))}
     </address>
   );
-}
-
-function country(code: string): string {
-  try {
-    return new Intl.DisplayNames("en-GB", { type: "region" }).of(code) ?? code;
-  } catch {
-    return code;
-  }
 }
 
 /** What the buyer paid this shop. */

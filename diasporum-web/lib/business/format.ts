@@ -99,3 +99,11 @@ export function initials(name: string): string {
   const letters = words.length > 1 ? [words[0], words[words.length - 1]].map((w) => [...w][0]) : [...(words[0] ?? "?")].slice(0, 2);
   return letters.join("").toUpperCase();
 }
+
+export function country(code: string): string {
+  try {
+    return new Intl.DisplayNames("en-GB", { type: "region" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}

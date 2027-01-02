@@ -172,13 +172,25 @@ export interface OrderItem {
 
 export interface Shipment {
   id: string;
+  /** SHIPPO for one with a label bought on Dyaspor. */
   providerKey: string | null;
   carrierName: string | null;
+  serviceName: string | null;
   trackingNumber: string | null;
   trackingUrl: string | null;
   status: string;
   shippedAt: string | null;
   items: { orderItemId: string; quantity: number }[];
+  packages: { weightGrams: number; lengthMm: number; widthMm: number; heightMm: number; labelAvailable: boolean }[];
+}
+
+/** What a delivery company asks for a parcel. It can be bought for an hour. */
+export interface LabelRate {
+  rateId: string;
+  carrierName: string;
+  serviceName: string;
+  amount: Money;
+  estimatedDays: number | null;
 }
 
 export interface SellerOrderDetail {
@@ -545,6 +557,7 @@ export interface ShippingZone {
 
 /** `GET /shop/seller/shops/{id}/shipping` (the parts used here). */
 export interface ShippingConfig {
+  profile: ShippingProfile | null;
   zones: ShippingZone[];
   /** Whether delivery companies can give live prices here. */
   shippoAvailable: boolean;

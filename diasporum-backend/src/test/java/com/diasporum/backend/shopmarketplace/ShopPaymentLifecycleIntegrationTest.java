@@ -1964,6 +1964,74 @@ class ShopPaymentLifecycleIntegrationTest {
         }
     }
 
+    @Test
+    void aCancelledLabelIsPaidBackAndTheNextOneIsChargedAgain() {
+        fakeShippo.enabled = true;
+        fakeShippo.reset();
+        try {
+            UUID orderId = placeOrder(1);
+            pay(orderId);
+            UUID so = sellerOrder(orderId);
+            sellerOrders.accept(sellerUser, shopId, so);
+            UUID itemId = jdbc.queryForObject("SELECT id FROM order_items WHERE seller_order_id=?", UUID.class, so);
+            Shipment shipment = sellerOrders.createShipment(sellerUser, shopId, so, new ShipmentInput("SHIPPO",
+                    List.of(new ShipmentLineInput(itemId, 1)), List.of(), null, null, null, null, null));
+            String currency = jdbc.queryForObject("SELECT currency_code FROM seller_orders WHERE id=?",
+                    String.class, so);
+            long before = balance("SELLER.PAYABLE");
+            offer(shipment.id(), "rate-1", 450, currency, "+1 hour");
+            sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-1");
+            assertEquals(before - 450, balance("SELLER.PAYABLE"));
+
+            sellerOrders.voidLabel(sellerUser, shopId, so, shipment.id());
+            assertEquals(before, balance("SELLER.PAYABLE"));
+            assertEquals("LABEL_NOT_FOUND", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.voidLabel(sellerUser, shopId, so, shipment.id())).getReason());
+            assertEquals(before, balance("SELLER.PAYABLE"));
+
+            offer(shipment.id(), "rate-2", 600, currency, "+1 hour");
+            sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-2");
+            assertEquals(before - 600, balance("SELLER.PAYABLE"));
+        } finally {
+            fakeShippo.enabled = false;
+        }
+    }
+
+    @Test
+    void lookingUpRatesAgainKeepsTheOfferOfAnUnresolvedLabelPurchase() {
+        fakeShippo.enabled = true;
+        fakeShippo.reset();
+        try {
+            UUID orderId = placeOrder(1);
+            pay(orderId);
+            UUID so = sellerOrder(orderId);
+            sellerOrders.accept(sellerUser, shopId, so);
+            UUID itemId = jdbc.queryForObject("SELECT id FROM order_items WHERE seller_order_id=?", UUID.class, so);
+            Shipment shipment = sellerOrders.createShipment(sellerUser, shopId, so, new ShipmentInput("SHIPPO",
+                    List.of(new ShipmentLineInput(itemId, 1)), List.of(), null, null, null, null, null));
+            String currency = jdbc.queryForObject("SELECT currency_code FROM seller_orders WHERE id=?",
+                    String.class, so);
+            offer(shipment.id(), "rate-old", 300, currency, "+1 hour");
+            offer(shipment.id(), "rate-a", 450, currency, "+1 hour");
+            fakeShippo.lostAnswers.set(1);
+            assertEquals("LABEL_PURCHASE_UNCERTAIN", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-a")).getReason());
+
+            sellerOrders.labelRates(sellerUser, shopId, so, shipment.id());
+            assertEquals(List.of("rate-a"), jdbc.queryForList("SELECT provider_rate_id FROM shipment_label_rate_offers"
+                    + " WHERE shipment_id=?", String.class, shipment.id()));
+            // Choosing a new rate finds the label that was bought, at the price it was offered for.
+            offer(shipment.id(), "rate-b", 500, currency, "+1 hour");
+            assertEquals("LABEL_CREATED", sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-b").status());
+            assertEquals(List.of("rate-a"), fakeShippo.purchasedRateIds);
+            assertEquals(450L, jdbc.queryForObject("SELECT l.label_cost_minor FROM shipping_labels l JOIN"
+                    + " shipment_packages p ON p.id=l.shipment_package_id WHERE p.shipment_id=?", Long.class,
+                    shipment.id()));
+        } finally {
+            fakeShippo.enabled = false;
+        }
+    }
+
     private void offer(UUID shipmentId, String rateId, long amount, String currency, String expiresIn) {
         jdbc.update("INSERT INTO shipment_label_rate_offers(shipment_id,provider_key,provider_rate_id,"
                 + "carrier_name,service_name,amount_minor,currency_code,offered_at,expires_at)"

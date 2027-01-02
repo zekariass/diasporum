@@ -385,7 +385,7 @@ If you run a business as well as your own shop, switch between them at the top. 
 | Page | What you can do |
 | --- | --- |
 | Overview | See what needs you today, your next event, and graphs of shop sales, tickets sold, ad views and directory enquiries |
-| Orders | See graphs of sales and orders, find an order, **Accept order**, **Start getting it ready**, **Mark as sent** with the delivery company and tracking number, or cancel a new order and refund the buyer |
+| Orders | See graphs of sales and orders, find an order, **Accept order**, **Start getting it ready**, **Mark as sent** with the delivery company and tracking number, or cancel a new order and refund the buyer. Where labels are sold, compare prices, buy a label and print it |
 | Returns | See how often things come back and why. **Approve** or decline a return, say when the parcel arrived and refund it, and answer problems buyers report before the deadline |
 | Messages | Read and answer people who wrote about your shop, events or directory profiles, with photos and files. **Archive** a conversation you are done with. **Message buyer** on an order starts one |
 | Products | See what sells best, add or change products with photos, sizes and prices, set the stock, **Pause** a product or **Put on sale**. Under **Discount codes**, make codes for your shop and see what they sell. Under **Reviews**, read what buyers say and reply. Under **Shop settings**, run the shop itself |
@@ -397,7 +397,16 @@ If you run a business as well as your own shop, switch between them at the top. 
 
 Graphs cover 7 days, 30 days or 12 weeks. **Table** shows the same numbers as a list.
 
-What you see depends on your role in the business: for example, only owners and administrators can change prices or give ticket buyers their money back. Shipping labels are in the app. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. To scan tickets at the door, use the app too.
+What you see depends on your role in the business: for example, only owners and administrators can change prices or give ticket buyers their money back. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. To scan tickets at the door, use the app too.
+
+To buy a shipping label on the website:
+
+1. Open the order and choose **See prices**. If you don’t see it, labels aren’t sold for this order, and you send it yourself. The first time, add the address your parcels leave from under **Products → Shop settings**.
+2. Choose what goes into the parcel, and write its weight and size. What you leave out can go into another parcel.
+3. Choose a delivery company and **Buy label**. The price comes off your earnings.
+4. **Print label** on the order, and **Mark as sent** when you hand the parcel over.
+
+**Cancel label** gives you back what an unused label cost. The parcel then waits for another label, or you can use **Remove parcel** and send the order another way. A label can’t be cancelled once the parcel is marked as sent.
 
 The shop opens country by country. A country’s checkout or seller sign-up can be off until the platform switches it on.
 

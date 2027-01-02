@@ -465,8 +465,11 @@ public class SellerOrderService {
                         rs.getInt(3), rs.getInt(4)), shipmentId);
         var rates = shippo.rates(addresses[0], addresses[1], parcels);
         // Remember exactly what was offered: buyLabel accepts nothing else, and the
-        // offered amount is what the seller is charged.
-        jdbc.update("DELETE FROM shipment_label_rate_offers WHERE shipment_id=?", shipmentId);
+        // offered amount is what the seller is charged. The offer behind a purchase that is running or
+        // whose outcome is unknown stays: recording that label needs its price.
+        jdbc.update("DELETE FROM shipment_label_rate_offers o WHERE o.shipment_id=? AND NOT EXISTS(SELECT 1 FROM "
+                + "shipping_label_purchases p WHERE p.shipment_id=o.shipment_id AND p.status='REQUESTED' "
+                + "AND p.provider_rate_id=o.provider_rate_id)", shipmentId);
         for (var r : rates) {
             jdbc.update("INSERT INTO shipment_label_rate_offers(shipment_id,provider_key,provider_rate_id,"
                     + "carrier_name,service_name,amount_minor,currency_code,expires_at)"
@@ -620,8 +623,9 @@ public class SellerOrderService {
                         + "purchased_at) VALUES(?,'SHIPPO',?,?,?,?,?,?,'PURCHASED',now())", packageId,
                         label.providerLabelId(), label.providerTransactionId(), label.carrier(), label.serviceName(),
                         labelCost, labelCurrency);
-                // The platform paid the carrier; the seller owes the platform the label cost.
-                ledger.post("SHIPPING_LABEL", "shipping-label-" + shipmentId, (UUID) sellerOrder[0], sellerOrderId,
+                // The platform paid the carrier; the seller owes the platform the label cost. One posting per
+                // label: after a void the same shipment can get another one.
+                ledger.post("SHIPPING_LABEL", "shipping-label-" + label.providerTransactionId(), (UUID) sellerOrder[0], sellerOrderId,
                         null, labelCurrency, "Shipping label " + label.carrier() + " " + label.serviceName(),
                         List.of(LedgerService.Entry.seller(LedgerService.SELLER_PAYABLE, "DEBIT",
                                         (UUID) sellerOrder[1], labelCost),
@@ -658,13 +662,15 @@ public class SellerOrderService {
         return shippo == null ? null : shippo.labelUrl(transaction);
     }
 
+    /** Cancels a label that was not used yet and gives the seller back what it cost. */
     @Transactional
     public Shipment voidLabel(UUID actor, UUID shopId, UUID sellerOrderId, UUID shipmentId) {
         policy.requireShop(actor, shopId, ORDERS);
         requireShipmentScope(shopId, sellerOrderId, shipmentId);
-        Object[] label = jdbc.query("SELECT l.id,l.provider_transaction_id FROM shipping_labels l JOIN shipment_packages p "
-                + "ON p.id=l.shipment_package_id WHERE p.shipment_id=? AND l.status='PURCHASED' LIMIT 1",
-                rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2)} : null, shipmentId);
+        Object[] label = jdbc.query("SELECT l.id,l.provider_transaction_id,l.label_cost_minor,l.currency_code FROM "
+                + "shipping_labels l JOIN shipment_packages p ON p.id=l.shipment_package_id WHERE p.shipment_id=? "
+                + "AND l.status='PURCHASED' LIMIT 1 FOR UPDATE OF l", rs -> rs.next() ? new Object[] {
+                        rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3), rs.getString(4)} : null, shipmentId);
         if (label == null) {
             throw notFound("LABEL_NOT_FOUND");
         }
@@ -677,6 +683,15 @@ public class SellerOrderService {
             throw conflict("LABEL_VOID_FAILED");
         }
         jdbc.update("UPDATE shipping_labels SET status='VOIDED' WHERE id=?", label[0]);
+        if (label[3] != null) {
+            Object[] sellerOrder = jdbc.queryForObject("SELECT order_id,seller_id FROM seller_orders WHERE id=?",
+                    (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)}, sellerOrderId);
+            long cost = (Long) label[2];
+            ledger.post("SHIPPING_LABEL", "shipping-label-void-" + label[0], (UUID) sellerOrder[0], sellerOrderId, null,
+                    ((String) label[3]).trim(), "Shipping label cancelled",
+                    List.of(LedgerService.Entry.debit("PLATFORM.CASH", cost), LedgerService.Entry.seller(
+                            LedgerService.SELLER_PAYABLE, "CREDIT", (UUID) sellerOrder[1], cost)));
+        }
         jdbc.update("UPDATE shipments SET status='LABEL_PENDING',tracking_number=NULL,tracking_url=NULL,updated_at=now() "
                 + "WHERE id=?", shipmentId);
         // Without its label the shipment no longer counts as dispatched.
