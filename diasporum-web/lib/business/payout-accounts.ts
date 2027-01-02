@@ -2,6 +2,7 @@ import { plural } from "./format.ts";
 import type { StatusLook } from "./labels.ts";
 import { payoutReason } from "./money.ts";
 import { isUuid } from "./paths.ts";
+import { texts } from "./shop-settings.ts";
 import type { EventPayoutAccount, PayoutFields, PayoutMethod, ShopPayoutAccount } from "./types.ts";
 
 /**
@@ -175,14 +176,6 @@ export function ticketAccountInput(form: unknown, countryFields: readonly Payout
 export function ticketAccountStatus({ verificationStatus }: Pick<EventPayoutAccount, "verificationStatus">): StatusLook {
   if (verificationStatus === "VERIFIED") return { label: "Ready", tone: "green" };
   return verificationStatus === "REJECTED" ? { label: "Turned down", tone: "red" } : { label: "Being checked", tone: "amber" };
-}
-
-/** The named texts of a form that came from the browser, or null when one is missing. */
-function texts<K extends string>(form: unknown, keys: readonly K[]): Record<K, string> | null {
-  if (typeof form !== "object" || form === null) return null;
-  const f = form as Record<string, unknown>;
-  if (keys.some((key) => typeof f[key] !== "string")) return null;
-  return Object.fromEntries(keys.map((key) => [key, (f[key] as string).trim()])) as Record<K, string>;
 }
 
 export interface CurrencyChoice {

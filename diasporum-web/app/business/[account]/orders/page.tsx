@@ -7,7 +7,7 @@ import { OrderDetail } from "@/components/business/order-detail";
 import { ShowFromTop } from "@/components/business/show-from-top";
 import { CountChart, MoneyChart } from "@/components/business/series-charts";
 import {
-  Card, Empty, PageBody, PageHeader, PageSkeleton, PillLink, PillRow, RangeHeading, SECONDARY, SearchForm, ShopPicker, Status,
+  Card, Empty, Notice, PageBody, PageHeader, PageSkeleton, PillLink, PillRow, RangeHeading, SECONDARY, SearchForm, ShopPicker, Status,
 } from "@/components/business/ui";
 import { can, managesMessages, orNotFound, pickShop, requireAccount, signedIn, viewerTimezone } from "@/lib/business/access";
 import * as api from "@/lib/business/api";
@@ -55,6 +55,8 @@ async function Orders({ params, searchParams }: Props) {
   // Without a choice, wide screens show the first order next to the list; small ones only the list.
   const openId = chosen ?? list.items[0]?.id ?? null;
   const order = openId ? await orNotFound(() => api.getOrder(shop.id, openId)) : null;
+  const sells = order?.allowedActions.includes("CREATE_SHIPMENT") && order.shippingAddress !== null;
+  const labels = sells ? (await signedIn(() => api.shippingConfig(shop.id))).shippoAvailable : false;
   const now = new Date();
 
   const keep = {
@@ -158,10 +160,13 @@ async function Orders({ params, searchParams }: Props) {
                   Back to all orders
                 </Link>
                 {/* Keyed, so that an error or a typed tracking number never carries over to another order. */}
+                {param(query.print) === "failed" && <Notice tone="red" role="alert">The label couldn&apos;t be opened. Try again in a few minutes.</Notice>}
                 <OrderDetail
                   key={order.id}
                   shopId={shop.id}
                   order={order}
+                  buysLabels={labels}
+                  labelHref={(parcel) => accountPath(account.id, `orders/${order.id}/label`, { shop: keep.shop, parcel })}
                   message={managesMessages(account) && canMessageBuyer(order.status) ? <MessageBuyer account={account.id} orderId={order.id} /> : null}
                   returnHref={(r) => accountPath(account.id, "returns", { shop: keep.shop, show: toAnswer(r) ? "TO_ANSWER" : "WAITING", open: r.id })}
                   timezone={timezone}

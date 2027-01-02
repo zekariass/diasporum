@@ -13,7 +13,7 @@ const fail = (error: string): Failed => ({ ok: false, error });
 const BROKEN = "Something is off with this page. Reload it and try again.";
 
 /** The named texts of a form that came from the browser, or null when one is missing. */
-function texts<K extends string>(form: unknown, keys: readonly K[]): Record<K, string> | null {
+export function texts<K extends string>(form: unknown, keys: readonly K[]): Record<K, string> | null {
   if (typeof form !== "object" || form === null) return null;
   const f = form as Record<string, unknown>;
   if (keys.some((key) => typeof f[key] !== "string")) return null;
@@ -26,10 +26,10 @@ const ids = (value: unknown): string[] | null => (Array.isArray(value) && value.
 const daysOf = (text: string) => (text === "" ? null : /^\d{1,3}$/.test(text) ? Number(text) : Number.NaN);
 
 /** Kilograms and centimetres as typed; grams and millimetres as stored. */
-const shown = (value: number | null, decimals: number) => (value === null ? "" : String(value / 10 ** decimals));
+export const shown = (value: number | null, decimals: number) => (value === null ? "" : String(value / 10 ** decimals));
 
 /** Null when blank, NaN when it isn't a size above 0. */
-function sizeOf(text: string, decimals: number): number | null {
+export function sizeOf(text: string, decimals: number): number | null {
   if (text === "") return null;
   const value = toMinor(text, decimals);
   return value === null || value < 1 || value > 2_000_000 ? Number.NaN : value;

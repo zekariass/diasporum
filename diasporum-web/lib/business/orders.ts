@@ -20,6 +20,17 @@ export function canMarkSent(shipment: Pick<Shipment, "status">): boolean {
   return shipment.status === "READY_TO_DISPATCH" || shipment.status === "LABEL_CREATED";
 }
 
+/** A parcel whose price still has to be chosen. */
+export const needsLabel = (shipment: Pick<Shipment, "status" | "providerKey">) => shipment.providerKey === "SHIPPO" && shipment.status === "LABEL_PENDING";
+
+/** A label can be printed again until the parcel is on its way for good. */
+export const canPrintLabel = (shipment: Pick<Shipment, "status" | "packages">) =>
+  (shipment.status === "LABEL_CREATED" || shipment.status === "IN_TRANSIT") && shipment.packages.some((p) => p.labelAvailable);
+
+/** Not handed over and without a label: its items can go into another parcel. */
+export const canRemoveParcel = (shipment: Pick<Shipment, "status" | "packages">) =>
+  (shipment.status === "LABEL_PENDING" || shipment.status === "READY_TO_DISPATCH") && !shipment.packages.some((p) => p.labelAvailable);
+
 const WAITING = new Set(["PLACED", "ACCEPTED", "PROCESSING", "PARTIALLY_DISPATCHED"]);
 
 export function sendBy(

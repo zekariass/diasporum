@@ -7,7 +7,7 @@ import type { SHOP_RULES } from "./shop-settings";
 import type {
   AdCheckout, AdDailyReport, AdDeposit, AdFunding, AdMetricRow, AdPricing, AttributeDefinition, BusinessLocation, BuyerProblem, BuyerReview, Category,
   ChatMessage, Conversation, ConversationReport, ConversationThread, DirectoryDailyReport, DirectoryProfile, DiscountCode, EventCategory, EventDailyReport,
-  EventDetail, EventMoney, EventMoneyReport, EventPayoutAccount, GuestPage, InventoryRow, ManagedEventPage, Market, MyCommunity, OwnPost, Page, PayoutFields,
+  EventDetail, EventMoney, EventMoneyReport, EventPayoutAccount, GuestPage, InventoryRow, LabelRate, ManagedEventPage, Market, MyCommunity, OwnPost, Page, PayoutFields,
   ParticipantPage, Place, ProductCounts, ProfileDetail, PromoCode, PromoCodeReport, RatingSummary, RefundRequest, ReturnCounts, Review, SellerOrderDetail, SellerOrderSummary,
   SellerProduct, SellerProductRow, SellerReturn, SellerShopDetail, Shipment, ShippingConfig, ShippingMethod, ShippingProfile, ShippingZone, ShopCodeReport, ShopCommunity, ShopDailyReport, ShopDashboard, ShopEarnings, ShopMoneyReport, ShopPayoutSettings,
   ShopProductReport, ShopReturnReport, ShopReviewReport, SingleEventReport, TeamMember, TicketOrderPage, TicketRefundReport, TicketSales, TicketSettings,
@@ -77,6 +77,20 @@ export const createShipment = (
   orderId: string,
   body: { items: { orderItemId: string; quantity: number }[]; carrierName: string; trackingNumber: string | null },
 ) => apiFetch<Shipment>(`${orderPath(shopId, orderId)}/shipments`, { method: "POST", body: { mode: "EXTERNAL", ...body } });
+/** A parcel that waits for a label. Its items are taken until it gets one or is removed. */
+export const createParcel = (shopId: string, orderId: string, body: { items: { orderItemId: string; quantity: number }[]; packages: unknown[] }) =>
+  apiFetch<Shipment>(`${orderPath(shopId, orderId)}/shipments`, { method: "POST", body: { mode: "SHIPPO", ...body } });
+const parcelPath = (shopId: string, orderId: string, shipmentId: string) => `${orderPath(shopId, orderId)}/shipments/${seg(shipmentId)}`;
+/** Asks the delivery companies again, which ends the prices they gave before. */
+export const labelRates = (shopId: string, orderId: string, shipmentId: string) => apiFetch<LabelRate[]>(`${parcelPath(shopId, orderId, shipmentId)}/rates`);
+export const buyLabel = (shopId: string, orderId: string, shipmentId: string, rateId: string) =>
+  apiFetch<Shipment>(`${parcelPath(shopId, orderId, shipmentId)}/label`, { method: "POST", body: { rateId } });
+/** Where the label can be opened for a short while. */
+export const labelFile = (shopId: string, orderId: string, shipmentId: string) => apiFetch<{ url: string }>(`${parcelPath(shopId, orderId, shipmentId)}/label`);
+export const cancelLabel = (shopId: string, orderId: string, shipmentId: string) =>
+  apiFetch<Shipment>(`${parcelPath(shopId, orderId, shipmentId)}/label`, { method: "DELETE" });
+export const removeParcel = (shopId: string, orderId: string, shipmentId: string) =>
+  apiFetch<SellerOrderDetail>(`${parcelPath(shopId, orderId, shipmentId)}/cancel`, { method: "POST" });
 export const dispatchShipment = (shopId: string, orderId: string, shipmentId: string) =>
   apiFetch<SellerOrderDetail>(`${orderPath(shopId, orderId)}/shipments/${seg(shipmentId)}/dispatch`, { method: "POST" });
 
