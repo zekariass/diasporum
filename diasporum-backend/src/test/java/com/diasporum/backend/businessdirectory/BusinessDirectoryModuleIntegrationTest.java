@@ -438,7 +438,7 @@ class BusinessDirectoryModuleIntegrationTest {
         var mine = engagement.createReview(reviewer, business.id(), 4, "Lovely injera");
         engagement.createReview(reviewer2, business.id(), 5, "Newer review on page one");
         // Even when the viewer's review is not on the first page, it is found directly.
-        assertFalse(engagement.reviews(reviewer, business.id(), null, 1).items().get(0).mine());
+        assertFalse(engagement.reviews(reviewer, business.id(), false, null, 1).items().get(0).mine());
         var found = engagement.myReview(reviewer, business.id());
         assertEquals(mine.id(), found.id());
         assertTrue(found.mine());
@@ -648,7 +648,7 @@ class BusinessDirectoryModuleIntegrationTest {
                 .compareTo(new BigDecimal("2.00")));
         var response = engagement.respondToReview(owner, business.id(), first.id(), "Thank you");
         assertEquals("Thank you", response.ownerResponse());
-        assertEquals(2, engagement.reviews(reviewer, business.id(), null, 20).items().size());
+        assertEquals(2, engagement.reviews(reviewer, business.id(), false, null, 20).items().size());
 
         UUID report = engagement.reportReview(reviewer2, business.id(), first.id(), "SPAM", null);
         assertNotNull(report);
@@ -656,6 +656,53 @@ class BusinessDirectoryModuleIntegrationTest {
                 business.id(), first.id(), "SPAM", null));
         engagement.deleteReview(reviewer, business.id(), first.id());
         assertEquals(1, engagement.rating(reviewer, business.id()).reviewCount());
+    }
+
+    @Test
+    void managersReadAndAnswerReviewsWhileTheProfileIsADraft() {
+        var business = published(owner, "Review Bakery");
+        var first = engagement.createReview(reviewer, business.id(), 5, "Excellent");
+        var second = engagement.createReview(reviewer2, business.id(), 3, null);
+        directory.unpublish(owner, business.id());
+        assertThrows(ResponseStatusException.class,
+                () -> engagement.reviews(reviewer, business.id(), false, null, 20));
+        assertThrows(ResponseStatusException.class, () -> engagement.rating(reviewer, business.id()));
+        assertEquals(2, engagement.rating(owner, business.id()).reviewCount());
+        assertEquals(List.of(second.id(), first.id()), engagement.reviews(owner, business.id(), true, null, 20)
+                .items().stream().map(r -> r.id()).toList());
+        engagement.respondToReview(owner, business.id(), second.id(), "Thank you");
+        assertEquals(List.of(first.id()), engagement.reviews(owner, business.id(), true, null, 20)
+                .items().stream().map(r -> r.id()).toList());
+        assertEquals(2, engagement.reviews(owner, business.id(), false, null, 20).items().size());
+    }
+
+    @Test
+    void allPhotosOfAProfileAreSavedInOneStep() {
+        var business = published(owner, "Photo Studio");
+        UUID logo = businessImage(owner, "business/set-logo");
+        UUID cover = businessImage(owner, "business/set-cover");
+        UUID one = businessImage(owner, "business/set-1");
+        UUID two = businessImage(owner, "business/set-2");
+        directory.replaceMedia(owner, business.id(), logo, cover, List.of(one, two));
+        // Photos change places and a new logo comes in; what was the logo is taken off.
+        UUID next = businessImage(owner, "business/set-logo-2");
+        directory.replaceMedia(owner, business.id(), next, two, List.of(one, cover));
+        var media = directory.media(reviewer, business.id());
+        assertEquals(List.of(next, two, one, cover), media.stream().map(m -> m.mediaId()).toList());
+        assertEquals(List.of("LOGO", "COVER", "GALLERY", "GALLERY"), media.stream().map(m -> m.role()).toList());
+        assertFalse("READY".equals(jdbc.queryForObject("SELECT status::text FROM media_objects WHERE id=?",
+                String.class, logo)));
+
+        assertThrows(ResponseStatusException.class,
+                () -> directory.replaceMedia(reviewer, business.id(), null, null, List.of()));
+        assertThrows(ResponseStatusException.class,
+                () -> directory.replaceMedia(owner, business.id(), next, next, List.of()));
+        UUID foreign = businessImage(reviewer, "business/set-foreign");
+        assertThrows(ResponseStatusException.class,
+                () -> directory.replaceMedia(owner, business.id(), foreign, null, List.of()));
+        assertEquals(4, directory.media(owner, business.id()).size());
+        directory.replaceMedia(owner, business.id(), null, null, List.of());
+        assertTrue(directory.media(owner, business.id()).isEmpty());
     }
 
     @Test
@@ -825,7 +872,7 @@ class BusinessDirectoryModuleIntegrationTest {
         assertTrue(engagement.saved(reviewer, null, 20).items().isEmpty());
         assertThrows(ResponseStatusException.class, () -> directory.detail(reviewer, profile.id()));
         assertThrows(ResponseStatusException.class,
-                () -> engagement.reviews(reviewer, profile.id(), null, 20));
+                () -> engagement.reviews(reviewer, profile.id(), false, null, 20));
         assertThrows(ResponseStatusException.class, () -> directory.contact(reviewer, profile.id()));
         assertThrows(ResponseStatusException.class,
                 () -> directory.unpublish(owner, profile.id()));
