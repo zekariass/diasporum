@@ -2,7 +2,7 @@ import { currencyExponent, fromMinor, toMinor } from "./currency.ts";
 import { money, plural } from "./format.ts";
 import type { StatusLook } from "./labels.ts";
 import { isUuid } from "./paths.ts";
-import type { Money, ShippingMethod, ShippingProfile, ShippingZone, SellerShopDetail } from "./types.ts";
+import type { Money, MyCommunity, ShippingMethod, ShippingProfile, ShippingZone, SellerShopDetail, ShopCommunity } from "./types.ts";
 
 /** Shop settings: what each form holds, what is sent for it, and how the settings read. */
 
@@ -305,6 +305,59 @@ export function methodDays({ rules: { transitMinDays: min, transitMaxDays: max }
 /** The zone and method asked for in an address, or null when they aren't there (any more). */
 export function findMethod(zones: readonly ShippingZone[], zoneId: string, methodId: string): ShippingMethod | null {
   return zones.find((z) => z.id === zoneId)?.methods.find((m) => m.id === methodId) ?? null;
+}
+
+// ---------------------------------------------------------------- communities
+
+export const MAX_SHOP_COMMUNITIES = 10;
+
+export interface CommunitiesDraft {
+  chosen: string[];
+  /** "" for none. */
+  home: string;
+}
+
+export interface CommunityChoice {
+  id: string;
+  name: string;
+  /** Why it can't be added. Null when it can, or when the shop is in it already. */
+  blocked: "PREMIUM" | null;
+  member: boolean;
+  /** It can be the shop's home community. */
+  canBeHome: boolean;
+}
+
+/**
+ * What this person can choose from, as the backend decides it: communities they belong to, of which only
+ * their own home community is free, and every community the shop is in already, whoever added it.
+ */
+export function communityChoices(mine: readonly MyCommunity[], stored: readonly ShopCommunity[], premium: boolean): CommunityChoice[] {
+  const own = mine.map((c): CommunityChoice => {
+    const link = stored.find((s) => s.communityId === c.communityId);
+    const free = premium || c.accessType === "DEFAULT";
+    return { id: c.communityId, name: c.communityName, member: true, blocked: free || link ? null : "PREMIUM", canBeHome: free || link?.home === true };
+  });
+  const others = stored.filter((s) => !mine.some((c) => c.communityId === s.communityId))
+    .map((s): CommunityChoice => ({ id: s.communityId, name: s.name, member: false, blocked: null, canBeHome: s.home }));
+  return [...own, ...others];
+}
+
+export const draftFromCommunities = (stored: readonly ShopCommunity[]): CommunitiesDraft => ({
+  chosen: stored.map((c) => c.communityId), home: stored.find((c) => c.home)?.communityId ?? "",
+});
+
+/** Ticks a community or takes it away. The home community goes with it. */
+export function toggleCommunity({ chosen, home }: CommunitiesDraft, id: string, on: boolean): CommunitiesDraft {
+  const rest = chosen.filter((c) => c !== id);
+  return on ? { chosen: [...rest, id], home } : { chosen: rest, home: home === id ? "" : home };
+}
+
+export function communitiesInput(form: unknown): Result<{ input: { communityIds: string[]; homeCommunityId: string | null } }> {
+  const f = texts(form, ["home"]);
+  const chosen = f && ids((form as Record<string, unknown>).chosen);
+  if (!chosen || (f.home !== "" && !chosen.includes(f.home))) return fail(BROKEN);
+  if (chosen.length > MAX_SHOP_COMMUNITIES) return fail(`A shop can be in up to ${MAX_SHOP_COMMUNITIES} communities.`);
+  return { ok: true, input: { communityIds: chosen, homeCommunityId: f.home || null } };
 }
 
 // ---------------------------------------------------------------- rules buyers can read

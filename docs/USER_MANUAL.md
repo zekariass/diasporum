@@ -397,7 +397,7 @@ If you run a business as well as your own shop, switch between them at the top. 
 
 Graphs cover 7 days, 30 days or 12 weeks. **Table** shows the same numbers as a list.
 
-What you see depends on your role in the business: for example, only owners and administrators can change prices or give ticket buyers their money back. Shipping labels, payout accounts and the communities of your shop are in the app. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. To scan tickets at the door, use the app too.
+What you see depends on your role in the business: for example, only owners and administrators can change prices or give ticket buyers their money back. Shipping labels and payout accounts are in the app. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. To scan tickets at the door, use the app too.
 
 The shop opens country by country. A country’s checkout or seller sign-up can be off until the platform switches it on.
 
@@ -414,6 +414,7 @@ Owners and administrators find these under **Products → Shop settings**. At th
 - **Your shop**: name, description, logo, cover and up to 8 photos. Dyaspor checks these. If you change them while the shop is open, buyers can’t see it until the change is approved.
 - **Sending orders**: the address parcels leave from, how many days you need, and your usual parcel. You choose whether product pages show your town.
 - **Delivery**: first add an area, which is a group of countries. Then add ways to deliver to it: one price, by weight, free from an amount, free, or your own courier.
+- **Communities**: choose up to 10 communities where buyers come across your shop, and the one your shop calls home. Your own home community is free. For the others you belong to, you need Premium. Buyers in other communities can still find your shop and order from it.
 - **Rules buyers can read**: returns (needed), delivery, cancelling, refunds, terms of sale and privacy. Orders already placed keep the rules they were placed under.
 
 **Pause shop** hides the shop until you choose **Open shop again**. A new shop, or one that wasn’t approved, has **Send for review** instead.

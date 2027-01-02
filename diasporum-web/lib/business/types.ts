@@ -513,6 +513,14 @@ export interface SellerShopDetail {
   readiness: { key: string; ok: boolean }[];
 }
 
+/** A community where buyers can look for the shop. */
+export interface ShopCommunity {
+  communityId: string;
+  name: string;
+  /** The shop's own community, shown first on its page. */
+  home: boolean;
+}
+
 export interface ShippingMethod {
   id: string;
   name: string;
@@ -629,6 +637,8 @@ export interface MyCommunity {
   communityId: string;
   communityName: string;
   destinationCountryId: string;
+  /** DEFAULT for the person's own home community. */
+  accessType?: string;
 }
 
 export interface TicketSettings {

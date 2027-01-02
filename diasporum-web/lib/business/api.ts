@@ -9,7 +9,7 @@ import type {
   ChatMessage, Conversation, ConversationReport, ConversationThread, DirectoryDailyReport, DirectoryProfile, DiscountCode, EventCategory, EventDailyReport,
   EventDetail, EventMoney, EventMoneyReport, EventPayoutAccount, GuestPage, InventoryRow, ManagedEventPage, Market, MyCommunity, OwnPost, Page,
   ParticipantPage, Place, ProductCounts, ProfileDetail, PromoCode, PromoCodeReport, RatingSummary, RefundRequest, ReturnCounts, Review, SellerOrderDetail, SellerOrderSummary,
-  SellerProduct, SellerProductRow, SellerReturn, SellerShopDetail, Shipment, ShippingConfig, ShippingMethod, ShippingProfile, ShippingZone, ShopCodeReport, ShopDailyReport, ShopDashboard, ShopEarnings, ShopMoneyReport, ShopPayoutSettings,
+  SellerProduct, SellerProductRow, SellerReturn, SellerShopDetail, Shipment, ShippingConfig, ShippingMethod, ShippingProfile, ShippingZone, ShopCodeReport, ShopCommunity, ShopDailyReport, ShopDashboard, ShopEarnings, ShopMoneyReport, ShopPayoutSettings,
   ShopProductReport, ShopReturnReport, ShopReviewReport, SingleEventReport, TeamMember, TicketOrderPage, TicketRefundReport, TicketSales, TicketSettings,
   TicketSummary, TicketType,
 } from "./types";
@@ -187,6 +187,10 @@ export const updateShopMedia = (shopId: string, body: unknown) => send<SellerSho
 export const moveShop = (shopId: string, to: "pause" | "submit") => send<SellerShopDetail>(`${shopPath(shopId)}/${to}`, "POST");
 export const updateShopPolicy = (shopId: string, policyType: (typeof SHOP_RULES)[number]["type"], text: string) =>
   send<SellerShopDetail>(`${shopPath(shopId)}/policies/${policyType}`, "PUT", { text });
+/** Home first. */
+export const shopCommunities = (shopId: string) => apiFetch<ShopCommunity[]>(`${shopPath(shopId)}/communities`);
+export const saveShopCommunities = (shopId: string, body: { communityIds: string[]; homeCommunityId: string | null }) =>
+  send<ShopCommunity[]>(`${shopPath(shopId)}/communities`, "PUT", body);
 export const shippingConfig = (shopId: string) => apiFetch<ShippingConfig>(`${shopPath(shopId)}/shipping`);
 export const updateDispatch = (shopId: string, body: unknown) => send<ShippingProfile>(`${shopPath(shopId)}/shipping/profile`, "PUT", body);
 /** Adds a delivery area (`zoneId` null) or changes one. */
@@ -230,6 +234,7 @@ export const eventCover = (eventId: string) => orNone(apiFetch<{ downloadUrl: st
 export const eventCategories = (countryId: string) =>
   apiFetch<{ items: EventCategory[] }>("/events/categories", { query: { countryId } }).then((c) => c.items);
 /** The communities the signed-in person belongs to, the main one first. */
+export const hasPremium = () => apiFetch<{ premium: boolean }>("/me/billing/benefits").then((b) => b.premium);
 export async function myCommunities(): Promise<MyCommunity[]> {
   const access = await apiFetch<{ defaultCommunityId: string | null; communities: MyCommunity[] }>("/communities/my-access");
   const main = (c: MyCommunity) => (c.communityId === access.defaultCommunityId ? 0 : 1);

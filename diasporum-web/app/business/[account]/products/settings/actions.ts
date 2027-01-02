@@ -5,7 +5,7 @@ import type { ActionState } from "@/components/business/action-form";
 import { attempt, pickShop, refreshDashboard, requireAccount, type Account } from "@/lib/business/access";
 import * as api from "@/lib/business/api";
 import { accountPath } from "@/lib/business/paths";
-import { areaInput, dispatchInput, findMethod, methodInput, ruleText, shopInput, shopRule } from "@/lib/business/shop-settings";
+import { areaInput, communitiesInput, dispatchInput, findMethod, methodInput, ruleText, shopInput, shopRule } from "@/lib/business/shop-settings";
 import type { SellerShop } from "@/lib/business/types";
 
 /* Settings of a shop. Everything in the arguments comes from the browser; the backend checks the member's role on every call. */
@@ -119,6 +119,16 @@ async function remove(call: () => Promise<void>): Promise<ActionState> {
   if (!done.ok) return { error: done.error };
   refreshDashboard();
   return {};
+}
+
+export async function saveCommunities(target: ShopTarget, form: unknown): Promise<ActionState> {
+  const at = await shopOf(target);
+  if (!at) return BROKEN;
+  const built = communitiesInput(form);
+  if (!built.ok) return { error: built.error };
+  const saved = await attempt(() => api.saveShopCommunities(at.shop.id, built.input));
+  if (!saved.ok) return { error: saved.error };
+  open(at, "yes");
 }
 
 export async function saveRule(target: ShopTarget, slug: string, form: unknown): Promise<ActionState> {

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  addressLines, areaInput, countryList, daysText, dispatchInput, draftFromDispatch, draftFromMethod, draftFromShop, findMethod, methodDays,
-  methodInput, methodPrice, missingSteps, needsReview, ruleText, setupIsDone, shopInput, shopMove, shopRule, shopStatus,
+  addressLines, areaInput, communitiesInput, communityChoices, countryList, daysText, dispatchInput, draftFromCommunities, draftFromDispatch,
+  draftFromMethod, draftFromShop, findMethod, methodDays, methodInput, methodPrice, missingSteps, needsReview, ruleText, setupIsDone,
+  shopInput, shopMove, shopRule, shopStatus, toggleCommunity,
 } from "./shop-settings.ts";
-import type { SellerShopDetail, ShippingMethod, ShippingProfile } from "./types.ts";
+import type { MyCommunity, SellerShopDetail, ShippingMethod, ShippingProfile } from "./types.ts";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
@@ -171,6 +172,32 @@ test("a method is only found in its own area", () => {
   assert.equal(findMethod(zones, id(1), id(20))?.name, "Standard");
   assert.equal(findMethod(zones, id(2), id(20)), null);
   assert.equal(findMethod(zones, "x", "y"), null);
+});
+
+test("a shop can be in the seller's own communities and the ones it is in already", () => {
+  const [main, second, third, colleagues] = ["1", "2", "3", "4"].map((n) => `${n.repeat(8)}-0000-4000-8000-000000000000`);
+  const mine = [main, second, third].map((id): MyCommunity => ({
+    communityId: id, communityName: id[0], destinationCountryId: "c", accessType: id === main ? "DEFAULT" : "ORIGIN_EXTENDED",
+  }));
+  const stored = [{ communityId: colleagues, name: "4", home: true }, { communityId: second, name: "2", home: false }];
+  const free = communityChoices(mine, stored, false);
+  assert.deepEqual(free.map((c) => [c.name, c.blocked, c.canBeHome, c.member]), [
+    ["1", null, true, true], ["2", null, false, true], ["3", "PREMIUM", false, true], ["4", null, true, false],
+  ]);
+  const premium = communityChoices(mine, stored, true);
+  assert.deepEqual(premium.map((c) => [c.blocked, c.canBeHome]), [[null, true], [null, true], [null, true], [null, true]]);
+
+  const start = draftFromCommunities(stored);
+  assert.deepEqual(start, { chosen: [colleagues, second], home: colleagues });
+  assert.deepEqual(toggleCommunity(start, main, true), { chosen: [colleagues, second, main], home: colleagues });
+  assert.deepEqual(toggleCommunity(start, colleagues, false), { chosen: [second], home: "" });
+  assert.deepEqual(communitiesInput(start), { ok: true, input: { communityIds: [colleagues, second], homeCommunityId: colleagues } });
+  assert.deepEqual(communitiesInput({ chosen: [], home: "" }), { ok: true, input: { communityIds: [], homeCommunityId: null } });
+  assert.equal(communitiesInput({ chosen: [second], home: main }).ok, false);
+  assert.equal(communitiesInput({ chosen: ["../x"], home: "" }).ok, false);
+  assert.equal(communitiesInput({ chosen: "x" }).ok, false);
+  const eleven = Array.from({ length: 11 }, (_, i) => `${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`);
+  assert.equal(communitiesInput({ chosen: eleven, home: "" }).ok, false);
 });
 
 test("rules have an address and need words", () => {
