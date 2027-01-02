@@ -1,6 +1,6 @@
 /**
  * PromoCodeEditor — bottom sheet to add or edit a promo code. The code and
- * discount type are fixed once created (the backend ignores them on PATCH),
+ * discount type are fixed once created (the backend ignores them on PUT),
  * so editing only changes the value, limits, ticket types, end date and
  * active state.
  */

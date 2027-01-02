@@ -212,6 +212,25 @@ describe("EventTicketingScreen", () => {
     expect(await screen.findByText("10% off · Used 0 times")).toBeTruthy();
   });
 
+  it("takes a promo code's limits away when they are emptied", async () => {
+    const stored = { ...promoView, maxUses: 50, usedCount: 5 };
+    routeGets(settings({ ticketed: true, currencyCode: "GBP" }), [ticketType()], [stored]);
+    mockClient.put.mockResolvedValue({ ...stored, maxUses: null, maxUsesPerUser: null });
+    await mount();
+    await fireEvent.press(await screen.findByText("EARLY"));
+    await fireEvent.changeText(screen.getByLabelText("Total uses (optional)"), "");
+    await fireEvent.changeText(screen.getByLabelText("Uses per person (optional)"), "");
+    await fireEvent.press(lastByLabel("Save changes"));
+    await waitFor(() =>
+      expect(mockClient.put).toHaveBeenCalledWith(
+        "/api/v1/events/e1/ticketing/promo-codes/p1",
+        { discountValue: 10, maxUses: null, maxUsesPerUser: null, applicableTicketTypeIds: null, active: true },
+        { authenticated: true },
+      ),
+    );
+    expect(await screen.findByText("10% off · Used 5 times")).toBeTruthy();
+  });
+
   it("shows the server's reason when saving a ticket type fails", async () => {
     routeGets(settings({ ticketed: true, currencyCode: "GBP" }));
     mockClient.post.mockRejectedValue(

@@ -82,8 +82,8 @@ lib/
 - Ticket refunds: only owners and administrators decide (`managesEventMoney()`). When the payment company can't be reached the refund still counts as
   given: the backend keeps sending it.
 - Discount codes (shop) and promo codes (event): `lib/business/codes.ts` works out a code's state, checks the form and builds what is sent. A shop code can
-  only be paused, turned back on or ended; a promo code is changed with `PUT`, where a limit, end date or ticket list left out goes away (`PATCH`, which
-  the app uses, keeps it). `SHOP_ADMIN` makes shop codes, `ORDERS` or `FINANCE` sees them.
+  only be paused, turned back on or ended; a promo code is changed with `PUT`, where a limit, end date or ticket list left out goes away (`PATCH`
+  keeps it; the app uses `PUT` too). `SHOP_ADMIN` makes shop codes, `ORDERS` or `FINANCE` sees them.
 - Ads: the form makes one kind of ad, a promoted listing paid per 1,000 views. `editableAd()` says whether a campaign is one of those; others are
   shown, paid, paused and stopped here but changed in the app. Saving replaces the campaign: `buildAdInput` sends back what the form doesn't show.
 - Paying for an ad opens the provider's own page; no card details touch this site. It comes back to `/business/paid`, which asks the backend to
