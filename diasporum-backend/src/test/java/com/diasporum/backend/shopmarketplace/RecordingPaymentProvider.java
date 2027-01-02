@@ -19,6 +19,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class RecordingPaymentProvider implements PaymentProvider {
     public static final String KEY = "TESTPAY";
 
+    /** Return and refresh address of the last onboarding link. */
+    public volatile List<String> onboardingReturnUrls = List.of();
     public final Map<String, CheckoutStatus> checkouts = new ConcurrentHashMap<>();
     public final Map<String, TransferResult> transfersByKey = new ConcurrentHashMap<>();
     public final Map<String, Long> transferAmountByKey = new ConcurrentHashMap<>();
@@ -154,6 +156,7 @@ public class RecordingPaymentProvider implements PaymentProvider {
 
     @Override
     public OnboardingLinkResult accountLink(String connectedAccountId, String returnUrl, String refreshUrl) {
+        onboardingReturnUrls = List.of(returnUrl, refreshUrl);
         return new OnboardingLinkResult("https://onboard.test.invalid/" + connectedAccountId, Instant.now().plusSeconds(300));
     }
 

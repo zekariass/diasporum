@@ -791,7 +791,18 @@ export interface EventPayoutAccount {
   mobileMoneyProvider: string | null;
   mobileMoneyPhone: string | null;
   verificationStatus: string;
+  /** Why it was turned down. */
+  verificationNotes: string | null;
   isDefault: boolean;
+}
+
+/** What an account of one kind needs in a country. */
+export interface PayoutFields {
+  payoutMethod: string;
+  requiredFields: string[];
+  optionalFields: string[];
+  fieldLabels: Record<string, unknown>;
+  fieldPatterns: Record<string, unknown>;
 }
 
 export interface CurrencySeries {
@@ -834,16 +845,33 @@ export interface ShopEarnings {
   payoutHistory: ShopPayout[];
 }
 
+/** Where a shop's money goes. Numbers are masked. */
+export interface ShopPayoutAccount {
+  id: string;
+  /** CONNECTED_ACCOUNT is one the payment company holds, set up on its own page. */
+  destinationType: string;
+  providerKey: string;
+  providerDisplayName: string;
+  displayLabel: string | null;
+  currencyCode: string | null;
+  verificationStatus: string;
+  onboardingStatus: string;
+  isDefault: boolean;
+  eligibleForPayout: boolean;
+  ineligibleReason: string | null;
+}
+
+/** A way to be paid that exists in the seller's country. */
+export interface PayoutMethod {
+  destinationType: string;
+  providerKey: string;
+  providerDisplayName: string;
+  currencyCode: string;
+}
+
 export interface ShopPayoutSettings {
-  accounts: {
-    id: string;
-    providerDisplayName: string;
-    displayLabel: string | null;
-    currencyCode: string | null;
-    isDefault: boolean;
-    eligibleForPayout: boolean;
-    ineligibleReason: string | null;
-  }[];
+  availableMethods: PayoutMethod[];
+  accounts: ShopPayoutAccount[];
   /** Days between delivery and payout. */
   holdDays: number;
 }

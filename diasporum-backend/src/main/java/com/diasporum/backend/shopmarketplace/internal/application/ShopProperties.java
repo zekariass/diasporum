@@ -26,6 +26,8 @@ public record ShopProperties(
         String paymentCancelUrl,
         String connectReturnUrl,
         String connectRefreshUrl,
+        /** The website's page for sellers coming back from connected-account onboarding they started there. */
+        String connectWebUrl,
         /** App deep link for an order ({@code {ORDER_ID}} replaced); default diasporummobile://shop/orders/{ORDER_ID}. */
         String appOrderUrl,
         String taxEnvironment,
@@ -55,6 +57,17 @@ public record ShopProperties(
         stripe = stripe == null ? new Stripe(null, null, null, null, null) : stripe;
         shippo = shippo == null ? new Shippo(null, null, null) : shippo;
         fulfilment = fulfilment == null ? new Fulfilment(null, null, null, null) : fulfilment;
+    }
+
+    /**
+     * Where the provider's onboarding page sends a seller who started on the website: {@code again} when
+     * the link ran out before they finished. Null when the website's page isn't configured.
+     */
+    public String connectWebUrlFor(java.util.UUID shopId, boolean again) {
+        if (connectWebUrl == null || !(connectWebUrl.startsWith("https://") || connectWebUrl.startsWith("http://localhost"))) {
+            return null;
+        }
+        return connectWebUrl + "?shop=" + shopId + (again ? "&again=1" : "");
     }
 
     /** The configured hosted-checkout success URL for this order, or null when unset. */

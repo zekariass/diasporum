@@ -75,6 +75,7 @@ import org.testcontainers.utility.DockerImageName;
         "diasporum.payments.payout-data-key=" + ShopCountryCoverageIntegrationTest.PAYOUT_KEY,
         "diasporum.shop.connect-return-url=https://app.test/connect/return",
         "diasporum.shop.connect-refresh-url=https://app.test/connect/refresh",
+        "diasporum.shop.connect-web-url=https://site.test/business/payouts",
         "diasporum.shop.payment-return-url=https://api.test/api/v1/shop/checkout/return?result=success&orderId={ORDER_ID}",
         "diasporum.shop.payment-cancel-url=https://api.test/api/v1/shop/checkout/return?result=cancelled&orderId={ORDER_ID}"})
 @Testcontainers
@@ -684,10 +685,16 @@ class ShopCountryCoverageIntegrationTest {
         otherProvider.reset();
         otherProvider.enabled = false;
         assertEquals("PAYOUT_METHOD_NOT_AVAILABLE", assertThrows(ResponseStatusException.class,
-                () -> sellers.onboardingLink(owner, otherShop)).getReason(), "the routed adapter is not installed");
+                () -> sellers.onboardingLink(owner, otherShop, false)).getReason(), "the routed adapter is not installed");
         otherProvider.enabled = true;
         try {
-            assertTrue(sellers.onboardingLink(owner, otherShop).url().contains("connect-account-" + otherSeller));
+            assertTrue(sellers.onboardingLink(owner, otherShop, false).url().contains("connect-account-" + otherSeller));
+            assertEquals(List.of("https://app.test/connect/return", "https://app.test/connect/refresh"),
+                    otherProvider.onboardingReturnUrls);
+            // Started on the website, the seller comes back to the website.
+            sellers.onboardingLink(owner, otherShop, true);
+            assertEquals(List.of("https://site.test/business/payouts?shop=" + otherShop,
+                    "https://site.test/business/payouts?shop=" + otherShop + "&again=1"), otherProvider.onboardingReturnUrls);
             assertEquals("OTHERPAY", jdbc.queryForObject("SELECT provider_key FROM seller_payment_accounts "
                     + "WHERE seller_id=?", String.class, otherSeller));
             // The status refresh asks the provider that holds the account.

@@ -11,7 +11,7 @@ business dashboard for sellers, and a hidden platform-admin console wired to the
 - `/p/[id]`, `/invite` — landing pages for links shared from the app (`components/share/`, `lib/share/`). Fixed copy only: no post content (posts are members-only) and nothing from the URL is rendered; "Open in the app" uses `diasporummobile://posts/<id>` / `community/<c>` (valid UUID `?c=`) / home. Both noindex; robots disallows `/p/`
 - `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json` — app-link verification for `/p/*`, `/events/*`, `/invite`, built per request from `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` (unset → 404); excluded from the proxy matcher
 - Admin console — mounted at `/{ADMIN_CONSOLE_SLUG}/...` (see below); ad review, moderation, billing (read-only) and shop finance (manual payouts, payee accounts, failures, reconciliation, markets, provider accounts), ticketing (organiser payouts, payout accounts, refunds, fee rules), community access (module flags, community activation, country-change waivers) and taxonomy (country categories) are wired end to end
-- Business dashboard — `/business/...` (see below): sign-in, account switcher, Overview, Orders, Returns, Messages, Products (with discount codes, reviews and shop settings), Events (with promo codes, refunds and cancelling), Ads (with card payment), Directory and Money with graphs, and Team. Accepting a team invitation, the business plan, verifying or deleting a directory profile, changing ads with own pictures or other pricing, manual transfers, shipping labels, payout accounts and check-in are in the app only
+- Business dashboard — `/business/...` (see below): sign-in, account switcher, Overview, Orders, Returns, Messages, Products (with discount codes, reviews and shop settings), Events (with promo codes, refunds and cancelling), Ads (with card payment), Directory and Money (with payout accounts) with graphs, and Team. Accepting a team invitation, the business plan, verifying or deleting a directory profile, changing ads with own pictures or other pricing, manual transfers, shipping labels and check-in are in the app only
 - `robots.ts` / `sitemap.ts` list public pages only (event URLs come from the public API)
 - Unit tests: `npm test` (Node's built-in runner on `lib/**/*.test.ts`; keep tested modules import-free or use `.ts` extensions)
 
@@ -90,6 +90,8 @@ lib/
   shown, paid, paused and stopped here but changed in the app. Saving replaces the campaign: `buildAdInput` sends back what the form doesn't show.
 - Paying for an ad opens the provider's own page; no card details touch this site. It comes back to `/business/paid`, which asks the backend to
   confirm the payment before it says anything: nothing in that address is proof. Funding calls send `X-Client-Platform: WEB`.
+- Payout account numbers are only sent on to the backend, which stores them encrypted and returns them masked: never log them or put them in a
+  message. Setting up Stripe opens Stripe's own page, which comes back to `/business/payouts`
 - Directory pages get their profile through `requireProfile()`, which answers 404 unless it belongs to the account in the URL. `managesDirectory()` says
   whose role includes it, `planIsFull()` whether the plan has room for another profile or location.
 - Saving a profile sends only what changed (`buildProfileInput`); saving a location sends all of it. Photos are saved as one set with

@@ -57,11 +57,11 @@ export function shopMove({ status, publishedAt }: { status: string; publishedAt:
   return ["DRAFT", "REJECTED", "PAUSED"].includes(status) ? "submit" : null;
 }
 
-const MISSING: readonly { key: string; text: string; page?: string; link?: string }[] = [
+const MISSING: readonly { key: string; text: string; /** One of the settings pages. */ page?: string; link?: string }[] = [
   { key: "SHIPPING_PROFILE", text: "Say where you send parcels from.", page: "dispatch", link: "Add the address" },
   { key: "SHIPPING_METHODS", text: "Add at least one way to deliver.", page: "delivery/new", link: "Add a delivery area" },
   { key: "RETURNS_POLICY", text: "Write your rules for returns.", page: "rules/returns", link: "Write them" },
-  { key: "PAYMENT_ACCOUNT", text: "Finish your payout details in the Dyaspor app, so that buyers can pay you." },
+  { key: "PAYMENT_ACCOUNT", text: "Say where your money should go, so that buyers can pay you.", link: "Payout accounts" },
   { key: "SELLER_ACTIVE", text: "Dyaspor still has to approve you as a seller." },
   { key: "MARKET_CHECKOUT", text: "Dyaspor hasn't opened buying in your shop's country yet." },
 ];

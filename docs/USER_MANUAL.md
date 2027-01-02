@@ -392,12 +392,12 @@ If you run a business as well as your own shop, switch between them at the top. 
 | Events | See how tickets sell or who is going, and what you will be paid. **Create event**, change it, save it as a draft and **Publish** it. Set up **Ticket types** and **Promo codes**, and search the **Guest list**. Under **Orders and refunds**, answer buyers who want their money back or refund tickets yourself. On **Edit event** you can cancel the event, or delete it while nobody is going |
 | Ads | See how often your ads are viewed and clicked, and what they cost. **Create campaign**, **Add funds** by card, **Pause** and **Resume** |
 | Directory | See how many people message you and save your business. **Create profile**, change its details and photos, add locations with opening hours, **Publish** or **Unpublish** it, and reply to reviews |
-| Money | See what you earned and what was paid out, what is on hold and why, and ask for the payout of an event |
+| Money | See what you earned and what was paid out, what is on hold and why, and ask for the payout of an event. Under **Payout accounts**, choose where your money is sent |
 | Team | For owners and administrators. **Send invitation** by username, **Change role**, **Remove** someone or **Withdraw** an invitation, and see what each role can manage. The owner can hand the business over, and sees how much of the plan is used |
 
 Graphs cover 7 days, 30 days or 12 weeks. **Table** shows the same numbers as a list.
 
-What you see depends on your role in the business: for example, only owners and administrators can change prices or give ticket buyers their money back. Shipping labels and payout accounts are in the app. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. To scan tickets at the door, use the app too.
+What you see depends on your role in the business: for example, only owners and administrators can change prices or give ticket buyers their money back. Shipping labels are in the app. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. To scan tickets at the door, use the app too.
 
 The shop opens country by country. A country’s checkout or seller sign-up can be off until the platform switches it on.
 
@@ -418,6 +418,15 @@ Owners and administrators find these under **Products → Shop settings**. At th
 - **Rules buyers can read**: returns (needed), delivery, cancelling, refunds, terms of sale and privacy. Orders already placed keep the rules they were placed under.
 
 **Pause shop** hides the shop until you choose **Open shop again**. A new shop, or one that wasn’t approved, has **Send for review** instead.
+
+### Payout accounts on the website
+
+Find these under **Money → Payout accounts**. Money from a shop and money from tickets each have their own accounts. **Add account** asks for the details. Account numbers are stored encrypted, and afterwards only the last digits are shown.
+
+- **For shop sales**: a bank account or mobile money, whichever Dyaspor can pay in your shop’s country. Dyaspor checks the account before the first payout. Where Stripe is offered, **Set up with Stripe** opens Stripe’s own page and brings you back afterwards. **Use first** chooses the account your payouts go to. Owners, administrators and billing managers see and change these.
+- **For ticket sales**: what you fill in depends on the country of the account. You choose the account when you ask for a payout. Only owners and administrators see these.
+
+**Remove** takes an account off the list. That isn’t possible while money is on its way to it. To change an account, remove it and add it again.
 
 ### Discount and promo codes
 
@@ -823,6 +832,7 @@ Secrets are marked. Durations use ISO format, for example `PT15M` (15 minutes) o
 | `STRIPE_SECRET_KEY`, `STRIPE_TICKETS_WEBHOOK_SECRET` | Yes | none | Paid event tickets. Without them only free tickets work. |
 | `STRIPE_BILLING_WEBHOOK_SECRET`, `DIASPORUM_BILLING_STRIPE_RETURN_URL` | The first | none | Card payment for ads on the website, together with `STRIPE_SECRET_KEY`. The second must be an https address. |
 | `DIASPORUM_BILLING_WEB_RETURN_URL` |  | none (local: `http://localhost:3000/business/paid`) | Where a payment started on the website comes back to: `https://<site>/business/paid`. Without it the website can’t take payments for ads. |
+| `DIASPORUM_SHOP_CONNECT_WEB_URL` |  | none (local: `http://localhost:3000/business/payouts`) | Where Stripe sends a seller back to after setting up payouts on the website: `https://<site>/business/payouts`. Without it sellers can only set up Stripe in the app. |
 | `PAYOUT_DATA_ENCRYPTION_KEY` | Yes | none | Encrypts organisers’ and sellers’ payout details; required for payouts |
 | `DIASPORUM_TICKET_ALLOWED_CURRENCIES` |  | GBP, USD, CAD, EUR, AUD | Ticket currencies |
 | `DIASPORUM_SHOP_STRIPE_*`, `DIASPORUM_SHOP_SHIPPO_*` | Yes | none | Shop payments and shipping labels |
@@ -878,7 +888,7 @@ Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clip
    3. Set up the GDPR consent and iOS tracking messages in AdMob’s Privacy & messaging.
    4. Set `ADMOB_PUBLISHER_ID` on the website.
    5. Turn the switch on in the admin console.
-5. **Payments.** Tickets: Stripe keys on the server and the publishable key in the app. Shop: Stripe or ArifPay, plus payment routes in the admin console (checkout offers nothing until a route exists). The step-by-step guide is `diasporum-backend/docs/shop-payments/deployment-and-migration.md`. Premium and boosts: RevenueCat on both sides, with a product in each store for every Premium price and boost pack, and the RevenueCat webhook pointing at the server. Ethiopia: the ArifPay key, a veritas.et key, and the receiving accounts under **Plans and billing → Payment methods**.
+5. **Payments.** Tickets: Stripe keys on the server and the publishable key in the app. Shop: Stripe or ArifPay, plus payment routes in the admin console (checkout offers nothing until a route exists). For Stripe set-up on the website, also set `DIASPORUM_SHOP_CONNECT_WEB_URL`. The step-by-step guide is `diasporum-backend/docs/shop-payments/deployment-and-migration.md`. Premium and boosts: RevenueCat on both sides, with a product in each store for every Premium price and boost pack, and the RevenueCat webhook pointing at the server. Ethiopia: the ArifPay key, a veritas.et key, and the receiving accounts under **Plans and billing → Payment methods**.
 6. **Card payment for ads on the website.** Set `STRIPE_SECRET_KEY`, `STRIPE_BILLING_WEBHOOK_SECRET`, `DIASPORUM_BILLING_STRIPE_RETURN_URL` and `DIASPORUM_BILLING_WEB_RETURN_URL` on the server. In Stripe, send checkout session events to `/api/v1/billing/webhooks/stripe`. Then make the provider active with `PUT /api/v1/admin/payments/providers/STRIPE`. Each country also needs a price per 1,000 views on the **Ad pricing** page. A refund made in the Stripe dashboard is not taken out of the ad’s budget by itself: record an adjustment through the admin API.
 7. **Email, storage, live chat and translation.** Set the mail provider, R2 and the translation provider, and run Centrifugo for live chat: TLS in front of it, the same API key and token secret as the server, and its API kept off the internet (see `centrifugo/README.md`).
 

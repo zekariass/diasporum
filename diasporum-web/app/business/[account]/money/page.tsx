@@ -4,12 +4,13 @@ import { Suspense } from "react";
 import { NotYourRole } from "@/components/business/no-shop";
 import { AskForPayout } from "@/components/business/payout-form";
 import { MoneyChart } from "@/components/business/series-charts";
-import { Card, Empty, Notice, PageBody, PageHeader, PageSkeleton, Pager, RangeHeading, ShopPicker, Status } from "@/components/business/ui";
+import { Card, Empty, Notice, PageBody, PageHeader, PageSkeleton, Pager, RangeHeading, SECONDARY, ShopPicker, Status } from "@/components/business/ui";
 import { can, managesEventMoney, pickShop, requireAccount, signedIn, viewerTimezone } from "@/lib/business/access";
 import * as api from "@/lib/business/api";
 import { money, plural, shortDate } from "@/lib/business/format";
-import { accountLabel, breakdownLines, eventPayoutStatus, payoutDetail, payoutReason, payoutTitle, shopPayoutStatus } from "@/lib/business/money";
+import { accountLabel, breakdownLines, eventPayoutStatus, payoutDetail, payoutTitle, shopPayoutStatus } from "@/lib/business/money";
 import { accountPath, param, parsePage } from "@/lib/business/paths";
+import { shopAccountNote, shopAccountStatus } from "@/lib/business/payout-accounts";
 import { parseDays, type Days } from "@/lib/business/series";
 import { payoutNote, ticketMoney } from "@/lib/business/tickets";
 import type { CurrencySeries, EventMoney, EventPayoutAccount, Money, ShopEarnings, ShopPayout, ShopPayoutSettings } from "@/lib/business/types";
@@ -54,6 +55,7 @@ async function MoneyOverview({ params, searchParams }: Props) {
     <>
       <PageHeader title="Money" description="What you earn after fees and refunds, and what is paid out to you">
         {shop && <ShopPicker shops={shops} current={shop.id} href={(id) => accountPath(account.id, "money", { days: keep.days, shop: id })} />}
+        <Link href={accountPath(account.id, "money/accounts", { shop: keep.shop })} className={SECONDARY}>Payout accounts</Link>
       </PageHeader>
       <PageBody>
         {!shop && !events ? (
@@ -170,9 +172,9 @@ function ShopMoney({ earnings, settings, several, account, shop, timezone, now }
             </ul>
           )}
         </Card>
-        <Card title="Where the money goes">
+        <Card title="Where the money goes" aside={<Link href={accountPath(account, "money/accounts", { shop })} className="text-sm font-semibold text-brand-700 hover:underline">Payout accounts</Link>}>
           {settings.accounts.length === 0 ? (
-            <Notice tone="amber">No payout account yet, so nothing can be paid out. Add one under Sell in the Dyaspor app.</Notice>
+            <Notice tone="amber">No payout account yet, so nothing can be paid out. Add one under Payout accounts.</Notice>
           ) : (
             <ul className="flex flex-col gap-4">
               {settings.accounts.map((a) => (
@@ -180,14 +182,13 @@ function ShopMoney({ earnings, settings, several, account, shop, timezone, now }
                   <div className="min-w-0">
                     <p className="font-semibold text-ink">{a.displayLabel || a.providerDisplayName}</p>
                     <p className="text-[13px] leading-[18px] text-muted">{[a.currencyCode, a.isDefault ? "used first" : ""].filter(Boolean).join(", ")}</p>
-                    {!a.eligibleForPayout && <p className="mt-1 text-[13px] leading-[18px] text-ink-soft">{payoutReason(a.ineligibleReason) ?? "It can't receive payouts yet. Open it in the app to see why."}</p>}
+                    {!a.eligibleForPayout && <p className="mt-1 text-[13px] leading-[18px] text-ink-soft">{shopAccountNote(a)}</p>}
                   </div>
-                  <Status look={a.eligibleForPayout ? { label: "Ready", tone: "green" } : { label: "Not ready", tone: "amber" }} />
+                  <Status look={shopAccountStatus(a)} />
                 </li>
               ))}
             </ul>
           )}
-          <p className="mt-4 text-[13px] leading-[18px] text-muted">Payout accounts are changed in the Dyaspor app.</p>
         </Card>
       </div>
     </>
@@ -275,7 +276,12 @@ function EventRow({ item: e, accounts, account, timezone, now }: {
       {e.payout.eligible ? (
         usable.length > 0
           ? <AskForPayout key={e.payout.availableBalance} eventId={e.eventId} amount={amount(e.payout.availableBalance)} accounts={usable.map((a) => ({ id: a.id, label: accountLabel(a) }))} />
-          : <Notice tone="amber">{amount(e.payout.availableBalance)} is ready. Add a payout account for {e.currencyCode} in the Dyaspor app, then ask for it here.</Notice>
+          : (
+            <Notice tone="amber">
+              {amount(e.payout.availableBalance)} is ready.{" "}
+              <Link href={accountPath(account, "money/accounts/new", { for: "tickets", currency: e.currencyCode })} className="font-semibold underline">Add a payout account for {e.currencyCode}</Link>, then ask for it here.
+            </Notice>
+          )
       ) : <p className="text-[13px] leading-[18px] text-ink-soft">{payoutNote(e, e.currencyCode, timezone, now)}</p>}
     </li>
   );
