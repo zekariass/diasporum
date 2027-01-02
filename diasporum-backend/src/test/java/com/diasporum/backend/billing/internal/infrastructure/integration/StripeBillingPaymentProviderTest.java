@@ -172,6 +172,22 @@ class StripeBillingPaymentProviderTest {
     }
 
     @Test
+    void aOneTimePurchaseIsNamedOnTheCheckoutPageAndReturnsWhereItStarted() {
+        UUID paymentId = UUID.randomUUID();
+        String site = "https://diasporum.test/business/paid";
+        var initiation = provider().initiate(new CheckoutCommand(UUID.randomUUID(), UUID.randomUUID(), "GB", null,
+                "STRIPE", "CARD", UUID.randomUUID(), paymentId, new BigDecimal("40.00"), "GBP", Map.of(), null, null,
+                "Diasporum ad budget", site));
+
+        assertEquals(site, initiation.details().get(PaymentProvider.RETURN_URL_PREFIX));
+        Map<String, String> sent = form(requests.getFirst()[3]);
+        assertEquals("Diasporum ad budget", sent.get("line_items[0][price_data][product_data][name]"));
+        assertEquals("4000", sent.get("line_items[0][price_data][unit_amount]"));
+        assertEquals(site + "?paymentId=" + paymentId + "&result=success", sent.get("success_url"));
+        assertEquals(site + "?paymentId=" + paymentId + "&result=cancelled", sent.get("cancel_url"));
+    }
+
+    @Test
     void convertsAmountsToStripePrecisionAndRefusesWhatCannotBeExact() {
         var p = provider();
         assertEquals(500, p.toStripe(new BigDecimal("500"), "JPY"));

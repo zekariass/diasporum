@@ -83,7 +83,8 @@ public class ArifPayPaymentProvider implements PaymentProvider {
         Instant expiresAt = clock.instant().plus(sessionTtl).truncatedTo(ChronoUnit.SECONDS);
         // Unique per call (ArifPay requires it); the payment id prefix ties a callback to its payment.
         String nonce = command.paymentId() + "." + UUID.randomUUID().toString().substring(0, 8);
-        String back = returnUrl + (returnUrl.contains("?") ? "&" : "?") + "paymentId=" + command.paymentId();
+        String page = command.returnUrl() == null ? returnUrl : command.returnUrl();
+        String back = page + (page.contains("?") ? "&" : "?") + "paymentId=" + command.paymentId();
         String name = command.description() != null ? command.description()
                 : command.price() == null || command.price().planDisplayName() == null
                 ? "Diasporum subscription" : "Diasporum " + command.price().planDisplayName();
@@ -96,7 +97,7 @@ public class ArifPayPaymentProvider implements PaymentProvider {
         details.put(HOSTED_CHECKOUT_URL, session.paymentUrl());
         details.put(PROVIDER_PAYMENT_ID, session.sessionId());
         details.put(HOSTED_CHECKOUT_EXPIRES_AT, expiresAt.toString());
-        details.put(RETURN_URL_PREFIX, returnUrl);
+        details.put(RETURN_URL_PREFIX, page);
         return new PaymentInitiation(PROVIDER_KEY, "REQUIRES_ACTION",
                 "Complete the payment on ArifPay's secure checkout page.", details);
     }

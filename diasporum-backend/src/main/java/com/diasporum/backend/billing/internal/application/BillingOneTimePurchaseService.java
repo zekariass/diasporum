@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,11 +59,13 @@ public class BillingOneTimePurchaseService implements BillingPurchasesApi {
     private final TaxonomyApi taxonomy;
     private final PaymentsApi payments;
     private final ObjectMapper mapper;
+    private final String webReturnUrl;
 
     public BillingOneTimePurchaseService(BillingOneTimeOrderRepository orders,
             BillingPurchaseRepository purchases, CountryBillingRepository config,
             PaymentProviderRegistry registry, IdentityApi identity, TaxonomyApi taxonomy,
-            PaymentsApi payments, ObjectMapper mapper) {
+            PaymentsApi payments, ObjectMapper mapper,
+            @Value("${diasporum.billing.web-return-url:}") String webReturnUrl) {
         this.orders = orders;
         this.purchases = purchases;
         this.config = config;
@@ -71,6 +74,9 @@ public class BillingOneTimePurchaseService implements BillingPurchasesApi {
         this.taxonomy = taxonomy;
         this.payments = payments;
         this.mapper = mapper;
+        String page = webReturnUrl == null ? "" : webReturnUrl.trim();
+        // http only on the developer's own machine.
+        this.webReturnUrl = page.startsWith("https://") || page.startsWith("http://localhost") ? page : null;
     }
 
     @Override
@@ -91,7 +97,7 @@ public class BillingOneTimePurchaseService implements BillingPurchasesApi {
         }
         String iso2 = countryIso2(countryId);
         return config.offeredCapabilities(countryId).stream()
-                .filter(c -> c.store() == store && usable(c, currency, iso2))
+                .filter(c -> c.store() == store && comesBack(platform, c) && usable(c, currency, iso2))
                 .map(c -> new PaymentOption(c.providerKey(), c.displayName(), c.supportedMethods(),
                         c.manual(), c.store()))
                 .toList();
@@ -136,6 +142,9 @@ public class BillingOneTimePurchaseService implements BillingPurchasesApi {
         ProviderCapability capability = requireCapability(command.providerKey(), countryId,
                 currency, command.method(), store,
                 CheckoutRoute.of(command.platform(), config.settings(countryId).orElse(null)));
+        if (!comesBack(command.platform(), capability)) {
+            throw error(HttpStatus.CONFLICT, "PAYMENT_PROVIDER_NOT_AVAILABLE");
+        }
         BigDecimal due = amount.setScale(2);
         String description = command.description() == null || command.description().isBlank()
                 ? null : truncate(command.description().trim(), 200);
@@ -232,7 +241,8 @@ public class BillingOneTimePurchaseService implements BillingPurchasesApi {
         PaymentInitiation initiation = provider.initiate(new CheckoutCommand(userId, countryId,
                 countryIso2(countryId), null, capability.providerKey(), command.method(), orderId,
                 paymentId, amount, currency, providerConfig,
-                identity.verifiedEmail(userId).orElse(null), command.payerPhone(), description));
+                identity.verifiedEmail(userId).orElse(null), command.payerPhone(), description,
+                CheckoutRoute.isWeb(command.platform()) ? webReturnUrl : null));
         Map<String, Object> details = initiation.details() == null ? Map.of() : initiation.details();
         if (details.get(PaymentProvider.HOSTED_CHECKOUT_URL) instanceof String url) {
             purchases.recordHostedCheckout(paymentId,
@@ -243,6 +253,14 @@ public class BillingOneTimePurchaseService implements BillingPurchasesApi {
             purchases.setProviderPaymentId(paymentId, ppid);
         }
         return initiation;
+    }
+
+    /**
+     * Whether the customer finds the way back. The providers' own return page leads to the app, so
+     * without a page on the website a hosted checkout is not offered there.
+     */
+    private boolean comesBack(String platform, ProviderCapability c) {
+        return !CheckoutRoute.isWeb(platform) || c.manual() || webReturnUrl != null;
     }
 
     /**

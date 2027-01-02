@@ -375,6 +375,12 @@ public class AdsRepository {
         jdbc.update("UPDATE ad_campaigns SET status=? WHERE id=?", status, id);
     }
 
+    /** What was paid above the budget is spent too. */
+    public void raiseBudgetToCredits(UUID id) {
+        jdbc.update("UPDATE ad_campaigns SET budget_limit_minor=? WHERE id=? AND budget_limit_minor<?",
+                credits(id), id, credits(id));
+    }
+
     public void markReviewed(UUID id, UUID reviewer, String rejectionReason) {
         jdbc.update("UPDATE ad_campaigns SET reviewed_at=now(),reviewed_by_user_id=?,rejection_reason=? WHERE id=?",
                 reviewer, rejectionReason, id);

@@ -335,6 +335,9 @@ diasporum:
     provider-reconcile-interval: ${DIASPORUM_BILLING_PROVIDER_RECONCILE_INTERVAL:PT5M}
     # Where the hosted-checkout return page sends the customer back to.
     app-return-url: ${DIASPORUM_BILLING_APP_RETURN_URL:diasporummobile://billing}
+    # Where a hosted checkout started on the website sends the customer back to:
+    # https://<site>/business/paid. Blank = the website cannot offer card payments.
+    web-return-url: ${DIASPORUM_BILLING_WEB_RETURN_URL:}
     # ArifPay hosted checkout (Ethiopia). The adapter stays unavailable until the API key and
     # both HTTPS URLs are set, and the provider is activated by an admin
     # (PUT /api/v1/admin/payments/providers/ARIFPAY). Sandbox: https://gateway.arifpay.org.
@@ -348,7 +351,7 @@ diasporum:
       notify-url: ${DIASPORUM_ARIFPAY_NOTIFY_URL:}
       session-ttl: ${DIASPORUM_ARIFPAY_SESSION_TTL:PT1H}
       lang: ${DIASPORUM_ARIFPAY_LANG:EN}
-    # Stripe Checkout (hosted page, card) for prepaid Premium terms, on the platform Stripe
+    # Stripe Checkout (hosted page, card) for prepaid Premium terms and ad budgets, on the platform Stripe
     # account (the same key as ticketing). The adapter stays unavailable until the secret key, the
     # webhook secret and the HTTPS return URL are all set, and STRIPE is active in the payments
     # console (PUT /api/v1/admin/payments/providers/STRIPE) with an enabled country capability.
