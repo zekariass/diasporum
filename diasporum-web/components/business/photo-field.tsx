@@ -5,7 +5,7 @@ import { useId, useState } from "react";
 import { shrink } from "./shrink";
 import { Notice } from "./ui";
 
-type Purpose = "product" | "event" | "business";
+type Purpose = "product" | "shop" | "event" | "business";
 
 async function upload(file: File, purpose: Purpose): Promise<{ mediaId: string; preview: string } | { error: string }> {
   let photo: Blob;

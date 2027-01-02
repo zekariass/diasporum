@@ -4,7 +4,8 @@ import { Suspense } from "react";
 import { changeCode, deleteCode } from "./actions";
 import { Bars } from "@/components/business/bars";
 import { CodeBoard, type CodeExtras } from "@/components/business/code-board";
-import { CodeButtons, RemoveCode } from "@/components/business/code-buttons";
+import { CodeButtons } from "@/components/business/code-buttons";
+import { RemoveButton } from "@/components/business/remove-button";
 import { CountChart, MoneyChart } from "@/components/business/series-charts";
 import { Card, Empty, Notice, PRIMARY, PageBody, PageHeader, PageSkeleton, RangeHeading, SECONDARY } from "@/components/business/ui";
 import { requireAccount, requireEvent, signedIn, viewerTimezone } from "@/lib/business/access";
@@ -67,7 +68,7 @@ async function PromoCodes({ params, searchParams }: Props) {
       moneyOff: amount(totals?.moneyOff ?? 0),
       scope: { label: "Works for", text: worksFor(source.applicableTicketTypeIds, types) },
       remove: c.used === 0 && !totals ? (
-        <RemoveCode
+        <RemoveButton
           label="Delete code"
           busyLabel="Deleting…"
           question={`Delete ${c.code}?`}

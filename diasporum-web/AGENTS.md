@@ -11,7 +11,7 @@ business dashboard for sellers, and a hidden platform-admin console wired to the
 - `/p/[id]`, `/invite` — landing pages for links shared from the app (`components/share/`, `lib/share/`). Fixed copy only: no post content (posts are members-only) and nothing from the URL is rendered; "Open in the app" uses `diasporummobile://posts/<id>` / `community/<c>` (valid UUID `?c=`) / home. Both noindex; robots disallows `/p/`
 - `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json` — app-link verification for `/p/*`, `/events/*`, `/invite`, built per request from `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` (unset → 404); excluded from the proxy matcher
 - Admin console — mounted at `/{ADMIN_CONSOLE_SLUG}/...` (see below); ad review, moderation, billing (read-only) and shop finance (manual payouts, payee accounts, failures, reconciliation, markets, provider accounts), ticketing (organiser payouts, payout accounts, refunds, fee rules), community access (module flags, community activation, country-change waivers) and taxonomy (country categories) are wired end to end
-- Business dashboard — `/business/...` (see below): sign-in, account switcher, Overview, Orders, Returns, Messages, Products (with discount codes), Events (with promo codes, refunds and cancelling), Ads (with card payment), Directory and Money with graphs, and Team. Accepting a team invitation, the business plan, verifying or deleting a directory profile, changing ads with own pictures or other pricing, manual transfers, shipping labels, payout accounts, shop settings and check-in are in the app only
+- Business dashboard — `/business/...` (see below): sign-in, account switcher, Overview, Orders, Returns, Messages, Products (with discount codes and shop settings), Events (with promo codes, refunds and cancelling), Ads (with card payment), Directory and Money with graphs, and Team. Accepting a team invitation, the business plan, verifying or deleting a directory profile, changing ads with own pictures or other pricing, manual transfers, shipping labels, payout accounts, the communities of a shop and check-in are in the app only
 - `robots.ts` / `sitemap.ts` list public pages only (event URLs come from the public API)
 - Unit tests: `npm test` (Node's built-in runner on `lib/**/*.test.ts`; keep tested modules import-free or use `.ts` extensions)
 
@@ -73,6 +73,8 @@ lib/
   viewer's timezone, from the `dsp_tz` cookie that `TimezoneCookie` sets.
 - Saving a product replaces all of it: `buildProductInput` sends back what the form doesn't show. Saving an event is the opposite: `buildEventInput`
   sends only what changed, and what can't change any more once the event has started stays out.
+- Shop settings: every page is wrapped in `<ShopAdmin>` (account, shop and `SHOP_ADMIN` in one place); rules are in `lib/business/shop-settings.ts`. Saving the
+  shop's name, description or photos sends only the part that changed, because any change hides an open shop until it is reviewed again.
 - Event pages get their event through `requireEvent()`, which answers 404 unless it belongs to the account in the URL. Event and ticket sale times
   are typed and shown in the event's own timezone (`lib/business/event-time.ts`), graphs in the viewer's.
 - Returns: `lib/business/returns.ts` says what can be done with a return or problem and by when; the page opens one with `?open=`. Refunds go through the

@@ -144,7 +144,7 @@ export const CONDITIONS = [
 ] as const;
 
 const PUBLISH_ISSUES: Record<string, string> = {
-  SHOP_NOT_ACTIVE: "Your shop isn't open yet. Finish setting it up in the app.",
+  SHOP_NOT_ACTIVE: "Your shop isn't open yet. Finish it under Products, Shop settings.",
   SELLER_NOT_ACTIVE: "Your seller account is still being reviewed.",
   CATEGORY_INACTIVE: "This category is no longer used. Choose another.",
   MEDIA_REQUIRED: "Add at least one photo.",
