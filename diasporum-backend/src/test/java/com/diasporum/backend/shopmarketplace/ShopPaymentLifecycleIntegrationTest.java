@@ -49,7 +49,9 @@ import com.diasporum.backend.shopmarketplace.internal.application.ShippingConfig
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.AddressInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.CheckoutQuote;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.DiscountCodeInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Page;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PriceInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Review;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ProductInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.QuoteRequest;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Seller;
@@ -2009,6 +2011,50 @@ class ShopPaymentLifecycleIntegrationTest {
                         500, null, null, null, null, null))).getReason());
         assertTrue(admin.updateMarket(admin(), marketCountryId, new MarketplaceAdminService.MarketUpdate(null, null,
                 null, null, true, null, null, null)).taxEnabled());
+    }
+
+    @Test
+    void sellersSeeAndAnswerWhatBuyersSay() {
+        var none = sellerReports.reviews(sellerUser, shopId, 30, "Europe/London");
+        assertEquals(new SellerReportService.Ratings(null, 0, Map.of(1, 0L, 2, 0L, 3, 0L, 4, 0L, 5, 0L)), none.shop());
+
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        orders.confirmDelivery(buyerUser, so);
+        UUID item = jdbc.queryForObject("SELECT id FROM order_items WHERE seller_order_id=? LIMIT 1", UUID.class, so);
+        var ofShop = orders.reviewShop(buyerUser, so, 4, "Fast and friendly");
+        var ofProduct = orders.reviewProduct(buyerUser, item, 2, "Smaller than I thought", List.of());
+
+        // Waiting reviews are listed, but don't count and can't be answered yet.
+        assertEquals(List.of(ofProduct.id()), ids(sellerOrders.productReviews(sellerUser, shopId, null, 10)));
+        assertEquals(List.of(ofShop.id()), ids(sellerOrders.shopReviews(sellerUser, shopId, false, null, 10)));
+        assertTrue(sellerOrders.shopReviews(sellerUser, shopId, true, null, 10).items().isEmpty());
+        assertEquals(0, sellerReports.reviews(sellerUser, shopId, 30, null).received().total());
+
+        UUID moderator = moderator();
+        admin.moderateReview(moderator, "SHOP", ofShop.id(), "APPROVE", "Genuine purchase");
+        admin.moderateReview(moderator, "PRODUCT", ofProduct.id(), "APPROVE", "Genuine purchase");
+        var report = sellerReports.reviews(sellerUser, shopId, 30, "Europe/London");
+        assertEquals(new SellerReportService.Ratings(4.0, 1, Map.of(1, 0L, 2, 0L, 3, 0L, 4, 1L, 5, 0L)), report.shop());
+        assertEquals(2.0, report.products().averageRating());
+        assertEquals(2, report.received().total());
+        assertEquals(1, report.unanswered());
+        assertEquals(1, sellers.dashboard(sellerUser, shopId).unansweredReviews());
+        assertEquals(List.of(ofProduct.targetId()), report.mostReviewed().stream().map(SellerReportService.ProductRating::id).toList());
+        assertEquals(List.of(ofShop.id()), ids(sellerOrders.shopReviews(sellerUser, shopId, true, null, 10)));
+
+        sellerOrders.respondToReview(sellerUser, shopId, ofShop.id(), "Thank you");
+        assertTrue(sellerOrders.shopReviews(sellerUser, shopId, true, null, 10).items().isEmpty());
+        assertEquals(0, sellerReports.reviews(sellerUser, shopId, 30, null).unanswered());
+        assertEquals(0, sellers.dashboard(sellerUser, shopId).unansweredReviews());
+
+        // Only for the shop's own people.
+        assertThrows(ResponseStatusException.class, () -> sellerReports.reviews(buyerUser, shopId, 30, null));
+        assertThrows(ResponseStatusException.class, () -> sellerOrders.productReviews(buyerUser, shopId, null, 10));
+    }
+
+    private static List<UUID> ids(Page<Review> page) {
+        return page.items().stream().map(Review::id).toList();
     }
 
     @Test

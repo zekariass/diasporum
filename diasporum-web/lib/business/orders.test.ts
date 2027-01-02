@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isPlain, orderFilter, orderStatus, productTab, publishIssue } from "./labels.ts";
+import { isPlain, orderFilter, orderStatus, productTab, publishIssue, reviewStatus } from "./labels.ts";
 import { problemText } from "./messages.ts";
 import { canMarkSent, linesToSend, sendBy } from "./orders.ts";
 import { todayItems } from "./today.ts";
@@ -37,13 +37,16 @@ test("unknown statuses and tabs still read well", () => {
   assert.equal(publishIssue("MEDIA_REQUIRED"), "Add at least one photo.");
   assert.equal(isPlain("Default"), true);
   assert.equal(isPlain("500 g"), false);
+  assert.equal(reviewStatus("PUBLISHED"), null);
+  assert.equal(reviewStatus("PENDING_REVIEW")?.label, "Being checked");
+  assert.equal(reviewStatus("HIDDEN")?.label, "Not shown to buyers");
 });
 
 test("the to-do list covers only what the member handles", () => {
-  const shop = { shopStatus: "ACTIVE", sellerStatus: "ACTIVE", newOrders: 1, awaitingDispatch: 2, lowStock: 1, openReturns: 0 };
+  const shop = { shopStatus: "ACTIVE", sellerStatus: "ACTIVE", newOrders: 1, awaitingDispatch: 2, lowStock: 1, openReturns: 0, unansweredReviews: 1 };
   const products = { total: 3, lowStock: 1, byStatus: { REJECTED: 2 } };
   const all = todayItems({ ...quiet, shop, seesOrders: true, products, ads: null, directory: null });
-  assert.deepEqual(all.map((i) => i.title), ["1 new order to accept", "2 orders to send", "1 product is running low", "2 products were not approved"]);
+  assert.deepEqual(all.map((i) => i.title), ["1 new order to accept", "2 orders to send", "1 product is running low", "2 products were not approved", "1 shop review without a reply"]);
   assert.deepEqual(todayItems({ ...quiet, shop }), []);
   const series = { total: 0, previousTotal: 0, byDay: [] };
   const directory = { profileCount: 2, unansweredReviews: 2, unansweredProfileId: "p", enquiries: series, saves: series };

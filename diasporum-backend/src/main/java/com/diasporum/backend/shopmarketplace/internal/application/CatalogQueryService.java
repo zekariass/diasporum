@@ -533,6 +533,21 @@ public class CatalogQueryService {
                 productId, cursor, size);
     }
 
+    /** Reviews of everything a shop sells, including ones still in moderation. */
+    Page<Review> reviewsOfProducts(UUID shopId, String cursor, Integer size) {
+        return reviews("SELECT r.id,r.product_id AS target,r.reviewer_user_id,r.rating,r.review_text,r.status,"
+                + "NULL::text AS seller_response,NULL::timestamptz AS responded_at,r.created_at,oi.product_name_snapshot AS product_name "
+                + "FROM product_reviews r JOIN products p ON p.id=r.product_id JOIN order_items oi ON oi.id=r.order_item_id "
+                + "WHERE p.shop_id=? AND r.status IN ('PUBLISHED','PENDING_REVIEW')", shopId, cursor, size);
+    }
+
+    /** Published reviews the shop hasn't answered. */
+    Page<Review> unansweredShopReviews(UUID shopId, String cursor, Integer size) {
+        return reviews("SELECT r.id,r.shop_id AS target,r.reviewer_user_id,r.rating,r.review_text,r.status,r.seller_response,"
+                + "r.responded_at,r.created_at,NULL::text AS product_name FROM shop_reviews r WHERE r.shop_id=? "
+                + "AND r.status='PUBLISHED' AND r.seller_response IS NULL", shopId, cursor, size);
+    }
+
     public Page<Review> shopReviews(UUID shopId, boolean includeUnpublished, String cursor, Integer size) {
         return reviews("SELECT r.id,r.shop_id AS target,r.reviewer_user_id,r.rating,r.review_text,r.status,r.seller_response,"
                 + "r.responded_at,r.created_at,NULL::text AS product_name FROM shop_reviews r WHERE r.shop_id=?"

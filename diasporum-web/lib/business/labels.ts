@@ -24,6 +24,12 @@ const ORDER: Record<string, StatusLook> = {
   REFUNDED: { label: "Refunded", tone: "grey" },
 };
 
+/** Null for a review everyone can read. */
+export function reviewStatus(status: string): StatusLook | null {
+  if (status === "PUBLISHED") return null;
+  return status === "PENDING_REVIEW" ? { label: "Being checked", tone: "amber" } : { label: "Not shown to buyers", tone: "grey" };
+}
+
 const PRODUCT: Record<string, StatusLook> = {
   DRAFT: { label: "Draft", tone: "grey" },
   PENDING_REVIEW: { label: "In review", tone: "amber" },

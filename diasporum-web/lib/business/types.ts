@@ -136,6 +136,8 @@ export interface ShopDashboard {
   awaitingDispatch: number;
   lowStock: number;
   openReturns: number;
+  /** Published reviews of the shop without a reply. */
+  unansweredReviews: number;
 }
 
 export interface ProductCounts {
@@ -440,6 +442,31 @@ export interface AttributeDefinition {
   required: boolean;
   variantLevel: boolean;
   options: { id: string; optionKey: string; displayValue: string }[];
+}
+
+// ---------------------------------------------------------------- shop reviews
+
+/** A review of the shop, or of a product it sold (then without a reply). */
+export interface BuyerReview {
+  id: string;
+  reviewerDisplayName: string | null;
+  rating: number;
+  text: string | null;
+  status: string;
+  sellerResponse: string | null;
+  createdAt: string;
+  /** Null for a review of the shop. */
+  productName: string | null;
+  media: { mediaId: string; url: string }[];
+}
+
+export interface ShopReviewReport {
+  shop: RatingSummary;
+  products: RatingSummary;
+  unanswered: number;
+  /** Of the shop and its products together. */
+  received: DailySeries;
+  mostReviewed: { id: string; name: string; averageRating: number; reviewCount: number }[];
 }
 
 // ---------------------------------------------------------------- shop settings

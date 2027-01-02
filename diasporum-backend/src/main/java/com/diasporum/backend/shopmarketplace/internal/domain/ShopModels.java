@@ -210,7 +210,7 @@ public final class ShopModels {
 
     public record Dashboard(UUID shopId, String shopStatus, List<Money> grossLast30Days,
             Long ordersLast30Days, long newOrders, long awaitingDispatch, long lowStock,
-            long openReturns, String sellerStatus, String sellerVerificationStatus,
+            long openReturns, long unansweredReviews, String sellerStatus, String sellerVerificationStatus,
             PaymentAccount paymentAccount, List<ActivityItem> recentActivity, boolean financeVisible) {
     }
 

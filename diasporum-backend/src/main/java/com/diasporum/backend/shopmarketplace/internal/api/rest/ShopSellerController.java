@@ -227,6 +227,13 @@ public class ShopSellerController {
         return reports.returns(p.userId(), shopId, days, timezone);
     }
 
+    @GetMapping("/shops/{shopId}/reports/reviews")
+    public SellerReportService.ShopReviewReport reviewReport(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId, @RequestParam(defaultValue = "30") int days,
+            @RequestParam(required = false) String timezone) {
+        return reports.reviews(p.userId(), shopId, days, timezone);
+    }
+
     @GetMapping("/shops/{shopId}/reports/discounts")
     public SellerReportService.ShopCodeReport discountReport(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID shopId, @RequestParam(defaultValue = "30") int days,
@@ -592,9 +599,18 @@ public class ShopSellerController {
     @GetMapping("/shops/{shopId}/reviews")
     public Page<Review> shopReviews(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID shopId,
+            @RequestParam(defaultValue = "false") boolean unanswered,
             @RequestParam(required = false) String cursor,
             @RequestParam(required = false) Integer size) {
-        return orders.shopReviews(p.userId(), shopId, cursor, size);
+        return orders.shopReviews(p.userId(), shopId, unanswered, cursor, size);
+    }
+
+    @GetMapping("/shops/{shopId}/product-reviews")
+    public Page<Review> productReviews(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) Integer size) {
+        return orders.productReviews(p.userId(), shopId, cursor, size);
     }
 
     public record ReviewResponseBody(@NotBlank @Size(max = 2000) String response) {
