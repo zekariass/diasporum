@@ -265,7 +265,10 @@ export interface PromoCode {
   active: boolean;
 }
 
-/** POST / PATCH promo-codes body. code and discountType are fixed after create. */
+/**
+ * POST / PUT promo-codes body. code and discountType are fixed after create.
+ * On PUT a limit, end date or ticket list that is null or left out goes away.
+ */
 export interface PromoCodeInput {
   code?: string;
   discountType?: DiscountType;

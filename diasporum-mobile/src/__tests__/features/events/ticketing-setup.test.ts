@@ -22,6 +22,7 @@ import {
   emptyTicketTypeDraft,
   parseMoney,
   promoDiscountLabel,
+  draftFromPromo,
   promoRequest,
   setupErrorMessage,
   ticketTypeRequest,
@@ -79,8 +80,14 @@ describe("ticketingSetupApi", () => {
       { code: "EARLY", discountType: "PERCENTAGE", discountValue: 10 },
       AUTH,
     );
-    await api.updatePromoCode("e1", "p1", { active: false });
-    expect(client.patch).toHaveBeenCalledWith("/api/v1/events/e1/ticketing/promo-codes/p1", { active: false }, AUTH);
+    // PUT, not PATCH: PATCH keeps the limits and end date that were emptied.
+    await api.updatePromoCode("e1", "p1", { discountValue: 10, maxUses: null, active: true });
+    expect(client.put).toHaveBeenCalledWith(
+      "/api/v1/events/e1/ticketing/promo-codes/p1",
+      { discountValue: 10, maxUses: null, active: true },
+      AUTH,
+    );
+    expect(client.patch).not.toHaveBeenCalled();
     await api.deletePromoCode("e1", "p1");
     expect(client.delete).toHaveBeenCalledWith("/api/v1/events/e1/ticketing/promo-codes/p1", AUTH);
   });
@@ -181,6 +188,29 @@ describe("promoRequest", () => {
     const ok = promoRequest({ ...d, maxUses: "" }, promo());
     expect(ok).toMatchObject({ ok: true, body: { discountValue: 10, maxUses: null, active: false } });
     expect(ok.ok && "code" in ok.body).toBe(false);
+  });
+
+  it("keeps an untouched end date to the second, and leaves it out once emptied", () => {
+    const stored = promo({ validUntil: "2099-06-01T10:30:00Z", applicableTicketTypeIds: ["t1"] });
+    const d = draftFromPromo(stored);
+    expect(promoRequest(d, stored)).toEqual({
+      ok: true,
+      body: {
+        discountValue: 10,
+        maxUses: 50,
+        maxUsesPerUser: 1,
+        applicableTicketTypeIds: ["t1"],
+        validUntil: "2099-06-01T10:30:00Z",
+        active: true,
+      },
+    });
+    const emptied = { ...d, maxUses: "", maxUsesPerUser: "", ticketTypeIds: [], validUntilDate: "" };
+    expect(promoRequest(emptied, stored)).toEqual({
+      ok: true,
+      body: { discountValue: 10, maxUses: null, maxUsesPerUser: null, applicableTicketTypeIds: null, active: true },
+    });
+    const moved = promoRequest({ ...d, validUntilDate: "2099-07-01" }, stored);
+    expect(moved.ok && moved.body.validUntil).toBe(new Date(2099, 6, 1, 23, 59).toISOString());
   });
 
   it("labels discounts", () => {

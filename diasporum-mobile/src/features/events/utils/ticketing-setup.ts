@@ -373,7 +373,9 @@ export function promoRequest(
     maxUsesPerUser: parseCount(d.maxUsesPerUser),
     applicableTicketTypeIds: d.ticketTypeIds.length ? d.ticketTypeIds : null,
   };
-  const until = endOfLocalDay(d.validUntilDate);
+  // An end date nobody touched keeps its exact time, which may not be the end of a day here.
+  const untilKept = existing?.validUntil && d.validUntilDate === localDate(existing.validUntil);
+  const until = untilKept ? existing.validUntil : endOfLocalDay(d.validUntilDate);
   if (until) body.validUntil = until;
   if (existing) {
     body.active = d.active;

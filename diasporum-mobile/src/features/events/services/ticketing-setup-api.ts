@@ -45,8 +45,9 @@ export function createTicketingSetupApi(client: ApiClient) {
     createPromoCode: (eventId: string, req: PromoCodeInput) =>
       client.post<PromoCode>(`${base(eventId)}/promo-codes`, req, AUTH),
 
+    /** Replaces the code: a limit, end date or ticket list left out is taken away. */
     updatePromoCode: (eventId: string, promoId: string, req: PromoCodeInput) =>
-      client.patch<PromoCode>(`${base(eventId)}/promo-codes/${promoId}`, req, AUTH),
+      client.put<PromoCode>(`${base(eventId)}/promo-codes/${promoId}`, req, AUTH),
 
     /** `deleted: false` = the code was used and was deactivated instead. */
     deletePromoCode: (eventId: string, promoId: string) =>
