@@ -44,6 +44,11 @@ test("the to-do list covers only what the member handles", () => {
   const all = todayItems({ shop, seesOrders: true, products, ads: null, directory: null });
   assert.deepEqual(all.map((i) => i.title), ["1 new order to accept", "2 orders to send", "1 product is running low", "2 products were not approved"]);
   assert.deepEqual(todayItems({ shop, seesOrders: false, products: null, ads: null, directory: null }), []);
+  const series = { total: 0, previousTotal: 0, byDay: [] };
+  const directory = { profileCount: 2, unansweredReviews: 2, unansweredProfileId: "p", enquiries: series, saves: series };
+  const [review] = todayItems({ shop: null, seesOrders: false, products: null, ads: null, directory });
+  assert.equal(review.title, "2 reviews without a reply");
+  assert.deepEqual(review.action, { label: "Reply", page: "directory", query: { show: "UNANSWERED", profile: "p" }, at: "reviews" });
 });
 
 test("an unknown error code is never the whole message", () => {

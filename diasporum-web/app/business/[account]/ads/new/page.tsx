@@ -60,7 +60,7 @@ async function NewAd({ params, searchParams }: Props) {
                   kind={kind}
                   account={account}
                   rows={profiles.map((p) => ({ id: p.id, title: p.name, detail: p.status === "PUBLISHED" ? "" : "Not published yet" }))}
-                  empty={<Empty title="No directory profile yet">List your business under Business directory in the Diasporum app, then advertise it from here.</Empty>}
+                  empty={<Empty title="No directory profile yet"><Link href={accountPath(account.id, "directory/new")} className="font-semibold text-brand-700 hover:underline">List your business</Link> first, then advertise it from here.</Empty>}
                 />
               )}
       </Page>

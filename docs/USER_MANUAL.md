@@ -380,7 +380,7 @@ Your seller dashboard has:
 
 Open `/business` on the Diasporum website and sign in with the email and password you use in the app. If you sign in with Google or Apple, choose **Forgot password** on the app’s sign-in screen first to set a password.
 
-If you run a business as well as your own shop, switch between them at the top. There are five pages:
+If you run a business as well as your own shop, switch between them at the top. There are six pages:
 
 | Page | What you can do |
 | --- | --- |
@@ -389,10 +389,11 @@ If you run a business as well as your own shop, switch between them at the top. 
 | Products | See what sells best, add or change products with photos, sizes and prices, set the stock, **Pause** a product or **Put on sale** |
 | Events | See how tickets sell or who is going, and what you will be paid. **Create event**, change it, save it as a draft and **Publish** it. Set up **Ticket types** and search the **Guest list** |
 | Ads | See how often your ads are viewed and clicked, and what they cost. **Create campaign**, **Add funds** by card, **Pause** and **Resume** |
+| Directory | See how many people message you and save your business. **Create profile**, change its details and photos, add locations with opening hours, **Publish** or **Unpublish** it, and reply to reviews |
 
 Graphs cover 7 days, 30 days or 12 weeks. **Table** shows the same numbers as a list.
 
-What you see depends on your role in the business: for example, only owners and administrators can change prices. Shipping labels, returns, messages to buyers, payouts and shop settings are in the app, and so are the directory and your team. For events, use the app to scan tickets, give refunds, make promo codes, ask for a payout, and cancel or delete an event.
+What you see depends on your role in the business: for example, only owners and administrators can change prices. Shipping labels, returns, messages to buyers, payouts and shop settings are in the app, and so is your team. To have your business verified or to delete a directory profile, use the app too. For events, use the app to scan tickets, give refunds, make promo codes, ask for a payout, and cancel or delete an event.
 
 The shop opens country by country. A country’s checkout or seller sign-up can be off until the platform switches it on.
 
@@ -431,12 +432,12 @@ Tap **Return to Personal Diasporum** to go back to your own account.
 
 1. Tap **+ Create → Business profile**.
 2. Fill in the basics, category and contact details.
-3. Choose who can see it: **Just me**, one community, selected communities, or everyone in the country.
+3. If you run a business workspace, choose who manages the profile: **Just me** or the business. Then choose who can see it: one community, selected communities, or everyone in the country.
 4. Add locations, with opening hours and a map pin.
 
-The profile starts as a draft. **Publish profile** becomes available once it has a category, contact details, a logo and at least one active location.
+The profile starts as a draft. You need a category before you can tap **Publish profile**. Contact details, a logo and a location help people find and reach you, so add them first if you can.
 
-As the owner you can **Respond publicly** to reviews. A business you manage can also host events, sell in the shop and run ads.
+As the owner you can **Respond publicly** to reviews. You can also do all of this on the website: see [Run your shop on the website](#run-your-shop-on-the-website). A business you manage can also host events, sell in the shop and run ads.
 
 ## Dating
 

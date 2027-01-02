@@ -9,7 +9,7 @@ import { hasSession } from "@/lib/auth/session";
 import type { CampaignView } from "@/lib/ads/types";
 import { problemText } from "./messages";
 import { BUSINESS_PREFIX, PERSONAL_ACCOUNT, TIMEZONE_COOKIE, isUuid, loginPath, safeTimezone } from "./paths";
-import type { BusinessAccount, Capability, EventDetail, SellerOnboarding, SellerShop } from "./types";
+import type { BusinessAccount, Capability, EventDetail, ProfileDetail, SellerOnboarding, SellerShop } from "./types";
 
 /** One entry of the account switcher: the signed-in person, or a business they work for. */
 export interface Account {
@@ -26,11 +26,14 @@ export interface Account {
 interface Profile {
   displayName: string | null;
   username: string | null;
+  currentCountryId: string | null;
 }
 
 export interface Workspace {
   /** Null while the person has no profile. */
   name: string | null;
+  /** Where the person lives now, as on their profile. */
+  countryId: string | null;
   accounts: Account[];
 }
 
@@ -43,7 +46,7 @@ export const getWorkspace = cache(async (): Promise<Workspace> => {
   const [profile, businesses, seller] = await signedIn(() => Promise.all([
     apiFetch<Profile>("/me/profile").catch((e: unknown): Profile => {
       // Signed up but never finished the profile in the app; they may still work for a business.
-      if (isApiError(e) && e.code === "PROFILE_NOT_FOUND") return { displayName: null, username: null };
+      if (isApiError(e) && e.code === "PROFILE_NOT_FOUND") return { displayName: null, username: null, currentCountryId: null };
       throw e;
     }),
     apiFetch<{ items: BusinessAccount[] }>("/business-accounts"),
@@ -55,6 +58,7 @@ export const getWorkspace = cache(async (): Promise<Workspace> => {
   const name = profile.displayName ?? profile.username;
   return {
     name,
+    countryId: profile.currentCountryId,
     accounts: [
       ...businesses.items.filter((b) => b.status === "ACTIVE").map((b): Account => ({
         id: b.id, name: b.accountName, kind: "Business", role: b.role, businessAccountId: b.id, shops: shopsOf(b.id),
@@ -87,6 +91,9 @@ export function can(shop: SellerShop | null, capability: Capability): boolean {
 export function managesEvents({ role }: Account): boolean {
   return role === null || ["OWNER", "ADMINISTRATOR", "EDITOR"].includes(role);
 }
+
+/** Same roles as the backend's DirectoryAuthorization. */
+export const managesDirectory = managesEvents;
 
 /** Roles that may decide about an event's money, such as refunds. */
 export function managesEventMoney({ role }: Account): boolean {
@@ -145,6 +152,22 @@ export async function requireEvent(account: Account, eventId: string): Promise<E
   const event = await orNotFound(() => apiFetch<EventDetail>(`/events/${seg(eventId)}`));
   if (!event.canManage || event.event.businessAccountId !== account.businessAccountId) notFound();
   return event;
+}
+
+/** A directory profile of this account; the 404 page for anyone else's. */
+export async function requireProfile(account: Account, profileId: string): Promise<ProfileDetail> {
+  const profile = await orNotFound(() => apiFetch<ProfileDetail>(`/businesses/${seg(profileId)}`));
+  if (!profile.business.canManage || profile.business.businessAccountId !== account.businessAccountId) notFound();
+  return profile;
+}
+
+/** Whether the plan of this business has no room for another one. False when the member can't see the plan: saving then tells. */
+export async function planIsFull(account: Account, featureKey: "BUSINESS_PROFILE_CREATE" | "BUSINESS_LOCATION_CREATE"): Promise<boolean> {
+  const { businessAccountId } = account;
+  if (businessAccountId === null) return false;
+  const plan = await ifAllowed(() =>
+    apiFetch<{ limits: { featureKey: string; used: number; limit: number | null }[] }>(`/business-accounts/${seg(businessAccountId)}/billing`));
+  return plan?.limits.some((l) => l.featureKey === featureKey && l.limit !== null && l.used >= l.limit) ?? false;
 }
 
 /** A campaign of this account; the 404 page for anyone else's. */

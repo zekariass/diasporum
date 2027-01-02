@@ -88,8 +88,9 @@ async function Overview({ params, searchParams }: Props) {
         {graphs.length === 0 && !shop ? (
           <Card flush>
             <Empty title={`Nothing in ${account.role ? account.name : "your personal account"} yet`}>
-              <Link href={accountPath(account.id, "events")} className="font-semibold text-brand-700 hover:underline">Create an event</Link> here, or
-              open a shop or list your business in the Diasporum app. It shows up here straight away, and you can advertise it under{" "}
+              <Link href={accountPath(account.id, "events")} className="font-semibold text-brand-700 hover:underline">Create an event</Link> or{" "}
+              <Link href={accountPath(account.id, "directory")} className="font-semibold text-brand-700 hover:underline">list your business</Link> here, or
+              open a shop in the Diasporum app. It shows up here straight away, and you can advertise it under{" "}
               <Link href={accountPath(account.id, "ads")} className="font-semibold text-brand-700 hover:underline">Ads</Link>.
             </Empty>
           </Card>
@@ -139,7 +140,7 @@ function TodayRow({ item, account, shop }: { item: TodayItem; account: string; s
         <p className="mt-0.5 text-[13px] leading-[18px] text-muted">{item.detail}</p>
       </div>
       {item.action && (
-        <Link href={accountPath(account, item.action.page, { ...item.action.query, shop })} className={SECONDARY}>
+        <Link href={`${accountPath(account, item.action.page, { ...item.action.query, shop })}${item.action.at ? `#${item.action.at}` : ""}`} className={SECONDARY}>
           {item.action.label}
         </Link>
       )}

@@ -9,3 +9,11 @@ export function ShowFromTop() {
   }, []);
   return null;
 }
+
+/** Opens the page at the part the address names (`#id`): while the page loads, that part isn't there to jump to yet. */
+export function ShowPart({ id }: { id: string }) {
+  useEffect(() => {
+    if (window.location.hash === `#${id}`) document.getElementById(id)?.scrollIntoView();
+  }, [id]);
+  return null;
+}
