@@ -188,7 +188,7 @@ export function Choices({ legend, name, options, value, wide = false, disabled =
   name: string;
   options: readonly { value: string; label: string; detail: string }[];
   value: string;
-  /** Two next to each other when there is room. */
+  /** Two, or all three, next to each other when there is room. */
   wide?: boolean;
   disabled?: boolean;
   onChange: (value: string) => void;
@@ -198,7 +198,7 @@ export function Choices({ legend, name, options, value, wide = false, disabled =
   return (
     <div role="radiogroup" aria-labelledby={id} className="min-w-0">
       <p id={id} className="mb-1.5 text-sm font-medium text-ink-soft">{legend}</p>
-      <div className={`grid gap-2 ${wide ? "sm:grid-cols-2" : ""}`}>
+      <div className={`grid gap-2 ${!wide ? "" : options.length === 3 ? "lg:grid-cols-3" : "sm:grid-cols-2"}`}>
         {options.map((o) => (
           <label key={o.value} className={`flex gap-3 rounded-[10px] border px-3.5 py-3 ${value === o.value ? "border-brand-500 bg-brand-50" : "border-[#d3cfc8] bg-white"} ${disabled ? "opacity-60" : "cursor-pointer"}`}>
             <input type="radio" name={name} value={o.value} checked={value === o.value} disabled={disabled} onChange={() => onChange(o.value)} className="mt-0.5 size-4 shrink-0 accent-brand-600" />

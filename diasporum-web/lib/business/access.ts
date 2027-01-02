@@ -6,6 +6,7 @@ import { notFound, redirect } from "next/navigation";
 import { apiFetch } from "@/lib/api/server";
 import { ApiError, isApiError } from "@/lib/api/types";
 import { hasSession } from "@/lib/auth/session";
+import type { CampaignView } from "@/lib/ads/types";
 import { problemText } from "./messages";
 import { BUSINESS_PREFIX, PERSONAL_ACCOUNT, TIMEZONE_COOKIE, isUuid, loginPath, safeTimezone } from "./paths";
 import type { BusinessAccount, Capability, EventDetail, SellerOnboarding, SellerShop } from "./types";
@@ -92,6 +93,11 @@ export function managesEventMoney({ role }: Account): boolean {
   return role === null || ["OWNER", "ADMINISTRATOR"].includes(role);
 }
 
+/** Same roles as the backend's AdAccess. */
+export function managesAds({ role }: Account): boolean {
+  return role === null || ["OWNER", "ADMINISTRATOR", "EDITOR", "LISTING_MANAGER"].includes(role);
+}
+
 export async function viewerTimezone(): Promise<string> {
   return safeTimezone((await cookies()).get(TIMEZONE_COOKIE)?.value);
 }
@@ -141,7 +147,14 @@ export async function requireEvent(account: Account, eventId: string): Promise<E
   return event;
 }
 
-export type Outcome<T> = { ok: true; data: T } | { ok: false; error: string };
+/** A campaign of this account; the 404 page for anyone else's. */
+export async function requireCampaign(account: Account, campaignId: string): Promise<CampaignView> {
+  const campaign = await orNotFound(() => apiFetch<CampaignView>(`/ads/campaigns/${seg(campaignId)}`));
+  if (campaign.businessAccountId !== account.businessAccountId) notFound();
+  return campaign;
+}
+
+export type Outcome<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
 
 /** Runs an API call for a Server Action: known problems come back as words to show next to the button. */
 export async function attempt<T>(call: () => Promise<T>): Promise<Outcome<T>> {
@@ -150,7 +163,7 @@ export async function attempt<T>(call: () => Promise<T>): Promise<Outcome<T>> {
       return { ok: true as const, data: await call() };
     } catch (e) {
       if (!isApiError(e) || e.status === 401) throw e;
-      return { ok: false as const, error: problemText(e) };
+      return { ok: false as const, error: problemText(e), code: e.code };
     }
   });
 }

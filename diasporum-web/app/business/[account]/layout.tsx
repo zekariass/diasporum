@@ -44,7 +44,7 @@ async function Frame({ children, params }: Pick<LayoutProps<"/business/[account]
         <div className="flex flex-1 flex-col gap-5">
           <Pages account={account.id} variant="sidebar" />
           <p className="px-3 text-[13px] leading-5 text-muted">
-            Ads, your directory page and your team are in the app for now.
+            Your directory page and your team are in the app for now.
           </p>
         </div>
         <SignOut className="w-full" />

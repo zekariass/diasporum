@@ -95,6 +95,8 @@ export interface CampaignView {
   placements: string[];
   targets: TargetView[];
   creatives: CreativeView[];
+  /** What a plan paid for, e.g. POST_BOOST_FREE; null for an ordinary campaign. */
+  benefitFeatureKey: string | null;
 }
 
 export interface LedgerEntryView {
