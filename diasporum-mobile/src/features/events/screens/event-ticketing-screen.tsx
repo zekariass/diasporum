@@ -578,6 +578,7 @@ export default function EventTicketingScreen() {
           key={editor.existing?.id ?? "new-type"}
           visible
           eventId={id}
+          eventStartsAt={event?.event.startsAt}
           currencyCode={settings.currencyCode}
           feeModel={settings.effectiveFeeModel}
           existing={editor.existing}

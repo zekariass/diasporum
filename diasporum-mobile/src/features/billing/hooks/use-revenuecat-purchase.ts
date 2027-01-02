@@ -26,7 +26,7 @@ export interface RevenueCatState {
 
 export function useRevenueCatPurchase(): RevenueCatState {
   const { isAvailable, isConfigured } = useRevenueCat();
-  const [loading, setLoading] = useState(false);
+  const [settled, setSettled] = useState(false);
   const [offerings, setOfferings] =
     useState<PurchasesOffering | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +34,6 @@ export function useRevenueCatPurchase(): RevenueCatState {
   useEffect(() => {
     if (!isAvailable || !isConfigured || !Purchases) return;
     let cancelled = false;
-    setLoading(true);
     Purchases.getOfferings()
       .then((result) => {
         if (cancelled) return;
@@ -45,7 +44,7 @@ export function useRevenueCatPurchase(): RevenueCatState {
         setError(e instanceof Error ? e.message : "Failed to load offerings");
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setSettled(true);
       });
     return () => {
       cancelled = true;
@@ -77,7 +76,7 @@ export function useRevenueCatPurchase(): RevenueCatState {
 
   return {
     available: isAvailable && isConfigured,
-    loading,
+    loading: isAvailable && isConfigured && !settled,
     offerings,
     packages: offerings?.availablePackages ?? [],
     purchase,
