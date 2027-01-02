@@ -47,8 +47,8 @@ test("the payout rows add up to what is left", () => {
 
 test("when the money can be asked for", () => {
   const note = (p: Partial<TicketSummary["payout"]>) => payoutNote(summary(50, {}, p), "GBP", "Europe/London", now);
-  assert.equal(note({ eligible: true }), "£50.00 is ready. Ask for it in the app.");
-  assert.equal(note({ blockedReason: "PAYOUT_NOT_YET_ELIGIBLE" }), "You can ask for this in the app from 12 Jan, after the event.");
+  assert.equal(note({ eligible: true }), "£50.00 is ready. Ask for it under Money.");
+  assert.equal(note({ blockedReason: "PAYOUT_NOT_YET_ELIGIBLE" }), "You can ask for this from 12 Jan, after the event.");
   assert.equal(note({ blockedReason: "PAYOUT_BELOW_MINIMUM", availableBalance: 4 }), "Payouts start at £10.00.");
   assert.equal(note({ blockedReason: "PAYOUT_BELOW_MINIMUM", availableBalance: 0, pendingPayouts: 50 }), "Your payout is on its way.");
   assert.equal(note({ blockedReason: "PAYOUT_BELOW_MINIMUM", availableBalance: 0 }), "There is nothing to pay out.");

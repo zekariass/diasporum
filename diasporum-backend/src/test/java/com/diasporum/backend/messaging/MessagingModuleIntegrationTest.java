@@ -933,6 +933,19 @@ class MessagingModuleIntegrationTest {
         service.setMuted(u1, v.id(), null);
         c = service.conversations(u1, null, 10, false).items().get(0);
         assertNull(c.mutedUntil());
+
+        // It also counts for someone who has no state in the conversation yet, and the
+        // conversation itself says so, to them only.
+        jdbc.update("DELETE FROM direct_conversation_participants WHERE conversation_id=?", v.id());
+        service.setArchived(u2, v.id(), true);
+        service.setMuted(u2, v.id(), 60);
+        assertEquals(0, service.conversations(u2, null, 10, false).items().size());
+        var opened = (ConversationView) service.conversationDetail(u2, v.id()).get("conversation");
+        assertNotEquals(null, opened.archivedAt());
+        assertNotEquals(null, opened.mutedUntil());
+        var theirs = (ConversationView) service.conversationDetail(u1, v.id()).get("conversation");
+        assertNull(theirs.archivedAt());
+        assertNull(theirs.mutedUntil());
     }
 
     // =================== HTTP surface ===================
@@ -1057,5 +1070,61 @@ class MessagingModuleIntegrationTest {
         assertTrue(sellerView.self().business());
         assertNotEquals("Adwa Crafts", sellerView.other().displayName());
         assertFalse(sellerView.other().business());
+    }
+
+    /** The dashboard's inbox: what people write about your own things, never what you write to other sellers. */
+    @Test
+    void theSellerSideInboxLeavesOutChatsWhereThePersonIsTheCustomer() throws Exception {
+        setDmPermission(u2, "EVERYONE", true);
+        UUID enquiry = businessProfileConversation(u1, u2); // u1 asks about u2's directory profile
+        service.createConversation(u1, general(u2, "hey")); // and chats with them as a person
+        service.sendMessage(u2, enquiry, "yes we cater", null, null);
+        service.sendMessage(u1, enquiry, "great", null, null);
+
+        mvc.perform(get("/api/v1/conversations?sellerSide=true").with(authentication(auth(u2))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(enquiry.toString()))
+                .andExpect(jsonPath("$.items[0].unreadCount").value(2));
+        mvc.perform(get("/api/v1/conversations?sellerSide=true").with(authentication(auth(u1))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+        mvc.perform(get("/api/v1/conversations/unread-count?sellerSide=true").with(authentication(auth(u2))))
+                .andExpect(jsonPath("$.messages").value(2));
+        mvc.perform(get("/api/v1/conversations/unread-count?sellerSide=true").with(authentication(auth(u1))))
+                .andExpect(jsonPath("$.messages").value(0));
+
+        mvc.perform(get("/api/v1/conversations/reports/daily?days=7").with(authentication(auth(u2))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.conversations.total").value(1))
+                .andExpect(jsonPath("$.conversations.byDay.length()").value(7))
+                .andExpect(jsonPath("$.mailboxes.length()").value(1))
+                .andExpect(jsonPath("$.mailboxes[0].mailbox").value("BUSINESS"));
+        mvc.perform(get("/api/v1/conversations/reports/daily?days=7").with(authentication(auth(u1))))
+                .andExpect(jsonPath("$.conversations.total").value(0));
+
+        // Archived ones have a list of their own.
+        service.setArchived(u2, enquiry, true);
+        mvc.perform(get("/api/v1/conversations?sellerSide=true").with(authentication(auth(u2))))
+                .andExpect(jsonPath("$.items.length()").value(0));
+        mvc.perform(get("/api/v1/conversations?sellerSide=true&archivedOnly=true").with(authentication(auth(u2))))
+                .andExpect(jsonPath("$.items.length()").value(1));
+    }
+
+    @Test
+    void unreadCountsAndReportsCanBeScopedToOneBusiness() throws Exception {
+        UUID biz = makeBusiness(u1, "Scoped Biz");
+        UUID other = makeBusiness(u1, "Another Biz");
+        service.createConversation(u2, new CreateConversationCommand("GENERAL", null, null, biz, null, "one", null));
+        service.createConversation(u3, new CreateConversationCommand("GENERAL", null, null, other, null, "two", null));
+        service.createConversation(u3, new CreateConversationCommand("GENERAL", null, null, biz, null, null, null));
+
+        mvc.perform(get("/api/v1/conversations/unread-count?businessAccountId=" + biz).with(authentication(auth(u1))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1));
+        // The one nothing was written in isn't counted.
+        mvc.perform(get("/api/v1/conversations/reports/daily?businessAccountId=" + biz).with(authentication(auth(u1))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.conversations.total").value(1))
+                .andExpect(jsonPath("$.mailboxes[0].mailbox").value("DIRECT"));
+        for (String path : List.of("unread-count", "reports/daily")) {
+            mvc.perform(get("/api/v1/conversations/" + path + "?businessAccountId=" + biz)
+                    .with(authentication(auth(u2)))).andExpect(status().isNotFound());
+        }
     }
 }

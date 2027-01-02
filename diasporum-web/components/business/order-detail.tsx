@@ -1,16 +1,21 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { accept, cancel, markSent, send, startProcessing } from "@/app/business/[account]/orders/actions";
 import { longDate, money, plural, shortTime } from "@/lib/business/format";
 import { isPlain, orderStatus, shipmentStatus } from "@/lib/business/labels";
 import { canMarkSent, linesToSend, sendBy } from "@/lib/business/orders";
+import { reasonLabel, toAnswer, waitingForParcel } from "@/lib/business/returns";
 import type { Money, SellerOrderDetail, Shipment } from "@/lib/business/types";
 import { ActionForm } from "./action-form";
 import { INPUT, Notice, Status, Thumb } from "./ui";
 
 /** One order: what to do next, what is in it, where it goes and what it pays. */
-export function OrderDetail({ shopId, order, timezone, now }: {
+export function OrderDetail({ shopId, order, message, returnHref, timezone, now }: {
   shopId: string;
   order: SellerOrderDetail;
+  /** Opens the chat with the buyer; null when it can't be opened. */
+  message: ReactNode;
+  returnHref: (item: { id: string; status: string }) => string;
   timezone: string;
   now: Date;
 }) {
@@ -19,7 +24,7 @@ export function OrderDetail({ shopId, order, timezone, now }: {
   const left = linesToSend(order);
   const waitsForAnswer = may("ACCEPT");
   const maySend = !waitsForAnswer && may("CREATE_SHIPMENT") && left.length > 0;
-  const openReturns = order.returns.filter((r) => r.status === "REQUESTED").length;
+  const back = order.returns.find((r) => toAnswer(r) || waitingForParcel(r));
 
   return (
     <section aria-label={`Order ${order.sellerOrderNumber}`} className="min-w-0 rounded-2xl border border-line bg-white">
@@ -48,8 +53,12 @@ export function OrderDetail({ shopId, order, timezone, now }: {
       </div>
 
       <div className="flex flex-col gap-6 p-5">
-        {openReturns > 0 && (
-          <Notice tone="amber">The buyer asked for {plural(openReturns, "return")}. Answer in the Diasporum app.</Notice>
+        {back && (
+          <Notice tone="amber">
+            {toAnswer(back) ? `${order.customerDisplayName} wants to send this back` : `${order.customerDisplayName} is sending this back`}.{" "}
+            {reasonLabel(back.reasonCode)}. Your money for this order is on hold until the return is finished.{" "}
+            <Link href={returnHref(back)} className="font-semibold underline">{toAnswer(back) ? "Answer the return" : "Open the return"}</Link>
+          </Notice>
         )}
 
         <ul className="flex flex-col gap-3.5">
@@ -108,7 +117,7 @@ export function OrderDetail({ shopId, order, timezone, now }: {
           <Part title="Send to">
             {order.shippingAddress ? <Address address={order.shippingAddress} /> : <p className="text-sm text-muted">No address on this order.</p>}
             {order.shippingMethodName && <p className="mt-2 text-sm text-muted">{order.shippingMethodName}</p>}
-            <p className="mt-2 text-[13px] text-muted">To message the buyer, open the order in the app.</p>
+            {message && <div className="mt-3">{message}</div>}
           </Part>
           <Part title="Payment">
             <Payment order={order} />

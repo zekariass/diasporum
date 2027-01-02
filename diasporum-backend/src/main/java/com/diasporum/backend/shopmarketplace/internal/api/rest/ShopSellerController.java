@@ -9,6 +9,10 @@ import com.diasporum.backend.shopmarketplace.internal.application.SellerOrderSer
 import com.diasporum.backend.shopmarketplace.internal.application.SellerReportService;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerReportService.ShopDailyReport;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerReportService.ShopProductReport;
+import com.diasporum.backend.shopmarketplace.internal.application.SellerReportService.ShopReturnReport;
+import com.diasporum.backend.shopmarketplace.internal.application.SellerReturnService;
+import com.diasporum.backend.shopmarketplace.internal.application.SellerReturnService.SellerReturnCounts;
+import com.diasporum.backend.shopmarketplace.internal.application.SellerReturnService.SellerReturnView;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerService;
 import com.diasporum.backend.shopmarketplace.internal.application.ShippingConfigService;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Dashboard;
@@ -87,12 +91,15 @@ public class ShopSellerController {
     private final BuyerCaseService cases;
     private final ShopCommunityService communities;
     private final SellerReportService reports;
+    private final SellerReturnService returns;
 
     public ShopSellerController(SellerService sellers, ProductService products,
             InventoryService inventory, ShippingConfigService shipping, DiscountService discounts,
             SellerOrderService orders, EarningsService earnings,
             com.diasporum.backend.shopmarketplace.internal.application.SellerPayoutService payouts,
-            BuyerCaseService cases, ShopCommunityService communities, SellerReportService reports) {
+            BuyerCaseService cases, ShopCommunityService communities, SellerReportService reports,
+            SellerReturnService returns) {
+        this.returns = returns;
         this.reports = reports;
         this.payouts = payouts;
         this.cases = cases;
@@ -211,6 +218,13 @@ public class ShopSellerController {
             @RequestParam(required = false) String timezone,
             @RequestParam(required = false) String currency) {
         return reports.products(p.userId(), shopId, days, timezone, currency);
+    }
+
+    @GetMapping("/shops/{shopId}/reports/returns")
+    public ShopReturnReport returnReport(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId, @RequestParam(defaultValue = "30") int days,
+            @RequestParam(required = false) String timezone) {
+        return reports.returns(p.userId(), shopId, days, timezone);
     }
 
     // ------------------------------------------------------------------ payment account
@@ -527,6 +541,26 @@ public class ShopSellerController {
 
     // ------------------------------------------------------------------ returns & reviews
 
+    @GetMapping("/shops/{shopId}/returns")
+    public Page<SellerReturnView> shopReturns(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId, @RequestParam(required = false) String filter,
+            @RequestParam(required = false) String cursor, @RequestParam(required = false) Integer size) {
+        return returns.list(p.userId(), shopId, filter, cursor, size);
+    }
+
+    /** How many returns and buyer cases are at each step. */
+    @GetMapping("/shops/{shopId}/returns/counts")
+    public SellerReturnCounts returnCounts(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId) {
+        return returns.counts(p.userId(), shopId);
+    }
+
+    @GetMapping("/shops/{shopId}/returns/{returnId}")
+    public SellerReturnView shopReturn(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId, @PathVariable UUID returnId) {
+        return returns.get(p.userId(), shopId, returnId);
+    }
+
     public record ReturnDecisionBody(boolean approve, @Size(max = 500) String decisionReason) {
     }
 
@@ -564,9 +598,16 @@ public class ShopSellerController {
     @GetMapping("/shops/{shopId}/cases")
     public Page<BuyerCaseView> shopCases(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID shopId,
+            @RequestParam(required = false) String filter,
             @RequestParam(required = false) String cursor,
             @RequestParam(required = false) Integer size) {
-        return cases.shopCases(p.userId(), shopId, cursor, size);
+        return cases.shopCases(p.userId(), shopId, filter, cursor, size);
+    }
+
+    @GetMapping("/shops/{shopId}/cases/{caseId}")
+    public BuyerCaseView shopCase(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId, @PathVariable UUID caseId) {
+        return cases.shopCase(p.userId(), shopId, caseId);
     }
 
     public record CaseResponseBody(@NotBlank @Size(max = 5000) String response) {
@@ -612,6 +653,14 @@ public class ShopSellerController {
     public Earnings earnings(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID shopId) {
         return earnings.earnings(p.userId(), shopId);
+    }
+
+    /** What the shop earned and what was paid out, per day. */
+    @GetMapping("/shops/{shopId}/reports/money")
+    public SellerReportService.ShopMoneyReport moneyReport(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId, @RequestParam(defaultValue = "30") int days,
+            @RequestParam(required = false) String timezone) {
+        return reports.money(p.userId(), shopId, days, timezone);
     }
 
     // ------------------------------------------------------------------ payout settings

@@ -4,11 +4,13 @@ import { isApiError } from "@/lib/api/types";
 import type { CampaignView } from "@/lib/ads/types";
 import { seg } from "./access";
 import type {
-  AdCheckout, AdDailyReport, AdDeposit, AdFunding, AdMetricRow, AdPricing, AttributeDefinition, BusinessLocation, Category, DirectoryDailyReport,
-  DirectoryProfile, EventCategory, EventDailyReport, EventDetail, GuestPage, InventoryRow, ManagedEventPage, Market,
-  MyCommunity, OwnPost, Page, ParticipantPage, Place, ProductCounts, ProfileDetail, RatingSummary, Review, SellerOrderDetail,
-  SellerOrderSummary, SellerProduct, SellerProductRow, Shipment, ShopDailyReport, ShopDashboard, ShopProductReport,
-  SingleEventReport, TicketSales, TeamMember, TicketSettings, TicketSummary, TicketType,
+  AdCheckout, AdDailyReport, AdDeposit, AdFunding, AdMetricRow, AdPricing, AttributeDefinition, BusinessLocation, BuyerProblem, Category,
+  ChatMessage, Conversation, ConversationReport, ConversationThread, DirectoryDailyReport, DirectoryProfile, EventCategory, EventDailyReport,
+  EventDetail, EventMoney, EventMoneyReport, EventPayoutAccount, GuestPage, InventoryRow, ManagedEventPage, Market, MyCommunity, OwnPost, Page,
+  ParticipantPage, Place, ProductCounts, ProfileDetail, RatingSummary, RefundRequest, ReturnCounts, Review, SellerOrderDetail, SellerOrderSummary,
+  SellerProduct, SellerProductRow, SellerReturn, Shipment, ShopDailyReport, ShopDashboard, ShopEarnings, ShopMoneyReport, ShopPayoutSettings,
+  ShopProductReport, ShopReturnReport, SingleEventReport, TeamMember, TicketOrderPage, TicketRefundReport, TicketSales, TicketSettings,
+  TicketSummary, TicketType,
 } from "./types";
 
 const shopPath = (shopId: string) => `/shop/seller/shops/${seg(shopId)}`;
@@ -77,6 +79,56 @@ export const createShipment = (
 export const dispatchShipment = (shopId: string, orderId: string, shipmentId: string) =>
   apiFetch<SellerOrderDetail>(`${orderPath(shopId, orderId)}/shipments/${seg(shipmentId)}/dispatch`, { method: "POST" });
 
+// ---------------------------------------------------------------- returns and problems
+
+export const shopReturnReport = (shopId: string, q: ReportQuery) =>
+  report<ShopReturnReport>(`${shopPath(shopId)}/reports/returns`, { ...q });
+export const returnCounts = (shopId: string) => apiFetch<ReturnCounts>(`${shopPath(shopId)}/returns/counts`);
+export const listReturns = (shopId: string, query: { filter: string; cursor?: string; size: number }) =>
+  apiFetch<Page<SellerReturn>>(`${shopPath(shopId)}/returns`, { query });
+export const getReturn = (shopId: string, returnId: string) => apiFetch<SellerReturn>(`${shopPath(shopId)}/returns/${seg(returnId)}`);
+export const decideReturn = (shopId: string, returnId: string, body: { approve: boolean; decisionReason: string | null }) =>
+  apiFetch<unknown>(`${shopPath(shopId)}/returns/${seg(returnId)}/decision`, { method: "POST", body });
+/** Records that the parcel arrived and gives this much back; 0 when no money is due. */
+export const receiveReturn = (shopId: string, returnId: string, refundAmountMinor: number) =>
+  apiFetch<unknown>(`${shopPath(shopId)}/returns/${seg(returnId)}/receive`, { method: "POST", body: { refundAmountMinor } });
+export const listProblems = (shopId: string, query: { filter: "OPEN" | "CLOSED"; cursor?: string; size: number }) =>
+  apiFetch<Page<BuyerProblem>>(`${shopPath(shopId)}/cases`, { query });
+export const getProblem = (shopId: string, caseId: string) => apiFetch<BuyerProblem>(`${shopPath(shopId)}/cases/${seg(caseId)}`);
+export const answerProblem = (shopId: string, caseId: string, response: string) =>
+  apiFetch<BuyerProblem>(`${shopPath(shopId)}/cases/${seg(caseId)}/response`, { method: "POST", body: { response } });
+
+// ---------------------------------------------------------------- messages
+
+const chatPath = (chatId: string) => `/conversations/${seg(chatId)}`;
+/** A business's own inbox; for the personal account only the chats about what the person sells or runs themselves. */
+const inbox = (businessAccountId: string | null) => (businessAccountId === null ? { sellerSide: true } : { businessAccountId });
+
+export const conversations = (
+  businessAccountId: string | null,
+  query: { mailbox?: string; archivedOnly?: boolean; cursor?: string; size: number },
+) => apiFetch<Page<Conversation>>("/conversations", { query: { ...inbox(businessAccountId), ...query } });
+export const unreadMessages = (businessAccountId: string | null) =>
+  apiFetch<{ messages: number }>("/conversations/unread-count", { query: inbox(businessAccountId) }).then((u) => u.messages);
+export const conversationReport = (businessAccountId: string | null, q: ReportQuery) =>
+  report<ConversationReport>("/conversations/reports/daily", { ...q, businessAccountId });
+export const getConversation = (chatId: string) => apiFetch<ConversationThread>(chatPath(chatId));
+/** Newest first. */
+export const chatMessages = (chatId: string, query: { beforeSeq?: string; size: number }) =>
+  apiFetch<Page<ChatMessage>>(`${chatPath(chatId)}/messages`, { query });
+/** The chat with the buyer of an order; opens the one there already is. */
+export const orderConversation = (orderId: string, actingBusinessAccountId: string | null) =>
+  apiFetch<Conversation>("/conversations", { method: "POST", body: { contextType: "SHOP_ORDER", contextId: seg(orderId), actingBusinessAccountId } });
+export const sendMessage = (chatId: string, body: { body: string; clientMessageId: string; attachmentIds: string[] }) =>
+  apiFetch<ChatMessage>(`${chatPath(chatId)}/messages`, { method: "POST", body });
+export const markChatRead = (chatId: string) => apiFetch<unknown>(`${chatPath(chatId)}/read`, { method: "POST", body: {} });
+export const archiveChat = (chatId: string, archived: boolean) =>
+  apiFetch<void>(`${chatPath(chatId)}/archive`, { method: archived ? "POST" : "DELETE" });
+/** Where a photo or file of a message can be fetched for a few minutes. */
+export const chatFile = (chatId: string, messageId: string, assetId: string) =>
+  apiFetch<{ downloadUrl: string }>(`${chatPath(chatId)}/messages/${seg(messageId)}/attachments/${seg(assetId)}/download-url`, { method: "POST" })
+    .then((f) => f.downloadUrl);
+
 // ---------------------------------------------------------------- products
 
 export const productCounts = (shopId: string) => apiFetch<ProductCounts>(`${shopPath(shopId)}/products/counts`);
@@ -117,6 +169,10 @@ export const createEvent = (body: unknown) => apiFetch<EventDetail>("/events", {
 export const updateEvent = (eventId: string, body: unknown) => apiFetch<EventDetail>(eventPath(eventId), { method: "PATCH", body });
 export const publishEvent = (eventId: string) => apiFetch<EventDetail>(`${eventPath(eventId)}/publish`, { method: "POST" });
 /** Where the cover can be seen for a while; null without one, or when photos can't be reached. */
+/** Tells everyone who is going; buyers get all their money back. */
+export const cancelEvent = (eventId: string, reason: string | null) =>
+  apiFetch<EventDetail>(`${eventPath(eventId)}/cancel`, { method: "POST", body: { reason } });
+export const deleteEvent = (eventId: string) => apiFetch<void>(eventPath(eventId), { method: "DELETE" });
 export const eventCover = (eventId: string) => orNone(apiFetch<{ downloadUrl: string }>(`${eventPath(eventId)}/cover/download-url`));
 /** Categories for events in a country, with those used everywhere. */
 export const eventCategories = (countryId: string) =>
@@ -146,6 +202,19 @@ export const updateTicketType = (eventId: string, typeId: string, body: unknown)
 /** A ticket that was ever bought or reserved is switched off instead. */
 export const removeTicketType = (eventId: string, typeId: string) =>
   apiFetch<unknown>(`${ticketingPath(eventId)}/ticket-types/${seg(typeId)}`, { method: "DELETE" });
+export const ticketOrders = (eventId: string, query: { q?: string; page: number; size: number }) =>
+  apiFetch<TicketOrderPage>(`${ticketingPath(eventId)}/order-desk`, { query });
+export const refundRequests = (eventId: string) =>
+  apiFetch<{ items: RefundRequest[] }>(`${ticketingPath(eventId)}/refund-requests`).then((r) => r.items);
+export const ticketRefundReport = (eventId: string, q: ReportQuery) => report<TicketRefundReport>(`${eventPath(eventId)}/reports/refunds`, { ...q });
+/** Gives the ticket prices back right away. */
+export const refundTickets = (eventId: string, body: { orderId: string; ticketIds: string[]; reason: string }) =>
+  apiFetch<{ items: { status: string }[] }>(`${ticketingPath(eventId)}/refunds`, {
+    method: "POST", body: { ...body, orderId: seg(body.orderId), ticketIds: body.ticketIds.map(seg), refundType: "ORGANISER_INITIATED" },
+  });
+export const approveRefund = (refundId: string) => apiFetch<{ status: string }>(`/ticket-refunds/${seg(refundId)}/approve`, { method: "POST" });
+export const rejectRefund = (refundId: string, note: string | null) =>
+  apiFetch<{ status: string }>(`/ticket-refunds/${seg(refundId)}/reject`, { method: "POST", body: { note } });
 export const ticketSummary = (eventId: string) => apiFetch<TicketSummary>(`${ticketingPath(eventId)}/summary`);
 export const ticketSales = (eventId: string) => apiFetch<TicketSales>(`${ticketingPath(eventId)}/sales-breakdown`);
 export const ticketGuests = (eventId: string, query: { q?: string; page: number; size: number }) =>
@@ -246,3 +315,17 @@ export const removeMember = (businessAccountId: string, userId: string) =>
   apiFetch<void>(`${teamPath(businessAccountId)}/members/${seg(userId)}`, { method: "DELETE" });
 export const makeOwner = (businessAccountId: string, newOwnerUserId: string) =>
   apiFetch<void>(`${teamPath(businessAccountId)}/transfer-ownership`, { method: "POST", body: { newOwnerUserId } });
+
+// ---------------------------------------------------------------- money
+
+export const shopMoneyReport = (shopId: string, q: ReportQuery) => report<ShopMoneyReport>(`${shopPath(shopId)}/reports/money`, { ...q });
+export const shopEarnings = (shopId: string) => apiFetch<ShopEarnings>(`${shopPath(shopId)}/earnings`);
+export const shopPayoutSettings = (shopId: string) => apiFetch<ShopPayoutSettings>(`${shopPath(shopId)}/payout-settings`);
+export const eventMoney = (businessAccountId: string | null, query: { page: number; size: number }) =>
+  apiFetch<{ items: EventMoney[]; total: number }>("/me/events/money", { query: { ...query, businessAccountId } });
+export const eventMoneyReport = (businessAccountId: string | null, q: ReportQuery) =>
+  report<EventMoneyReport>("/me/events/reports/money", { ...q, businessAccountId });
+export const eventPayoutAccounts = (businessAccountId: string | null) =>
+  apiFetch<{ items: EventPayoutAccount[] }>("/me/payout-accounts", { query: { businessAccountId } }).then((r) => r.items);
+export const requestEventPayout = (body: { eventId: string; payoutAccountId: string; idempotencyKey: string }) =>
+  apiFetch<unknown>("/organiser-payouts", { method: "POST", body: { ...body, eventId: seg(body.eventId), payoutAccountId: seg(body.payoutAccountId) } });

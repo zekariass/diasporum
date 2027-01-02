@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { MessageBuyer } from "@/components/business/message-buyer";
 import { NoShop, NotYourRole } from "@/components/business/no-shop";
 import { OrderDetail } from "@/components/business/order-detail";
 import { ShowFromTop } from "@/components/business/show-from-top";
@@ -8,11 +9,13 @@ import { CountChart, MoneyChart } from "@/components/business/series-charts";
 import {
   Card, Empty, PageBody, PageHeader, PageSkeleton, PillLink, PillRow, RangeHeading, SECONDARY, SearchForm, ShopPicker, Status,
 } from "@/components/business/ui";
-import { can, orNotFound, pickShop, requireAccount, signedIn, viewerTimezone } from "@/lib/business/access";
+import { can, managesMessages, orNotFound, pickShop, requireAccount, signedIn, viewerTimezone } from "@/lib/business/access";
 import * as api from "@/lib/business/api";
+import { canMessageBuyer } from "@/lib/business/chats";
 import { money, plural, shortTime } from "@/lib/business/format";
 import { ORDER_TABS, orderFilter, orderStatus } from "@/lib/business/labels";
 import { accountPath, isUuid, param } from "@/lib/business/paths";
+import { toAnswer } from "@/lib/business/returns";
 import { parseDays } from "@/lib/business/series";
 import type { SellerOrderSummary } from "@/lib/business/types";
 
@@ -155,7 +158,15 @@ async function Orders({ params, searchParams }: Props) {
                   Back to all orders
                 </Link>
                 {/* Keyed, so that an error or a typed tracking number never carries over to another order. */}
-                <OrderDetail key={order.id} shopId={shop.id} order={order} timezone={timezone} now={now} />
+                <OrderDetail
+                  key={order.id}
+                  shopId={shop.id}
+                  order={order}
+                  message={managesMessages(account) && canMessageBuyer(order.status) ? <MessageBuyer account={account.id} orderId={order.id} /> : null}
+                  returnHref={(r) => accountPath(account.id, "returns", { shop: keep.shop, show: toAnswer(r) ? "TO_ANSWER" : "WAITING", open: r.id })}
+                  timezone={timezone}
+                  now={now}
+                />
               </div>
             )}
           </div>

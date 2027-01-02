@@ -41,6 +41,8 @@ import com.diasporum.backend.shopmarketplace.internal.application.PaymentProvide
 import com.diasporum.backend.shopmarketplace.internal.application.PaymentService;
 import com.diasporum.backend.shopmarketplace.internal.application.ProductService;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerOrderService;
+import com.diasporum.backend.shopmarketplace.internal.application.SellerReportService;
+import com.diasporum.backend.shopmarketplace.internal.application.SellerReturnService;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerService;
 import com.diasporum.backend.shopmarketplace.internal.application.ShippingConfigService;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.AddressInput;
@@ -215,6 +217,8 @@ class ShopPaymentLifecycleIntegrationTest {
     @Autowired ShippingConfigService shipping;
     @Autowired OrderService orders;
     @Autowired SellerOrderService sellerOrders;
+    @Autowired SellerReturnService sellerReturns;
+    @Autowired SellerReportService sellerReports;
     @Autowired OrderLifecycleService lifecycle;
     @Autowired PaymentService payments;
     @Autowired CommissionService commission;
@@ -457,6 +461,9 @@ class ShopPaymentLifecycleIntegrationTest {
                 + "WHERE event_type='ORDER_PAYMENT'", Integer.class));
         var view = earnings.earnings(sellerUser, shopId).balances().getFirst();
         assertEquals(4500, view.paidOut().amountMinor());
+        var report = sellerReports.money(sellerUser, shopId, 7, "UTC");
+        assertEquals(4500, report.paidOut().getFirst().sales().total());
+        assertEquals(4500, report.earned().getFirst().sales().total());
         assertEquals(0, view.pending().amountMinor());
     }
 
@@ -2107,7 +2114,7 @@ class ShopPaymentLifecycleIntegrationTest {
         deliveredDaysAgo(so, 30);
         assertEquals(0, lifecycle.releaseDueEarnings());
 
-        assertEquals(1, cases.shopCases(sellerUser, shopId, null, 10).items().size());
+        assertEquals(1, cases.shopCases(sellerUser, shopId, null, null, 10).items().size());
         BuyerCaseView responded = cases.respond(sellerUser, shopId, opened.id(), "Shipped with tracking TRK-1");
         assertEquals("UNDER_REVIEW", responded.status());
         assertEquals("CASE_NOT_AWAITING_RESPONSE", assertThrows(ResponseStatusException.class,
@@ -2288,6 +2295,114 @@ class ShopPaymentLifecycleIntegrationTest {
         assertFalse(orders.detail(buyerUser, orderId).sellerOrders().getFirst().canOpenCase());
         assertEquals("CASE_WINDOW_CLOSED", assertThrows(ResponseStatusException.class,
                 () -> cases.open(buyerUser, so, "OTHER", "Months later")).getReason());
+    }
+
+    @Test
+    void sellersWorkThroughTheirReturnsAndSeeThemInTheReport() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        orders.confirmDelivery(buyerUser, so);
+        UUID photo = UUID.randomUUID();
+        jdbc.update("INSERT INTO media_objects(id,owner_user_id,bucket_name,object_key,purpose,access_scope,status,"
+                + "mime_type) VALUES(?,?,'test-bucket',?,'OTHER','OWNER_ONLY','READY','image/jpeg')", photo, buyerUser,
+                "k/" + photo);
+        var request = orders.requestReturn(buyerUser, so, "DAMAGED", "Torn sleeve",
+                List.of(new OrderService.ReturnItemInput(itemOf(so), 1, "REFUND")), List.of(photo));
+
+        assertEquals(new SellerReturnService.SellerReturnCounts(1, 0, 0, 0, 0, 0),
+                sellerReturns.counts(sellerUser, shopId));
+        var toAnswer = sellerReturns.list(sellerUser, shopId, "to_answer", null, 10).items();
+        assertEquals(1, toAnswer.size());
+        var listed = toAnswer.getFirst();
+        assertEquals(request.id(), listed.id());
+        assertEquals(4000, listed.refundable().amountMinor()); // the item, not the delivery
+        assertEquals(1, listed.photoCount());
+        assertTrue(listed.photoUrls().isEmpty());
+        assertEquals("Jacket", listed.items().getFirst().productName());
+        assertEquals("M", listed.items().getFirst().variantLabel());
+        assertNotNull(listed.deliveredAt());
+        assertTrue(sellerReturns.list(sellerUser, shopId, "WAITING", null, 10).items().isEmpty());
+        assertEquals("INVALID_RETURN_FILTER", assertThrows(ResponseStatusException.class,
+                () -> sellerReturns.list(sellerUser, shopId, "NOPE", null, 10)).getReason());
+
+        sellerOrders.decideReturn(sellerUser, shopId, request.id(), true, "Post it to 1 Test St");
+        assertEquals("AWAITING_RETURN", sellerReturns.list(sellerUser, shopId, "WAITING", null, 10).items().getFirst()
+                .status());
+        assertEquals("INVALID_REFUND_AMOUNT", assertThrows(ResponseStatusException.class,
+                () -> sellerOrders.receiveReturn(sellerUser, shopId, request.id(), -1L)).getReason());
+        sellerOrders.receiveReturn(sellerUser, shopId, request.id(), 1500L);
+        var done = sellerReturns.get(sellerUser, shopId, request.id());
+        assertEquals("REFUNDED", done.status());
+        assertEquals("Post it to 1 Test St", done.decisionReason());
+        assertEquals(1500, done.refund().amount().amountMinor());
+        assertEquals(3000, done.refundable().amountMinor()); // 45.00 paid, 15.00 given back
+        assertEquals(1, notifications(buyerUser, "MARKETPLACE_RETURN_UPDATE", "Return refunded"));
+        assertEquals(new SellerReturnService.SellerReturnCounts(0, 0, 1, 0, 0, 0),
+                sellerReturns.counts(sellerUser, shopId));
+
+        // A replacement: the parcel arrives and no money moves, and the buyer isn't told otherwise.
+        UUID so2 = sellerOrder(dispatchedOrder());
+        orders.confirmDelivery(buyerUser, so2);
+        var swap = orders.requestReturn(buyerUser, so2, "WRONG_ITEM", null,
+                List.of(new OrderService.ReturnItemInput(itemOf(so2), 1, "REPLACEMENT")), List.of());
+        sellerOrders.decideReturn(sellerUser, shopId, swap.id(), true, null);
+        sellerOrders.receiveReturn(sellerUser, shopId, swap.id(), null);
+        var swapped = sellerReturns.get(sellerUser, shopId, swap.id());
+        assertEquals("CLOSED", swapped.status());
+        assertNull(swapped.refundable());
+        assertNull(swapped.refund());
+        assertEquals(1, notifications(buyerUser, "MARKETPLACE_RETURN_UPDATE", "Return received"));
+        assertEquals(1, notifications(buyerUser, "MARKETPLACE_RETURN_UPDATE", "Return refunded"));
+
+        // Newest first, one page at a time.
+        var first = sellerReturns.list(sellerUser, shopId, "FINISHED", null, 1);
+        assertEquals(swap.id(), first.items().getFirst().id());
+        var second = sellerReturns.list(sellerUser, shopId, "FINISHED", first.nextCursor(), 1);
+        assertEquals(request.id(), second.items().getFirst().id());
+        assertNull(second.nextCursor());
+
+        var report = sellerReports.returns(sellerUser, shopId, 7, "Europe/London");
+        assertEquals(2, report.requested().total());
+        assertEquals(0, report.problems().total());
+        assertEquals(1500, report.refunded().getFirst().sales().total());
+        // Two orders of 45.00, and what was given back is no longer earned.
+        assertEquals(7500, sellerReports.money(sellerUser, shopId, 7, "UTC").earned().getFirst().sales().total());
+        assertEquals(List.of("DAMAGED", "WRONG_ITEM"), report.reasons().stream().map(r -> r.reasonCode()).toList());
+
+        // Nobody else's returns: not another shop's seller, nor the buyer.
+        UUID stranger = user("pay-returns-stranger");
+        for (UUID other : List.of(stranger, buyerUser)) {
+            assertEquals(404, assertThrows(ResponseStatusException.class,
+                    () -> sellerReturns.get(other, shopId, request.id())).getStatusCode().value());
+            assertEquals(404, assertThrows(ResponseStatusException.class,
+                    () -> sellerReports.returns(other, shopId, 7, null)).getStatusCode().value());
+        }
+        UUID otherShop = sellers.createShop(sellerUser, sellerId, "Second Shop", "Another", marketCountryId).shop().id();
+        assertEquals("RETURN_NOT_FOUND", assertThrows(ResponseStatusException.class,
+                () -> sellerReturns.get(sellerUser, otherShop, request.id())).getReason());
+    }
+
+    @Test
+    void sellersSeeOpenProblemsApartFromClosedOnesAndWhoOpenedThem() {
+        UUID so = sellerOrder(dispatchedOrder());
+        BuyerCaseView opened = cases.open(buyerUser, so, "NOT_RECEIVED", "Nothing came");
+        assertEquals(opened.id(), cases.shopCases(sellerUser, shopId, "OPEN", null, 10).items().getFirst().id());
+        assertTrue(cases.shopCases(sellerUser, shopId, "CLOSED", null, 10).items().isEmpty());
+        assertEquals("INVALID_CASE_FILTER", assertThrows(ResponseStatusException.class,
+                () -> cases.shopCases(sellerUser, shopId, "NOPE", null, 10)).getReason());
+        assertEquals(new SellerReturnService.SellerReturnCounts(0, 0, 0, 1, 1, 0),
+                sellerReturns.counts(sellerUser, shopId));
+        BuyerCaseView seen = cases.shopCase(sellerUser, shopId, opened.id());
+        assertEquals(jdbc.queryForObject("SELECT display_name FROM profiles WHERE id=?", String.class, buyerUser),
+                seen.customerDisplayName());
+        cases.respond(sellerUser, shopId, opened.id(), "It was delivered, here is the tracking");
+        assertEquals(new SellerReturnService.SellerReturnCounts(0, 0, 0, 0, 1, 0),
+                sellerReturns.counts(sellerUser, shopId));
+        cases.withdraw(buyerUser, opened.id());
+        assertEquals(1, cases.shopCases(sellerUser, shopId, "CLOSED", null, 10).items().size());
+        assertEquals(1, sellerReports.returns(sellerUser, shopId, 7, null).problems().total());
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> cases.shopCase(buyerUser, shopId, opened.id())).getStatusCode().value());
     }
 
     // ------------------------------------------------------------------ tax reversals

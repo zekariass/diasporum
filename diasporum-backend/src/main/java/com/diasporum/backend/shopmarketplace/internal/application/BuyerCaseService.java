@@ -13,6 +13,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
@@ -173,9 +174,26 @@ public class BuyerCaseService {
 
     // ------------------------------------------------------------------ seller
 
-    public Page<BuyerCaseView> shopCases(UUID actor, UUID shopId, String cursor, Integer size) {
+    /** Newest first; {@code filter} is OPEN or CLOSED, all cases when missing. */
+    public Page<BuyerCaseView> shopCases(UUID actor, UUID shopId, String filter, String cursor, Integer size) {
         policy.requireShop(actor, shopId, SellerAccessPolicy.ORDERS);
-        return page("AND so.shop_id=? ", List.of(shopId), cursor, size);
+        String wanted = filter == null || filter.isBlank() ? "ALL" : filter.trim().toUpperCase();
+        String statuses = switch (wanted) {
+            case "ALL" -> "";
+            case "OPEN" -> "AND d.status IN " + OPEN + " ";
+            case "CLOSED" -> "AND d.status NOT IN " + OPEN + " ";
+            default -> throw badRequest("INVALID_CASE_FILTER");
+        };
+        return page("AND so.shop_id=? " + statuses, List.of(shopId), cursor, size);
+    }
+
+    public BuyerCaseView shopCase(UUID actor, UUID shopId, UUID caseId) {
+        policy.requireShop(actor, shopId, SellerAccessPolicy.ORDERS);
+        BuyerCaseView view = find(caseId);
+        if (view == null || !shopId.equals(view.shopId())) {
+            throw notFound("CASE_NOT_FOUND");
+        }
+        return view;
     }
 
     @Transactional
@@ -205,12 +223,11 @@ public class BuyerCaseService {
         boolean global = admin.requireQueueModerator(actor);
         int limit = pageSize(size);
         String[] c = ShopSupport.decodeCursor(cursor, "CASES");
-        List<BuyerCaseView> items = new ArrayList<>(jdbc.query(VIEW_SQL + "AND d.status IN " + OPEN + " "
+        List<BuyerCaseView> items = cases("AND d.status IN " + OPEN + " "
                 + "AND so.order_id IN (SELECT o.id FROM orders o WHERE true "
                 + MarketplaceAdminService.countryScope("o.market_country_id") + ") "
                 + (c == null ? "" : "AND (d.created_at,d.id)>(?::timestamptz,?) ")
-                + "ORDER BY d.created_at,d.id LIMIT ?", (rs, i) -> map(rs),
-                MarketplaceAdminService.queueArgs(global, actor, c, limit)));
+                + "ORDER BY d.created_at,d.id LIMIT ?", MarketplaceAdminService.queueArgs(global, actor, c, limit));
         String next = null;
         if (items.size() > limit) {
             items = new ArrayList<>(items.subList(0, limit));
@@ -292,9 +309,9 @@ public class BuyerCaseService {
             args.add(UUID.fromString(c[2]));
         }
         args.add(limit + 1);
-        List<BuyerCaseView> items = new ArrayList<>(jdbc.query(VIEW_SQL + filter
+        List<BuyerCaseView> items = cases(filter
                 + (c == null ? "" : "AND (d.created_at,d.id)<(?::timestamptz,?) ")
-                + "ORDER BY d.created_at DESC,d.id DESC LIMIT ?", (rs, i) -> map(rs), args.toArray()));
+                + "ORDER BY d.created_at DESC,d.id DESC LIMIT ?", args.toArray());
         String next = null;
         if (items.size() > limit) {
             items = new ArrayList<>(items.subList(0, limit));
@@ -305,7 +322,21 @@ public class BuyerCaseService {
     }
 
     private BuyerCaseView find(UUID caseId) {
-        return jdbc.query(VIEW_SQL + "AND d.id=?", rs -> rs.next() ? map(rs) : null, caseId);
+        return cases("AND d.id=?", caseId).stream().findFirst().orElse(null);
+    }
+
+    private List<BuyerCaseView> cases(String filter, Object... args) {
+        List<UUID> buyers = new ArrayList<>();
+        List<BuyerCaseView> rows = jdbc.query(VIEW_SQL + filter, (rs, i) -> {
+            buyers.add(rs.getObject("opened_by_user_id", UUID.class));
+            return map(rs);
+        }, args);
+        Map<UUID, String> names = support.displayNames(buyers);
+        List<BuyerCaseView> named = new ArrayList<>();
+        for (int i = 0; i < rows.size(); i++) {
+            named.add(rows.get(i).withCustomer(names.getOrDefault(buyers.get(i), "Customer")));
+        }
+        return named;
     }
 
     private BuyerCaseView view(UUID caseId) {
@@ -338,6 +369,7 @@ public class BuyerCaseService {
                 rs.getString("buyer_statement"), rs.getString("seller_response"), instant(rs, "seller_responded_at"),
                 instant(rs, "evidence_due_at"), rs.getString("status"), rs.getString("resolution"),
                 rs.getString("resolution_note"), refunded == null ? null : Money.of(refunded, currency),
-                Money.of(rs.getLong("amount_minor"), currency), instant(rs, "created_at"), instant(rs, "resolved_at"));
+                Money.of(rs.getLong("amount_minor"), currency), instant(rs, "created_at"), instant(rs, "resolved_at"),
+                null);
     }
 }

@@ -61,7 +61,10 @@ public class DirectConversationController {
      * drops mailboxes from the full inbox (e.g. {@code DATING} so dating
      * chats stay out of the main Messages tab). {@code section}
      * ({@code SOCIAL} or {@code MARKETPLACE}) narrows to one inbox tab; it
-     * combines with the mailbox params.
+     * combines with the mailbox params. {@code sellerSide} (without a
+     * {@code businessAccountId}) keeps only the chats about the caller's own
+     * shop, events and directory profiles; {@code archivedOnly} shows just
+     * the archived ones.
      */
     @GetMapping
     public ConversationResponse.Page conversations(
@@ -72,9 +75,13 @@ public class DirectConversationController {
             @RequestParam(required = false) UUID businessAccountId,
             @RequestParam(required = false) String mailbox,
             @RequestParam(required = false) String excludeMailbox,
-            @RequestParam(required = false) String section) {
+            @RequestParam(required = false) String section,
+            @RequestParam(defaultValue = "false") boolean sellerSide,
+            @RequestParam(defaultValue = "false") boolean archivedOnly) {
         var page = service.conversations(principal.userId(), cursor, size,
-                archived, businessAccountId,
+                archivedOnly ? MessagingService.Archived.ONLY : archived
+                        ? MessagingService.Archived.INCLUDED : MessagingService.Archived.LEFT_OUT,
+                service.inboxScope(principal.userId(), businessAccountId, sellerSide),
                 MessagingService.MailboxFilter.of(mailbox, excludeMailbox,
                         section));
         var ids = page.items().stream().map(ConversationView::id).toList();
@@ -90,16 +97,35 @@ public class DirectConversationController {
      * {@code mailbox}/{@code excludeMailbox} scope the count to a mailbox —
      * per-section badges count their own mailboxes only; {@code section}
      * gives the per-tab (SOCIAL / MARKETPLACE) counts.
+     * {@code businessAccountId} and {@code sellerSide} work as in the list.
      */
     @GetMapping("/unread-count")
     public UnreadCountView unreadCount(
             @AuthenticationPrincipal DiasporumUserPrincipal principal,
             @RequestParam(required = false) String mailbox,
             @RequestParam(required = false) String excludeMailbox,
-            @RequestParam(required = false) String section) {
-        return service.unreadCount(principal.userId(),
+            @RequestParam(required = false) String section,
+            @RequestParam(required = false) UUID businessAccountId,
+            @RequestParam(defaultValue = "false") boolean sellerSide) {
+        return service.unreadCount(service.inboxScope(principal.userId(),
+                        businessAccountId, sellerSide), principal.userId(),
                 MessagingService.MailboxFilter.of(mailbox, excludeMailbox,
                         section));
+    }
+
+    /**
+     * New conversations per day and what they are about, for the dashboard of a
+     * business ({@code businessAccountId}) or else of the caller's own shop,
+     * events and directory profiles.
+     */
+    @GetMapping("/reports/daily")
+    public MessagingService.ConversationDailyReport dailyReport(
+            @AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam(required = false) UUID businessAccountId,
+            @RequestParam(defaultValue = "30") int days,
+            @RequestParam(required = false) String timezone) {
+        return service.dailyReport(service.inboxScope(principal.userId(),
+                businessAccountId, true), days, timezone);
     }
 
     /** Conversation detail with both participant side identities. */

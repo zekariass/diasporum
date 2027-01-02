@@ -380,21 +380,24 @@ Your seller dashboard has:
 
 Open `/business` on the Diasporum website and sign in with the email and password you use in the app. If you sign in with Google or Apple, choose **Forgot password** on the app’s sign-in screen first to set a password.
 
-If you run a business as well as your own shop, switch between them at the top. A business has seven pages; your own account has all of them except Team:
+If you run a business as well as your own shop, switch between them at the top. A business has ten pages; your own account has all of them except Team:
 
 | Page | What you can do |
 | --- | --- |
 | Overview | See what needs you today, your next event, and graphs of shop sales, tickets sold, ad views and directory enquiries |
 | Orders | See graphs of sales and orders, find an order, **Accept order**, **Start getting it ready**, **Mark as sent** with the delivery company and tracking number, or cancel a new order and refund the buyer |
+| Returns | See how often things come back and why. **Approve** or decline a return, say when the parcel arrived and refund it, and answer problems buyers report before the deadline |
+| Messages | Read and answer people who wrote about your shop, events or directory profiles, with photos and files. **Archive** a conversation you are done with. **Message buyer** on an order starts one |
 | Products | See what sells best, add or change products with photos, sizes and prices, set the stock, **Pause** a product or **Put on sale** |
-| Events | See how tickets sell or who is going, and what you will be paid. **Create event**, change it, save it as a draft and **Publish** it. Set up **Ticket types** and search the **Guest list** |
+| Events | See how tickets sell or who is going, and what you will be paid. **Create event**, change it, save it as a draft and **Publish** it. Set up **Ticket types** and search the **Guest list**. Under **Orders and refunds**, answer buyers who want their money back or refund tickets yourself. On **Edit event** you can cancel the event, or delete it while nobody is going |
 | Ads | See how often your ads are viewed and clicked, and what they cost. **Create campaign**, **Add funds** by card, **Pause** and **Resume** |
 | Directory | See how many people message you and save your business. **Create profile**, change its details and photos, add locations with opening hours, **Publish** or **Unpublish** it, and reply to reviews |
+| Money | See what you earned and what was paid out, what is on hold and why, and ask for the payout of an event |
 | Team | For owners and administrators. **Send invitation** by username, **Change role**, **Remove** someone or **Withdraw** an invitation, and see what each role can manage. The owner can hand the business over, and sees how much of the plan is used |
 
 Graphs cover 7 days, 30 days or 12 weeks. **Table** shows the same numbers as a list.
 
-What you see depends on your role in the business: for example, only owners and administrators can change prices. Shipping labels, returns, messages to buyers, payouts and shop settings are in the app. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. For events, use the app to scan tickets, give refunds, make promo codes, ask for a payout, and cancel or delete an event.
+What you see depends on your role in the business: for example, only owners and administrators can change prices or give ticket buyers their money back. Shipping labels, payout accounts and shop settings are in the app. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. For events, use the app to scan tickets and make promo codes.
 
 The shop opens country by country. A country’s checkout or seller sign-up can be off until the platform switches it on.
 

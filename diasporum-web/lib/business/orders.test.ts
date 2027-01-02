@@ -6,6 +6,7 @@ import { canMarkSent, linesToSend, sendBy } from "./orders.ts";
 import { todayItems } from "./today.ts";
 import type { OrderItem, Shipment } from "./types.ts";
 
+const quiet = { shop: null, seesOrders: false, returns: null, unreadMessages: 0, events: null, products: null, ads: null, directory: null };
 const item = (id: string, quantity: number, cancelledQuantity = 0) => ({ id, quantity, cancelledQuantity }) as OrderItem;
 const parcel = (status: string, ...items: { orderItemId: string; quantity: number }[]) => ({ status, items }) as Shipment;
 
@@ -41,12 +42,18 @@ test("unknown statuses and tabs still read well", () => {
 test("the to-do list covers only what the member handles", () => {
   const shop = { shopStatus: "ACTIVE", sellerStatus: "ACTIVE", newOrders: 1, awaitingDispatch: 2, lowStock: 1, openReturns: 0 };
   const products = { total: 3, lowStock: 1, byStatus: { REJECTED: 2 } };
-  const all = todayItems({ shop, seesOrders: true, products, ads: null, directory: null });
+  const all = todayItems({ ...quiet, shop, seesOrders: true, products, ads: null, directory: null });
   assert.deepEqual(all.map((i) => i.title), ["1 new order to accept", "2 orders to send", "1 product is running low", "2 products were not approved"]);
-  assert.deepEqual(todayItems({ shop, seesOrders: false, products: null, ads: null, directory: null }), []);
+  assert.deepEqual(todayItems({ ...quiet, shop }), []);
   const series = { total: 0, previousTotal: 0, byDay: [] };
   const directory = { profileCount: 2, unansweredReviews: 2, unansweredProfileId: "p", enquiries: series, saves: series };
-  const [review] = todayItems({ shop: null, seesOrders: false, products: null, ads: null, directory });
+  const [review] = todayItems({ ...quiet, directory });
+  const returns = { toAnswer: 2, waiting: 1, finished: 4, problemsToAnswer: 1, problemsOpen: 1, problemsClosed: 0 };
+  assert.deepEqual(todayItems({ ...quiet, returns, unreadMessages: 1 }).map((i) => [i.title, i.action?.page, i.action?.query.show]), [
+    ["1 buyer reported a problem", "returns", "PROBLEMS"], ["2 returns to answer", "returns", "TO_ANSWER"], ["1 unread message", "messages", undefined],
+  ]);
+  const [refund] = todayItems({ ...quiet, events: { refundRequests: 2, refundEventId: "e" } });
+  assert.deepEqual([refund.title, refund.action?.page], ["2 ticket buyers asked for a refund", "events/e/refunds"]);
   assert.equal(review.title, "2 reviews without a reply");
   assert.deepEqual(review.action, { label: "Reply", page: "directory", query: { show: "UNANSWERED", profile: "p" }, at: "reviews" });
 });

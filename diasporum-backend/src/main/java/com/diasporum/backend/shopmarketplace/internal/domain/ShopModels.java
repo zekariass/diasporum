@@ -427,7 +427,13 @@ public final class ShopModels {
             UUID shopId, String shopName, String reasonCode, String buyerStatement, String sellerResponse,
             Instant sellerRespondedAt, Instant sellerResponseDueAt, String status, String resolution,
             String resolutionNote, Money refunded, Money disputedAmount, Instant createdAt,
-            Instant resolvedAt) {
+            Instant resolvedAt, String customerDisplayName) {
+
+        public BuyerCaseView withCustomer(String name) {
+            return new BuyerCaseView(id, orderId, sellerOrderId, sellerOrderNumber, shopId, shopName, reasonCode,
+                    buyerStatement, sellerResponse, sellerRespondedAt, sellerResponseDueAt, status, resolution,
+                    resolutionNote, refunded, disputedAmount, createdAt, resolvedAt, name);
+        }
     }
 
     public record OrderAddress(String recipientName, String line1, String line2, String city,

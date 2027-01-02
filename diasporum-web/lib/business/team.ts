@@ -25,12 +25,12 @@ export function parseUsername(typed: unknown): string | null {
 }
 
 /** What each role can manage, for the table under the team. `true` is everything there, `false` nothing. */
-export const ROLE_ACCESS: readonly { role: string; label: string; events: Access; shop: Access; ads: Access; directory: Access; team: Access }[] = [
-  { role: "OWNER", label: "Owner", events: true, shop: "Everything", ads: true, directory: true, team: true },
-  { role: "ADMINISTRATOR", label: "Administrator", events: true, shop: "Everything", ads: true, directory: true, team: true },
-  { role: "EDITOR", label: "Editor", events: "Yes, not payouts", shop: "Edit products", ads: true, directory: true, team: false },
-  { role: "LISTING_MANAGER", label: "Listing manager", events: false, shop: "Products, stock, orders", ads: true, directory: false, team: false },
-  { role: "BILLING_MANAGER", label: "Billing manager", events: false, shop: "Payments only", ads: false, directory: false, team: false },
+export const ROLE_ACCESS: readonly { role: string; label: string; events: Access; shop: Access; messages: Access; ads: Access; directory: Access; team: Access }[] = [
+  { role: "OWNER", label: "Owner", events: true, shop: "Everything", messages: true, ads: true, directory: true, team: true },
+  { role: "ADMINISTRATOR", label: "Administrator", events: true, shop: "Everything", messages: true, ads: true, directory: true, team: true },
+  { role: "EDITOR", label: "Editor", events: "Yes, not refunds or payouts", shop: "Edit products", messages: true, ads: true, directory: true, team: false },
+  { role: "LISTING_MANAGER", label: "Listing manager", events: false, shop: "Products, stock, orders", messages: true, ads: true, directory: false, team: false },
+  { role: "BILLING_MANAGER", label: "Billing manager", events: false, shop: "Payments only", messages: false, ads: false, directory: false, team: false },
 ];
 
 export type Access = boolean | string;

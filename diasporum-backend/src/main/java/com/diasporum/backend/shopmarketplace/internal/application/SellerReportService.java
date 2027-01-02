@@ -56,6 +56,56 @@ public class SellerReportService {
             List<SoldRow> products, List<SoldRow> categories) {
     }
 
+    public record ReasonCount(String reasonCode, long count) {
+    }
+
+    /** {@code refunded} has one entry per currency, largest first; empty when not {@code financeVisible}. */
+    public record ShopReturnReport(int days, LocalDate from, LocalDate to, String timezone, boolean financeVisible,
+            DailySeries requested, DailySeries problems, List<CurrencySales> refunded, List<ReasonCount> reasons) {
+    }
+
+    /**
+     * {@code earned}: what the shop keeps of its orders after fees, refunds and chargebacks, by the day they were placed. {@code paidOut}:
+     * what left for the seller, by day; it covers every shop of the seller, like the seller's balances.
+     */
+    public record ShopMoneyReport(int days, LocalDate from, LocalDate to, String timezone,
+            List<CurrencySales> earned, List<CurrencySales> paidOut) {
+    }
+
+    @Transactional(readOnly = true)
+    public ShopMoneyReport money(UUID actor, UUID shopId, Integer days, String timezone) {
+        Access access = policy.requireShop(actor, shopId, FINANCE);
+        ReportPeriod period = ReportPeriod.of(days, timezone);
+        String zone = period.zone().getId();
+        List<CurrencySales> earned = byCurrency(period, "SELECT (so.created_at AT TIME ZONE ?)::date,so.currency_code,"
+                + "sum(so.seller_net_amount_minor-" + OrderLifecycleService.REFUND_SHARE_SQL + "-" + OrderLifecycleService.CHARGEBACK_SHARE_SQL
+                + ") FROM seller_orders so WHERE" + COUNTED + " GROUP BY 1,2 ORDER BY 2",
+                zone, shopId, period.previousStart(), period.end());
+        // The same entries as EarningsService.balances adds up for "paid out".
+        List<CurrencySales> paidOut = byCurrency(period, "SELECT (COALESCE(t.posted_at,t.created_at) AT TIME ZONE ?)::date,e.currency_code,"
+                + "sum(CASE WHEN e.entry_side='DEBIT' THEN e.amount_minor ELSE -e.amount_minor END) "
+                + "FROM marketplace_ledger_entries e JOIN marketplace_ledger_transactions t ON t.id=e.ledger_transaction_id "
+                + "WHERE e.seller_id=? AND (t.event_type IN ('SELLER_TRANSFER','PAYOUT_COMPLETED') AND e.entry_side='DEBIT' "
+                + "OR t.event_type='TRANSFER_REVERSAL' AND e.entry_side='CREDIT') "
+                + "AND COALESCE(t.posted_at,t.created_at)>=? AND COALESCE(t.posted_at,t.created_at)<? GROUP BY 1,2 ORDER BY 2",
+                zone, access.sellerId(), period.previousStart(), period.end());
+        return new ShopMoneyReport(period.days(), period.from(), period.to(), zone, earned, paidOut);
+    }
+
+    /** {@code sql} gives day, currency and amount; one series per currency, largest first. */
+    private List<CurrencySales> byCurrency(ReportPeriod period, String sql, Object... args) {
+        Map<String, Map<LocalDate, Long>> amounts = new LinkedHashMap<>();
+        jdbc.query(sql, rs -> {
+            amounts.computeIfAbsent(rs.getString(2).trim(), k -> new HashMap<>())
+                    .put(rs.getObject(1, LocalDate.class), rs.getLong(3));
+        }, args);
+        List<CurrencySales> out = new ArrayList<>();
+        amounts.forEach((currency, byDay) -> out.add(
+                new CurrencySales(currency, Money.exponent(currency), period.series(byDay))));
+        out.sort(Comparator.comparingLong((CurrencySales s) -> s.sales().total()).reversed());
+        return out;
+    }
+
     @Transactional(readOnly = true)
     public ShopDailyReport daily(UUID actor, UUID shopId, Integer days, String timezone) {
         boolean finance = require(actor, shopId);
@@ -102,6 +152,41 @@ public class SellerReportService {
                         " JOIN products p ON p.id=oi.product_id JOIN product_categories c ON c.id=p.category_id"
                                 + " LEFT JOIN product_category_translations ct ON ct.category_id=c.id"
                                 + " AND ct.language_code='en'", shopId, period, shown, finance));
+    }
+
+    /**
+     * Returns and buyer problems by the day they were opened, the money given back for returns by the
+     * day it was refunded, and why the returns of this period were asked for (most often first).
+     */
+    @Transactional(readOnly = true)
+    public ShopReturnReport returns(UUID actor, UUID shopId, Integer days, String timezone) {
+        boolean finance = require(actor, shopId);
+        ReportPeriod period = ReportPeriod.of(days, timezone);
+        String zone = period.zone().getId();
+        Map<LocalDate, Long> requested = new HashMap<>();
+        jdbc.query("SELECT (rr.requested_at AT TIME ZONE ?)::date,count(*) FROM return_requests rr JOIN seller_orders so "
+                + "ON so.id=rr.seller_order_id WHERE so.shop_id=? AND rr.requested_at>=? AND rr.requested_at<? GROUP BY 1",
+                rs -> {
+                    requested.put(rs.getObject(1, LocalDate.class), rs.getLong(2));
+                }, zone, shopId, period.previousStart(), period.end());
+        Map<LocalDate, Long> problems = new HashMap<>();
+        jdbc.query("SELECT (d.created_at AT TIME ZONE ?)::date,count(*) FROM marketplace_disputes d JOIN seller_orders so "
+                + "ON so.id=d.seller_order_id WHERE so.shop_id=? AND d.dispute_type='BUYER_SELLER_CASE' "
+                + "AND d.created_at>=? AND d.created_at<? GROUP BY 1", rs -> {
+                    problems.put(rs.getObject(1, LocalDate.class), rs.getLong(2));
+                }, zone, shopId, period.previousStart(), period.end());
+        List<CurrencySales> refunded = !finance ? List.of()
+                : byCurrency(period, "SELECT (r.created_at AT TIME ZONE ?)::date,r.currency_code,sum(r.amount_minor) "
+                        + "FROM marketplace_refunds r JOIN seller_orders so ON so.id=r.seller_order_id WHERE so.shop_id=? "
+                        + "AND r.reason LIKE 'RETURN:%' AND r.status IN ('REQUESTED','PENDING','SUCCEEDED') "
+                        + "AND r.created_at>=? AND r.created_at<? GROUP BY 1,2 ORDER BY 2",
+                        zone, shopId, period.previousStart(), period.end());
+        List<ReasonCount> reasons = jdbc.query("SELECT rr.reason_code,count(*) FROM return_requests rr JOIN seller_orders so "
+                + "ON so.id=rr.seller_order_id WHERE so.shop_id=? AND rr.requested_at>=? AND rr.requested_at<? "
+                + "GROUP BY 1 ORDER BY 2 DESC,1", (rs, i) -> new ReasonCount(rs.getString(1), rs.getLong(2)), shopId,
+                period.start(), period.end());
+        return new ShopReturnReport(period.days(), period.from(), period.to(), zone, finance, period.series(requested),
+                period.series(problems), refunded, reasons);
     }
 
     private List<SoldRow> sold(String id, String alsoBy, String name, String joins, UUID shopId, ReportPeriod period,

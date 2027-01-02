@@ -88,3 +88,59 @@ export async function removeTicket(eventId: string, typeId: string): Promise<Act
   refreshDashboard();
   return removed.ok ? {} : { error: removed.error };
 }
+
+// ---------------------------------------------------------------- refunds, cancelling
+
+/** Answers one request of a buyer: the refunds that were on the page, as far as they still wait for an answer. */
+export async function decideRefunds(eventId: string, refundIds: string[], approve: boolean, note: string): Promise<ActionState> {
+  const words = typeof note === "string" ? note.trim().slice(0, 2000) : "";
+  const asked = await attempt(() => api.refundRequests(eventId));
+  if (!asked.ok) return { error: asked.error };
+  const ids = asked.data.flatMap((r) => r.refundIds).filter((id) => Array.isArray(refundIds) && refundIds.includes(id));
+  if (ids.length === 0) {
+    refreshDashboard();
+    return { error: "Someone already answered this. The page now shows how it stands." };
+  }
+  for (const id of ids) {
+    const done = await attempt(() => (approve === true ? api.approveRefund(id) : api.rejectRefund(id, words || null)));
+    if (done.ok ? done.data.status === "FAILED" : done.code !== WILL_RETRY) {
+      refreshDashboard();
+      return { error: done.ok ? REFUND_FAILED : done.error };
+    }
+  }
+  refreshDashboard();
+  return {};
+}
+
+/** The payment company couldn't be reached: the refund is accepted, and the backend keeps sending it. */
+const WILL_RETRY = "PAYMENT_PROVIDER_UNAVAILABLE";
+const REFUND_FAILED = "The payment company didn't send the money back. Try again later, or contact support.";
+
+export async function refundTickets(eventId: string, orderId: string, ticketIds: string[], reason: string): Promise<ActionState> {
+  const why = typeof reason === "string" ? reason.trim() : "";
+  if (!why || why.length > 2000) return { error: "Write why, in up to 2,000 characters." };
+  // To the backend an empty list means every ticket of the order.
+  if (!Array.isArray(ticketIds) || ticketIds.length === 0) return { error: "Choose at least one ticket." };
+  const done = await attempt(() => api.refundTickets(eventId, { orderId, ticketIds, reason: why }));
+  refreshDashboard();
+  if (!done.ok) return done.code === WILL_RETRY ? {} : { error: done.error };
+  return done.data.items.some((r) => r.status === "FAILED") ? { error: REFUND_FAILED } : {};
+}
+
+export async function cancelEvent(eventId: string, reason: string): Promise<ActionState> {
+  const why = typeof reason === "string" ? reason.trim() : "";
+  if (why.length > 1000) return { error: "Keep the reason under 1,000 characters." };
+  const done = await attempt(() => api.cancelEvent(eventId, why || null));
+  refreshDashboard();
+  return done.ok ? {} : { error: done.error };
+}
+
+export async function deleteEvent(accountId: string, eventId: string): Promise<ActionState> {
+  const account = await requireAccount(accountId);
+  const done = await attempt(() => api.deleteEvent(eventId));
+  if (!done.ok) {
+    return { error: done.code === "EVENT_ALREADY_STARTED" ? "The event has started, so it can't be deleted any more." : done.error };
+  }
+  refreshDashboard();
+  redirect(accountPath(account.id, "events"));
+}

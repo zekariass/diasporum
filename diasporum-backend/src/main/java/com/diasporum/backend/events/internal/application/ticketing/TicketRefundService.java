@@ -127,8 +127,9 @@ public class TicketRefundService {
 
     /**
      * Refunds every still-valid ticket of one order on a cancelled event (system initiated,
-     * fee included). Safe to repeat: tickets already refunded or with an open refund are
-     * skipped. Returns the refunds created.
+     * fee included). Safe to repeat: tickets already refunded or with a refund under way are
+     * skipped. What the buyer asked for before the cancellation no longer waits for an answer
+     * and becomes the full amount too. Returns the refunds sent.
      */
     public List<RefundView> refundCancelledOrder(UUID orderId) {
         OrderRow order = store.requireOrder(orderId);
@@ -136,15 +137,37 @@ public class TicketRefundService {
         if (!e.cancelled()) {
             throw conflict("EVENT_NOT_CANCELLED");
         }
+        List<UUID> asked = tx.execute(s -> {
+            List<UUID> pending = jdbc.queryForList("SELECT id FROM ticket_refunds WHERE order_id=?"
+                    + " AND status='PENDING' AND issued_ticket_id IS NOT NULL ORDER BY id FOR UPDATE", UUID.class, orderId);
+            pending.forEach(id -> approveInFull(order, id, null));
+            return pending;
+        });
+        List<RefundView> sent = new ArrayList<>();
+        asked.forEach(id -> sent.add(process(id)));
         List<UUID> refundable = jdbc.queryForList("SELECT t.id FROM issued_tickets t"
                 + " JOIN ticket_order_items i ON i.id=t.order_item_id WHERE i.order_id=? AND t.status='VALID'"
                 + " AND NOT EXISTS (SELECT 1 FROM ticket_refunds r WHERE r.issued_ticket_id=t.id"
                 + " AND r.status IN ('PENDING','APPROVED','PROCESSING'))", UUID.class, orderId);
-        if (refundable.isEmpty()) {
-            return List.of();
+        if (!refundable.isEmpty()) {
+            create(order, refundable, "EVENT_CANCELLED", "Event cancelled by the organiser", null)
+                    .forEach(r -> sent.add(process(r.id())));
         }
-        return create(order, refundable, "EVENT_CANCELLED", "Event cancelled by the organiser", null)
-                .stream().map(r -> process(r.id())).toList();
+        return sent;
+    }
+
+    /** A pending request on a cancelled event: the buyer is owed the booking fee as well. */
+    private void approveInFull(OrderRow order, UUID refundId, UUID actor) {
+        BigDecimal fee = buyerFee(order);
+        jdbc.update("UPDATE ticket_refunds SET status='APPROVED',approved_by=?,approved_at=now(),"
+                + "refund_type='EVENT_CANCELLED',refund_amount=refund_amount-platform_fee_refund+?,platform_fee_refund=?"
+                + " WHERE id=? AND status='PENDING'", actor, fee, fee, refundId);
+    }
+
+    /** What the buyer paid on top of each ticket. */
+    private BigDecimal buyerFee(OrderRow order) {
+        return order.platformFeeAmount().divide(BigDecimal.valueOf(fulfilment.pricing(order.id()).quantity()), 2,
+                RoundingMode.UNNECESSARY);
     }
 
     /** Organiser-initiated or event-cancelled refunds; auto-approved and sent immediately. */
@@ -164,7 +187,8 @@ public class TicketRefundService {
         if (!order.eventId().equals(eventId)) {
             throw notFound("ORDER_NOT_FOUND");
         }
-        List<RefundView> created = create(order, ticketIds, type, reason, actor);
+        // Once the event is cancelled the fee is owed too, whatever the refund was meant as.
+        List<RefundView> created = create(order, ticketIds, e.cancelled() ? "EVENT_CANCELLED" : type, reason, actor);
         return created.stream().map(r -> process(r.id())).toList();
     }
 
@@ -223,9 +247,7 @@ public class TicketRefundService {
             if (selected.isEmpty()) {
                 throw conflict("NO_REFUNDABLE_TICKETS");
             }
-            PricingSnapshot pricing = fulfilment.pricing(order.id());
-            BigDecimal buyerFee = order.platformFeeAmount()
-                    .divide(BigDecimal.valueOf(pricing.quantity()), 2, RoundingMode.UNNECESSARY);
+            BigDecimal buyerFee = buyerFee(order);
             String status = "BUYER_REQUESTED".equals(type) ? "PENDING" : "APPROVED";
             List<UUID> out = new ArrayList<>();
             for (Map<String, Object> t : selected) {
@@ -271,6 +293,11 @@ public class TicketRefundService {
             requireDecider(actor, r);
             if (!"PENDING".equals(r.status())) {
                 throw conflict("REFUND_NOT_PENDING");
+            }
+            OrderRow order = store.requireOrder(r.orderId());
+            if (access.requireEvent(order.eventId()).cancelled()) {
+                approveInFull(order, refundId, actor);
+                return;
             }
             jdbc.update("UPDATE ticket_refunds SET status='APPROVED',approved_by=?,approved_at=now()"
                     + " WHERE id=? AND status='PENDING'", actor, refundId);
@@ -541,11 +568,13 @@ public class TicketRefundService {
         return jdbc.queryForList("SELECT id FROM ticket_refunds WHERE (status='APPROVED'"
                 + " AND coalesce(approved_at,created_at) < now()-interval '1 minute')"
                 + " OR (status='PROCESSING' AND provider_failed_at IS NULL"
-                + " AND created_at < now()-interval '5 minutes'"
+                + " AND coalesce(approved_at,created_at) < now()-interval '5 minutes'"
                 // An unsent refund (no provider id) is only resent while the provider still honours
                 // its idempotency key (~24 h); after that a resend could refund twice, so it waits
-                // for a person (it stays PROCESSING and visible).
-                + " AND (provider_refund_id IS NOT NULL OR created_at > now()-interval '20 hours'))"
+                // for a person (it stays PROCESSING and visible). The key is first used when the refund
+                // is approved, which can be days after the buyer asked.
+                + " AND (provider_refund_id IS NOT NULL"
+                + " OR coalesce(approved_at,created_at) > now()-interval '20 hours'))"
                 + " ORDER BY created_at LIMIT ?", UUID.class, limit);
     }
 
