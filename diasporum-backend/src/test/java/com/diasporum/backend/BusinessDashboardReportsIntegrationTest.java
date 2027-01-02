@@ -410,6 +410,7 @@ class BusinessDashboardReportsIntegrationTest {
                 + "name,slug,description,visibility_scope,status) VALUES(?,?,?,?,'Shop',?,'A shop','COUNTRY','PUBLISHED')"
                 + " RETURNING id";
         UUID listing = id(profile, country, business, null, owner, "b-" + UUID.randomUUID());
+        UUID second = id(profile, country, business, null, owner, "b-" + UUID.randomUUID());
         id(profile, country, null, owner, owner, "b-" + UUID.randomUUID());
         jdbc.update("INSERT INTO business_saves(user_id,business_id) VALUES(?,?)", buyer, listing);
         jdbc.update("INSERT INTO business_reviews(business_id,reviewer_user_id,rating,body) VALUES(?,?,5,'Great')",
@@ -422,8 +423,9 @@ class BusinessDashboardReportsIntegrationTest {
                     asker, ago);
         }
         as(owner, "/me/businesses/reports/daily?days=7&businessAccountId={id}", business).andExpect(status().isOk())
-                .andExpect(jsonPath("$.profileCount").value(1))
+                .andExpect(jsonPath("$.profileCount").value(2))
                 .andExpect(jsonPath("$.unansweredReviews").value(1))
+                .andExpect(jsonPath("$.unansweredProfileId").value(listing.toString()))
                 .andExpect(jsonPath("$.enquiries.total").value(2))
                 .andExpect(jsonPath("$.enquiries.previousTotal").value(1))
                 .andExpect(jsonPath("$.enquiries.byDay[6].value").value(1))
@@ -435,5 +437,18 @@ class BusinessDashboardReportsIntegrationTest {
                 .andExpect(jsonPath("$.profileCount").value(0));
         as(member("LISTING_MANAGER"), "/me/businesses/reports/daily?businessAccountId={id}", business)
                 .andExpect(status().isForbidden());
+
+        as(member("EDITOR"), "/businesses/{id}/reports/daily?days=7", listing).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unansweredReviews").value(1))
+                .andExpect(jsonPath("$.enquiries.total").value(2))
+                .andExpect(jsonPath("$.saves.total").value(1));
+        as(owner, "/businesses/{id}/reports/daily", second).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unansweredReviews").value(0))
+                .andExpect(jsonPath("$.unansweredProfileId").isEmpty())
+                .andExpect(jsonPath("$.enquiries.total").value(0))
+                .andExpect(jsonPath("$.saves.total").value(0));
+        for (UUID other : List.of(buyer, member("LISTING_MANAGER"))) {
+            as(other, "/businesses/{id}/reports/daily", listing).andExpect(status().isForbidden());
+        }
     }
 }

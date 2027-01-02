@@ -6,7 +6,7 @@ export interface TodayItem {
   key: string;
   title: string;
   detail: string;
-  action?: { label: string; page: string; query: Record<string, string> };
+  action?: { label: string; page: string; query: Record<string, string>; /** Part of that page to open at. */ at?: string };
 }
 
 export function todayItems(data: {
@@ -58,7 +58,8 @@ export function todayItems(data: {
   }
   if (directory && directory.unansweredReviews > 0) {
     items.push({
-      key: "reviews", title: `${plural(directory.unansweredReviews, "review")} without a reply`, detail: "Reply in the app",
+      key: "reviews", title: `${plural(directory.unansweredReviews, "review")} without a reply`, detail: "Everyone who looks at your profile sees your reply",
+      action: { label: "Reply", page: "directory", query: { show: "UNANSWERED", profile: directory.unansweredProfileId ?? "" }, at: "reviews" },
     });
   }
   return items;

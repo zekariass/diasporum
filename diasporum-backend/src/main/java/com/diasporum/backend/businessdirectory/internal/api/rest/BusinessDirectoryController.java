@@ -101,6 +101,11 @@ public class BusinessDirectoryController {
     public record UpdateMediaRequest(@Min(0) @Max(10000) Integer sortOrder, String role) {
     }
 
+    /** {@code gallery} in the order people see it. */
+    public record MediaSetRequest(UUID logo, UUID cover,
+            @NotNull @Size(max = 30) List<@NotNull UUID> gallery) {
+    }
+
     public record ReviewRequest(@Min(1) @Max(5) int rating,
             @Size(max = 4000) String body) {
     }
@@ -306,6 +311,14 @@ public class BusinessDirectoryController {
                 request.role()));
     }
 
+    /** Makes these the profile's photos: others are taken off, new ones added, all in one step. */
+    @PutMapping("/businesses/{businessId}/media")
+    public Map<String, Object> replaceMedia(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID businessId, @Valid @RequestBody MediaSetRequest request) {
+        return Map.of("items", directory.replaceMedia(principal.userId(), businessId,
+                request.logo(), request.cover(), request.gallery()));
+    }
+
     @PatchMapping("/businesses/{businessId}/media/{mediaId}")
     public MediaView updateMedia(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID businessId, @PathVariable UUID mediaId,
@@ -333,9 +346,10 @@ public class BusinessDirectoryController {
 
     @GetMapping("/businesses/{businessId}/reviews")
     public Page<ReviewView> reviews(@AuthenticationPrincipal DiasporumUserPrincipal principal,
-            @PathVariable UUID businessId, @RequestParam(required = false) String cursor,
+            @PathVariable UUID businessId, @RequestParam(defaultValue = "false") boolean unanswered,
+            @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int size) {
-        return engagement.reviews(principal.userId(), businessId, cursor, size);
+        return engagement.reviews(principal.userId(), businessId, unanswered, cursor, size);
     }
 
     public record MyReview(ReviewView review) {
@@ -393,6 +407,14 @@ public class BusinessDirectoryController {
             @RequestParam(required = false) UUID businessAccountId,
             @RequestParam(defaultValue = "30") int days, @RequestParam(required = false) String timezone) {
         return reports.daily(principal.userId(), businessAccountId, days, timezone);
+    }
+
+    /** The same figures for one profile. */
+    @GetMapping("/businesses/{businessId}/reports/daily")
+    public DirectoryReportService.DirectoryDailyReport profileDailyReport(
+            @AuthenticationPrincipal DiasporumUserPrincipal principal, @PathVariable UUID businessId,
+            @RequestParam(defaultValue = "30") int days, @RequestParam(required = false) String timezone) {
+        return reports.dailyOf(principal.userId(), businessId, days, timezone);
     }
 
     @GetMapping("/businesses/{businessId}/metrics")

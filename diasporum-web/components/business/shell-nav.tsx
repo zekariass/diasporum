@@ -21,6 +21,7 @@ const PAGES = [
   { page: "products", segment: "products", label: "Products", icon: "M5 8h14l-1 12H6L5 8Zm4 0V6a3 3 0 0 1 6 0v2" },
   { page: "events", segment: "events", label: "Events", icon: "M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4V8Z" },
   { page: "ads", segment: "ads", label: "Ads", icon: "M4 10v4a1 1 0 0 0 1 1h2l8 4V5L7 9H5a1 1 0 0 0-1 1Zm14-1a4 4 0 0 1 0 6M8 15l1 5h3l-1-3.5" },
+  { page: "directory", segment: "directory", label: "Directory", icon: "M4 10l1.5-5h13L20 10M5 10v10h14V10M4 10h16M10 20v-5h4v5" },
 ] as const;
 
 function Icon({ d, className = "size-[18px]" }: { d: string; className?: string }) {
@@ -36,12 +37,19 @@ export function Pages({ account, variant }: { account: string; variant: "sidebar
   const active = useSelectedLayoutSegment();
   const search = useSearchParams();
   const keep = { shop: search.get("shop"), days: search.get("days") };
+  const tabs = useRef<HTMLUListElement>(null);
+  // On a phone the tabs are wider than the screen: bring the open one into view.
+  useEffect(() => {
+    const list = tabs.current;
+    const open = list?.querySelector<HTMLElement>("[aria-current]");
+    if (list && open) list.scrollLeft = open.offsetLeft - (list.clientWidth - open.offsetWidth) / 2;
+  }, [active]);
   const look = variant === "sidebar"
     ? { list: "flex flex-col gap-1", link: "flex min-h-11 items-center gap-3 rounded-lg px-3", on: "bg-brand-50 text-brand-800", off: "text-ink-soft hover:bg-background hover:text-ink" }
-    : { list: "flex overflow-x-auto max-sm:justify-between sm:gap-1", link: "flex min-h-11 items-center gap-2 whitespace-nowrap border-b-2 px-2 sm:px-3", on: "border-brand-600 text-brand-800", off: "border-transparent text-ink-soft" };
+    : { list: "relative flex overflow-x-auto sm:gap-1", link: "flex min-h-11 items-center gap-2 whitespace-nowrap border-b-2 px-2 sm:px-3", on: "border-brand-600 text-brand-800", off: "border-transparent text-ink-soft" };
   return (
     <nav aria-label="Business dashboard">
-      <ul className={look.list}>
+      <ul ref={tabs} className={look.list}>
         {PAGES.map((p) => (
           <li key={p.label}>
             <Link

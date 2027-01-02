@@ -98,6 +98,8 @@ export interface AdDailyReport {
 export interface DirectoryDailyReport {
   profileCount: number;
   unansweredReviews: number;
+  /** The profile whose review has waited longest for a reply. */
+  unansweredProfileId: string | null;
   enquiries: DailySeries;
   saves: DailySeries;
 }
@@ -439,6 +441,83 @@ export interface ParticipantPage {
   counts: EventCounts;
 }
 
+// ---------------------------------------------------------------- directory
+
+/** `GET /me/businesses` item, and the `business` of `GET /businesses/{id}` (the parts used here). */
+export interface DirectoryProfile {
+  id: string;
+  name: string;
+  status: string;
+  countryId: string;
+  visibilityScope: string;
+  businessAccountId: string | null;
+  category: { id: string; name: string } | null;
+  description: string;
+  phone: string | null;
+  email: string | null;
+  websiteUrl: string | null;
+  communityId: string | null;
+  averageRating: number | null;
+  reviewCount: number;
+  canManage: boolean;
+  logoMediaId: string | null;
+  /** Only when one profile is read. */
+  selectedCommunityIds: string[] | null;
+}
+
+export interface OpeningHours {
+  /** 1 is Monday. */
+  dayOfWeek: number;
+  /** "09:00:00"; closing at or before the opening time means the next day. */
+  openTime: string | null;
+  closeTime: string | null;
+  closed: boolean;
+}
+
+export interface BusinessLocation {
+  id: string;
+  locationName: string | null;
+  phone: string | null;
+  primary: boolean;
+  /** Hidden from the profile when false. */
+  active: boolean;
+  timezone: string;
+  address: {
+    addressLine1: string | null;
+    addressLine2: string | null;
+    city: string | null;
+    region: string | null;
+    postalCode: string | null;
+    formattedAddress: string | null;
+    latitude: number | null;
+    longitude: number | null;
+  };
+  hours: OpeningHours[];
+}
+
+export interface ProfileDetail {
+  business: DirectoryProfile;
+  /** The main one first. */
+  locations: BusinessLocation[];
+  media: { mediaId: string; role: string }[];
+}
+
+export interface Review {
+  id: string;
+  rating: number;
+  body: string | null;
+  ownerResponse: string | null;
+  createdAt: string;
+  reviewer: { displayName: string | null; username: string | null } | null;
+}
+
+export interface RatingSummary {
+  averageRating: number | null;
+  reviewCount: number;
+  /** Reviews per number of stars, "1" to "5". */
+  distribution: Record<string, number>;
+}
+
 // ---------------------------------------------------------------- ads (campaigns: lib/ads/types.ts)
 
 /** `GET /ads/pricing`: what ads cost in the signed-in person's country. */
@@ -493,15 +572,6 @@ export interface Place {
   name: string;
 }
 
-/** `GET /me/businesses` (the parts used here). */
-export interface DirectoryProfile {
-  id: string;
-  name: string;
-  status: string;
-  countryId: string;
-  visibilityScope: string;
-  businessAccountId: string | null;
-}
 
 /** `GET /feed/mine` (the parts used here). */
 export interface OwnPost {

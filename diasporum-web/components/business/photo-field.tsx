@@ -23,7 +23,7 @@ async function shrink(file: File): Promise<Blob> {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("No picture"))), "image/jpeg", 0.85));
 }
 
-type Purpose = "product" | "event";
+type Purpose = "product" | "event" | "business";
 
 async function upload(file: File, purpose: Purpose): Promise<{ mediaId: string; preview: string } | { error: string }> {
   let photo: Blob;
@@ -42,13 +42,15 @@ async function upload(file: File, purpose: Purpose): Promise<{ mediaId: string; 
   }
 }
 
-/** Photos in the order people see them; the first one is used in lists. */
-export function PhotoField({ photos, urls, max, purpose, disabled, onChange, onBusy }: {
+/** Photos in the order people see them. */
+export function PhotoField({ photos, urls, max, purpose, lead = true, disabled, onChange, onBusy }: {
   photos: string[];
   /** Addresses of the photos that are saved already. */
   urls: Record<string, string>;
   max: number;
   purpose: Purpose;
+  /** The first of several is the one shown in lists. */
+  lead?: boolean;
   disabled: boolean;
   onChange: (change: (photos: string[]) => string[]) => void;
   onBusy: (busy: boolean) => void;
@@ -91,7 +93,7 @@ export function PhotoField({ photos, urls, max, purpose, disabled, onChange, onB
             <li key={id} className="flex w-[120px] flex-col gap-1.5">
               <div className="relative size-[120px] overflow-hidden rounded-xl border border-line bg-brand-50">
                 {url && <Image src={url} alt={`Photo ${i + 1}`} fill unoptimized sizes="120px" className="object-cover" />}
-                {i === 0 && max > 1 && <span className="absolute left-1.5 top-1.5 rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-ink">Main</span>}
+                {i === 0 && max > 1 && lead && <span className="absolute left-1.5 top-1.5 rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-ink">Main</span>}
               </div>
               <div className="flex justify-between">
                 {max > 1 && (

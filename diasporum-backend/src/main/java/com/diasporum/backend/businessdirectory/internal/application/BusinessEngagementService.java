@@ -81,12 +81,15 @@ public class BusinessEngagementService extends DirectorySupport {
 
     // =================== reviews and ratings ===================
 
-    public Page<ReviewView> reviews(UUID viewer, UUID businessId, String cursor, int size) {
-        directory.requirePubliclyViewable(viewer, businessId);
+    /** Newest first. Managers also see them while the profile is a draft. */
+    public Page<ReviewView> reviews(UUID viewer, UUID businessId, boolean unansweredOnly,
+            String cursor, int size) {
+        directory.requireViewable(viewer, businessId);
         int limit = clamp(size);
         var args = new ArrayList<Object>();
         args.add(businessId);
-        String where = " WHERE r.business_id=? AND r.status='PUBLISHED'";
+        String where = " WHERE r.business_id=? AND r.status='PUBLISHED'"
+                + (unansweredOnly ? " AND r.owner_response IS NULL" : "");
         if (cursor != null) {
             var c = decodeTimeCursor(cursor);
             where += " AND (r.created_at,r.id) < (?,?)";
@@ -184,7 +187,7 @@ public class BusinessEngagementService extends DirectorySupport {
     }
 
     public RatingSummary rating(UUID viewer, UUID businessId) {
-        var b = directory.requirePubliclyViewable(viewer, businessId);
+        var b = directory.requireViewable(viewer, businessId);
         Map<Integer, Integer> distribution = new HashMap<>();
         jdbc.query("SELECT rating,count(*) AS n FROM business_reviews"
                         + " WHERE business_id=? AND status='PUBLISHED' GROUP BY rating",

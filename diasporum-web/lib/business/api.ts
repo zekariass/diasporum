@@ -4,9 +4,9 @@ import { isApiError } from "@/lib/api/types";
 import type { CampaignView } from "@/lib/ads/types";
 import { seg } from "./access";
 import type {
-  AdCheckout, AdDailyReport, AdDeposit, AdFunding, AdMetricRow, AdPricing, AttributeDefinition, Category, DirectoryDailyReport,
+  AdCheckout, AdDailyReport, AdDeposit, AdFunding, AdMetricRow, AdPricing, AttributeDefinition, BusinessLocation, Category, DirectoryDailyReport,
   DirectoryProfile, EventCategory, EventDailyReport, EventDetail, GuestPage, InventoryRow, ManagedEventPage, Market,
-  MyCommunity, OwnPost, Page, ParticipantPage, Place, ProductCounts, SellerOrderDetail,
+  MyCommunity, OwnPost, Page, ParticipantPage, Place, ProductCounts, ProfileDetail, RatingSummary, Review, SellerOrderDetail,
   SellerOrderSummary, SellerProduct, SellerProductRow, Shipment, ShopDailyReport, ShopDashboard, ShopProductReport,
   SingleEventReport, TicketSales, TicketSettings, TicketSummary, TicketType,
 } from "./types";
@@ -14,7 +14,14 @@ import type {
 const shopPath = (shopId: string) => `/shop/seller/shops/${seg(shopId)}`;
 const orderPath = (shopId: string, orderId: string) => `${shopPath(shopId)}/orders/${seg(orderId)}`;
 const eventPath = (eventId: string) => `/events/${seg(eventId)}`;
+const profilePath = (profileId: string) => `/businesses/${seg(profileId)}`;
 const productPath = (shopId: string, productId: string) => `${shopPath(shopId)}/products/${seg(productId)}`;
+
+/** The address of a picture, or null: a page still works without its pictures. */
+const orNone = (picture: Promise<{ downloadUrl: string }>) => picture.then((p) => p.downloadUrl, (e: unknown) => {
+  if (isApiError(e) && e.status !== 401) return null;
+  throw e;
+});
 
 // ---------------------------------------------------------------- reports
 
@@ -45,6 +52,9 @@ export const adReport = (businessAccountId: string | null, q: ReportQuery) =>
   report<AdDailyReport>("/ads/reports/daily", { ...q, businessAccountId });
 export const directoryReport = (businessAccountId: string | null, q: ReportQuery) =>
   report<DirectoryDailyReport>("/me/businesses/reports/daily", { ...q, businessAccountId });
+
+export const profileReport = (profileId: string, q: ReportQuery) =>
+  report<DirectoryDailyReport>(`${profilePath(profileId)}/reports/daily`, { ...q });
 
 export const shopDashboard = (shopId: string) => apiFetch<ShopDashboard>(`${shopPath(shopId)}/dashboard`);
 
@@ -107,11 +117,7 @@ export const createEvent = (body: unknown) => apiFetch<EventDetail>("/events", {
 export const updateEvent = (eventId: string, body: unknown) => apiFetch<EventDetail>(eventPath(eventId), { method: "PATCH", body });
 export const publishEvent = (eventId: string) => apiFetch<EventDetail>(`${eventPath(eventId)}/publish`, { method: "POST" });
 /** Where the cover can be seen for a while; null without one, or when photos can't be reached. */
-export const eventCover = (eventId: string) =>
-  apiFetch<{ downloadUrl: string }>(`${eventPath(eventId)}/cover/download-url`).then((c) => c.downloadUrl, (e: unknown) => {
-    if (isApiError(e) && e.status !== 401) return null;
-    throw e;
-  });
+export const eventCover = (eventId: string) => orNone(apiFetch<{ downloadUrl: string }>(`${eventPath(eventId)}/cover/download-url`));
 /** Categories for events in a country, with those used everywhere. */
 export const eventCategories = (countryId: string) =>
   apiFetch<{ items: EventCategory[] }>("/events/categories", { query: { countryId } }).then((c) => c.items);
@@ -144,6 +150,38 @@ export const ticketSummary = (eventId: string) => apiFetch<TicketSummary>(`${tic
 export const ticketSales = (eventId: string) => apiFetch<TicketSales>(`${ticketingPath(eventId)}/sales-breakdown`);
 export const ticketGuests = (eventId: string, query: { q?: string; page: number; size: number }) =>
   apiFetch<GuestPage>(`${ticketingPath(eventId)}/guests`, { query });
+
+// ---------------------------------------------------------------- directory
+
+/** The profiles (at most 50) of one account, newest first. */
+export const directoryProfiles = (businessAccountId: string | null) =>
+  apiFetch<Page<DirectoryProfile>>("/me/businesses", { query: { businessAccountId, size: 50 } })
+    .then((b) => b.items.filter((p) => p.businessAccountId === businessAccountId));
+export const getProfile = (profileId: string) => apiFetch<ProfileDetail>(profilePath(profileId));
+export const createProfile = (body: unknown) => apiFetch<DirectoryProfile>("/businesses", { method: "POST", body });
+export const updateProfile = (profileId: string, body: unknown) =>
+  apiFetch<DirectoryProfile>(profilePath(profileId), { method: "PATCH", body });
+export const changeProfile = (profileId: string, change: "publish" | "unpublish") =>
+  apiFetch<DirectoryProfile>(`${profilePath(profileId)}/${change}`, { method: "POST" });
+/** Makes these all the photos of the profile. */
+export const saveProfilePhotos = (profileId: string, body: unknown) =>
+  apiFetch<unknown>(`${profilePath(profileId)}/media`, { method: "PUT", body });
+/** Where a photo can be seen for a while; null when photos can't be reached. */
+export const profilePhoto = (profileId: string, mediaId: string) =>
+  orNone(apiFetch<{ downloadUrl: string }>(`${profilePath(profileId)}/media/${seg(mediaId)}/download-url`, { method: "POST" }));
+export const createLocation = (profileId: string, body: unknown) =>
+  apiFetch<BusinessLocation>(`${profilePath(profileId)}/locations`, { method: "POST", body });
+export const updateLocation = (profileId: string, locationId: string, body: unknown) =>
+  apiFetch<BusinessLocation>(`${profilePath(profileId)}/locations/${seg(locationId)}`, { method: "PATCH", body });
+export const profileReviews = (profileId: string, query: { unanswered: boolean; cursor?: string; size: number }) =>
+  apiFetch<Page<Review>>(`${profilePath(profileId)}/reviews`, { query });
+export const profileRating = (profileId: string) => apiFetch<RatingSummary>(`${profilePath(profileId)}/rating`);
+/** A blank reply takes it away. */
+export const replyToReview = (profileId: string, reviewId: string, response: string) =>
+  apiFetch<Review>(`${profilePath(profileId)}/reviews/${seg(reviewId)}/response`, { method: "PUT", body: { response } });
+/** Kinds of business in a country, with those used everywhere. */
+export const profileCategories = (countryId: string) =>
+  apiFetch<{ items: { id: string; name: string }[] }>("/businesses/categories", { query: { countryId } }).then((c) => c.items);
 
 // ---------------------------------------------------------------- ads
 
@@ -180,9 +218,6 @@ export const confirmPayment = (paymentId: string) =>
 
 // ---------------------------------------------------------------- what an ad can show, and to whom
 
-export const directoryProfiles = (businessAccountId: string | null) =>
-  apiFetch<Page<DirectoryProfile>>("/me/businesses", { query: { businessAccountId, size: 50 } })
-    .then((b) => b.items.filter((p) => p.businessAccountId === businessAccountId));
 export const ownPosts = () => apiFetch<Page<OwnPost>>("/feed/mine", { query: { size: 50 } }).then((p) => p.items);
 export const findCommunities = (search: string) =>
   apiFetch<{ items: Place[] }>("/taxonomy/communities", { query: { active: true, search, size: 20 } }).then((c) => c.items);

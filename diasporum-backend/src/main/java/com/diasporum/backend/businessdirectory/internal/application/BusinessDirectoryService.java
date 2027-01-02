@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -1154,6 +1155,46 @@ public class BusinessDirectoryService extends DirectorySupport {
                 "LOGO".equals(role), businessId, mediaId);
         audit(actor, "BUSINESS_MEDIA_UPDATED", "BUSINESS", businessId);
         return new MediaView(mediaId, order, role);
+    }
+
+    @Transactional
+    public List<MediaView> replaceMedia(UUID actor, UUID businessId, UUID logo, UUID cover,
+            List<UUID> gallery) {
+        requireManaged(actor, businessId);
+        lockListing(businessId);
+        var wanted = new ArrayList<MediaView>();
+        if (logo != null) {
+            wanted.add(new MediaView(logo, 0, "LOGO"));
+        }
+        if (cover != null) {
+            wanted.add(new MediaView(cover, wanted.size(), "COVER"));
+        }
+        for (UUID id : gallery) {
+            wanted.add(new MediaView(id, wanted.size(), "GALLERY"));
+        }
+        var ids = wanted.stream().map(MediaView::mediaId).collect(Collectors.toSet());
+        if (ids.size() < wanted.size()) {
+            throw bad("BUSINESS_MEDIA_REPEATED");
+        }
+        if (ids.size() > MAX_MEDIA) {
+            throw conflict("BUSINESS_MEDIA_LIMIT");
+        }
+        var stored = media(actor, businessId).stream().map(MediaView::mediaId).collect(Collectors.toSet());
+        ids.stream().filter(id -> !stored.contains(id)).forEach(id -> validateBusinessMedia(actor, id));
+        jdbc.update("DELETE FROM business_media WHERE business_id=?", businessId);
+        for (var item : wanted) {
+            jdbc.update("INSERT INTO business_media(business_id,media_id,sort_order,is_cover,is_logo)"
+                            + " VALUES(?,?,?,?,?)", businessId, item.mediaId(), item.sortOrder(),
+                    "COVER".equals(item.role()), "LOGO".equals(item.role()));
+        }
+        // As when one photo is taken off: whoever uploaded it gets it deleted, a colleague doesn't.
+        for (UUID id : stored) {
+            if (!ids.contains(id) && media.asset(id).filter(a -> actor.equals(a.ownerId())).isPresent()) {
+                media.deleteAsset(actor, id);
+            }
+        }
+        audit(actor, "BUSINESS_MEDIA_REPLACED", "BUSINESS", businessId);
+        return wanted;
     }
 
     @Transactional

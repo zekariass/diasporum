@@ -5,11 +5,11 @@ import { seg } from "@/lib/business/access";
 import { problemText } from "@/lib/business/messages";
 
 /**
- * Photos for products and events (`?for=`). The browser sends the (already shrunk) picture here and gets its media id back;
+ * Photos for products, events and directory profiles (`?for=`). The browser sends the (already shrunk) picture here and gets its media id back;
  * the access token and the storage address stay on the server.
  */
 
-const PURPOSES = new Map([["product", "PRODUCT"], ["event", "EVENT"]]);
+const PURPOSES = new Map([["product", "PRODUCT"], ["event", "EVENT"], ["business", "BUSINESS"]]);
 const TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_BYTES = 8 * 1024 * 1024;
 const UPLOAD_TIMEOUT_MS = 60_000;

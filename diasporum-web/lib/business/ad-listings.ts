@@ -46,9 +46,9 @@ export function findListing(account: Account, kind: AdKind, id: string): Promise
         if (!found) return null;
         return {
           title: found.name, countryId: found.countryId, communityId: null,
-          problem: found.status !== "PUBLISHED" ? "This profile isn't published yet. Publish it in the app before you send the ad."
+          problem: found.status !== "PUBLISHED" ? "This profile isn't published yet. Publish it before you send the ad."
             : found.visibilityScope === "COUNTRY" ? null
-              : "Only one community can see this profile. Let the whole country see it in the app, then send the ad.",
+              : "Only some communities can see this profile. Edit it and let everyone in the country see it, then send the ad.",
         };
       }
       case "product": {
