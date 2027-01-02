@@ -101,6 +101,14 @@ public class EventTicketingController {
         return reports.event(p.userId(), eventId, days, timezone);
     }
 
+    /** How the event's promo codes are used. */
+    @GetMapping("/events/{eventId}/reports/promo-codes")
+    public EventReportService.PromoCodeReport promoCodeReport(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID eventId, @RequestParam(defaultValue = "30") int days,
+            @RequestParam(required = false) String timezone) {
+        return reports.promoCodes(p.userId(), eventId, days, timezone);
+    }
+
     @GetMapping("/events/{eventId}/ticketing/guests")
     public TicketGuestListService.GuestPage guests(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID eventId, @RequestParam(required = false) @Size(max = 100) String q,
@@ -188,6 +196,13 @@ public class EventTicketingController {
     public PromoCodeView updatePromo(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID eventId, @PathVariable UUID promoId, @RequestBody PromoCodeCommand body) {
         return setup.updatePromoCode(p.userId(), eventId, promoId, body);
+    }
+
+    /** Like PATCH, but a limit, end date or ticket list that is left out is taken away. */
+    @PutMapping("/events/{eventId}/ticketing/promo-codes/{promoId}")
+    public PromoCodeView replacePromo(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID eventId, @PathVariable UUID promoId, @RequestBody PromoCodeCommand body) {
+        return setup.replacePromoCode(p.userId(), eventId, promoId, body);
     }
 
     @DeleteMapping("/events/{eventId}/ticketing/promo-codes/{promoId}")

@@ -22,12 +22,13 @@ export function CountChart({ heading, series, days, one, many }: {
 }
 
 /** Graph of how much, in one currency. */
-export function MoneyChart({ heading, series, currencyCode, exponent, days }: {
+export function MoneyChart({ heading, series, currencyCode, exponent, days, note }: {
   heading: string;
   series: DailySeries;
   currencyCode: string;
   exponent: number;
   days: Days;
+  note?: string;
 }) {
   const text = (amountMinor: number) => money({ amountMinor, currencyCode, exponent });
   return (
@@ -36,6 +37,7 @@ export function MoneyChart({ heading, series, currencyCode, exponent, days }: {
       total={text(series.total)}
       compare={`${text(series.previousTotal)} in ${rangeOf(days).before}`}
       data={chartData(series, text, (amountMinor) => wholeMoney({ amountMinor, currencyCode, exponent }), 10 ** exponent)}
+      note={note}
     />
   );
 }

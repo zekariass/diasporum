@@ -261,6 +261,31 @@ export interface ShopReturnReport {
   reasons: { reasonCode: string; count: number }[];
 }
 
+/** A discount code of a shop. `discountValue` is a percentage, or minor units of `currencyCode`; null for free delivery. */
+export interface DiscountCode {
+  id: string;
+  code: string;
+  discountType: string;
+  discountValue: number | null;
+  currencyCode: string | null;
+  minimumOrderAmountMinor: number | null;
+  totalUsageLimit: number | null;
+  perUserUsageLimit: number | null;
+  startsAt: string;
+  endsAt: string;
+  status: string;
+  /** Paid orders so far. */
+  redemptionCount: number;
+}
+
+/** `codes`: those used at least once. `orders`: in these days; `totals`: since the code was made, empty without the right to see money. */
+export interface ShopCodeReport {
+  financeVisible: boolean;
+  orders: DailySeries;
+  moneyOff: CurrencySeries[];
+  codes: { id: string; code: string; orders: number; totals: { sold: Money; moneyOff: Money }[] }[];
+}
+
 /** One side of a conversation, as the other side sees it. */
 export interface ChatSide {
   userId: string;
@@ -531,6 +556,33 @@ export interface TicketType {
   salesStartAt: string;
   salesEndAt: string;
   active: boolean;
+}
+
+/** A promo code of an event. `discountValue` is a percentage, or whole units of `currencyCode` off each ticket. */
+export interface PromoCode {
+  id: string;
+  code: string;
+  discountType: string;
+  discountValue: number;
+  currencyCode: string | null;
+  maxUses: number | null;
+  /** Orders, also those being paid right now. */
+  usedCount: number;
+  maxUsesPerUser: number | null;
+  /** Null: every ticket. */
+  applicableTicketTypeIds: string[] | null;
+  validFrom: string;
+  validUntil: string | null;
+  active: boolean;
+}
+
+/** Amounts are in minor units. `codes`: those used at least once. `orders`: in these days; `sold` and `moneyOff`: since the code was made. */
+export interface PromoCodeReport {
+  currencyCode: string | null;
+  exponent: number;
+  tickets: DailySeries;
+  moneyOff: DailySeries;
+  codes: { id: string; code: string; orders: number; sold: number; moneyOff: number }[];
 }
 
 export interface TicketSummary {
