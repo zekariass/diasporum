@@ -68,6 +68,18 @@ public class SellerReportService {
             DailySeries requested, DailySeries problems, List<CurrencySales> refunded, List<ReasonCount> reasons) {
     }
 
+    /** Published reviews so far; {@code distribution}: how many gave each number of stars, 1 to 5. */
+    public record Ratings(Double averageRating, long reviewCount, Map<Integer, Long> distribution) {
+    }
+
+    public record ProductRating(UUID id, String name, double averageRating, long reviewCount) {
+    }
+
+    /** {@code received}: published reviews of the shop and its products, by day. {@code mostReviewed}: since the start. */
+    public record ShopReviewReport(int days, LocalDate from, LocalDate to, String timezone, Ratings shop, Ratings products,
+            long unanswered, DailySeries received, List<ProductRating> mostReviewed) {
+    }
+
     /** What the orders with a code came to, and what the code took off them. */
     public record CodeTotal(Money sold, Money moneyOff) {
     }
@@ -204,6 +216,44 @@ public class SellerReportService {
                 period.start(), period.end());
         return new ShopReturnReport(period.days(), period.from(), period.to(), zone, finance, period.series(requested),
                 period.series(problems), refunded, reasons);
+    }
+
+    /** What buyers think of the shop and its products. Like the reviews themselves, every member of the shop may see it. */
+    @Transactional(readOnly = true)
+    public ShopReviewReport reviews(UUID actor, UUID shopId, Integer days, String timezone) {
+        policy.requireShop(actor, shopId, null);
+        ReportPeriod period = ReportPeriod.of(days, timezone);
+        String zone = period.zone().getId();
+        String ofProducts = "FROM product_reviews r JOIN products p ON p.id=r.product_id WHERE p.shop_id=? AND r.status='PUBLISHED'";
+        String ofShop = "FROM shop_reviews r WHERE r.shop_id=? AND r.status='PUBLISHED'";
+        Map<LocalDate, Long> received = new HashMap<>();
+        jdbc.query("SELECT (x.created_at AT TIME ZONE ?)::date,count(*) FROM (SELECT r.created_at " + ofShop
+                + " UNION ALL SELECT r.created_at " + ofProducts + ") x WHERE x.created_at>=? AND x.created_at<? GROUP BY 1", rs -> {
+                    received.put(rs.getObject(1, LocalDate.class), rs.getLong(2));
+                }, zone, shopId, shopId, period.previousStart(), period.end());
+        Long unanswered = jdbc.queryForObject("SELECT count(*) " + ofShop + " AND r.seller_response IS NULL", Long.class, shopId);
+        List<ProductRating> mostReviewed = jdbc.query("SELECT p.id,p.name,avg(r.rating),count(*) " + ofProducts
+                + " GROUP BY p.id,p.name ORDER BY 4 DESC,3,p.name LIMIT " + TOP, (rs, i) -> new ProductRating(
+                        rs.getObject(1, UUID.class), rs.getString(2), oneDecimal(rs.getDouble(3)), rs.getLong(4)), shopId);
+        return new ShopReviewReport(period.days(), period.from(), period.to(), zone, ratings(ofShop, shopId),
+                ratings(ofProducts, shopId), unanswered == null ? 0 : unanswered, period.series(received), mostReviewed);
+    }
+
+    private Ratings ratings(String from, UUID shopId) {
+        Map<Integer, Long> stars = new LinkedHashMap<>();
+        for (int n = 1; n <= 5; n++) {
+            stars.put(n, 0L);
+        }
+        jdbc.query("SELECT r.rating,count(*) " + from + " GROUP BY 1", rs -> {
+            stars.put(rs.getInt(1), rs.getLong(2));
+        }, shopId);
+        long count = stars.values().stream().mapToLong(Long::longValue).sum();
+        long sum = stars.entrySet().stream().mapToLong(e -> e.getKey() * e.getValue()).sum();
+        return new Ratings(count == 0 ? null : oneDecimal((double) sum / count), count, stars);
+    }
+
+    private static double oneDecimal(double value) {
+        return Math.round(value * 10) / 10.0;
     }
 
     /** How the shop's discount codes are used, by the day of the orders. */

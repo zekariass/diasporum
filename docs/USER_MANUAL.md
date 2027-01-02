@@ -388,7 +388,7 @@ If you run a business as well as your own shop, switch between them at the top. 
 | Orders | See graphs of sales and orders, find an order, **Accept order**, **Start getting it ready**, **Mark as sent** with the delivery company and tracking number, or cancel a new order and refund the buyer |
 | Returns | See how often things come back and why. **Approve** or decline a return, say when the parcel arrived and refund it, and answer problems buyers report before the deadline |
 | Messages | Read and answer people who wrote about your shop, events or directory profiles, with photos and files. **Archive** a conversation you are done with. **Message buyer** on an order starts one |
-| Products | See what sells best, add or change products with photos, sizes and prices, set the stock, **Pause** a product or **Put on sale**. Under **Discount codes**, make codes for your shop and see what they sell. Under **Shop settings**, run the shop itself |
+| Products | See what sells best, add or change products with photos, sizes and prices, set the stock, **Pause** a product or **Put on sale**. Under **Discount codes**, make codes for your shop and see what they sell. Under **Reviews**, read what buyers say and reply. Under **Shop settings**, run the shop itself |
 | Events | See how tickets sell or who is going, and what you will be paid. **Create event**, change it, save it as a draft and **Publish** it. Set up **Ticket types** and **Promo codes**, and search the **Guest list**. Under **Orders and refunds**, answer buyers who want their money back or refund tickets yourself. On **Edit event** you can cancel the event, or delete it while nobody is going |
 | Ads | See how often your ads are viewed and clicked, and what they cost. **Create campaign**, **Add funds** by card, **Pause** and **Resume** |
 | Directory | See how many people message you and save your business. **Create profile**, change its details and photos, add locations with opening hours, **Publish** or **Unpublish** it, and reply to reviews |
@@ -400,6 +400,12 @@ Graphs cover 7 days, 30 days or 12 weeks. **Table** shows the same numbers as a 
 What you see depends on your role in the business: for example, only owners and administrators can change prices or give ticket buyers their money back. Shipping labels, payout accounts and the communities of your shop are in the app. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. To scan tickets at the door, use the app too.
 
 The shop opens country by country. A country’s checkout or seller sign-up can be off until the platform switches it on.
+
+### Shop reviews on the website
+
+Under **Products → Reviews** you see how many reviews came in, your average rating and which products are reviewed most. Choose **Your shop**, **Your products** or **Without a reply**.
+
+You can reply to reviews of your shop, and change a reply later. Everyone who looks at your shop can read it. Reviews of products can be read here but not answered. A review marked **Being checked** isn’t public yet.
 
 ### Shop settings on the website
 

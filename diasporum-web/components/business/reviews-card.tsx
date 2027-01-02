@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { replyToReview } from "@/app/business/[account]/directory/actions";
 import { count, plural, shortDate } from "@/lib/business/format";
+import type { StatusLook } from "@/lib/business/labels";
 import type { Page, RatingSummary, Review } from "@/lib/business/types";
-import { ActionForm } from "./action-form";
+import { ActionForm, type FormAction } from "./action-form";
 import { Stars } from "./stars";
-import { Card, Empty, INPUT, PillLink, PillRow, SECONDARY } from "./ui";
+import { Card, Empty, INPUT, PillLink, PillRow, SECONDARY, Status, Thumb } from "./ui";
 
 /** What members say about a business, and its public replies. */
 export function ReviewsCard({ profileId, published, rating, list, unanswered, onlyUnanswered, paged, href, timezone, now }: {
@@ -34,7 +35,7 @@ export function ReviewsCard({ profileId, published, rating, list, unanswered, on
   const show = onlyUnanswered ? "UNANSWERED" : null;
   return (
     <Card title="Reviews" flush>
-      <Summary rating={rating} />
+      <RatingOverview rating={rating} />
       {(unanswered > 0 || onlyUnanswered) && (
         <div className="border-b border-line px-5 py-4">
           <PillRow label="Which reviews">
@@ -48,7 +49,13 @@ export function ReviewsCard({ profileId, published, rating, list, unanswered, on
       ) : (
         <ul className="divide-y divide-line">
           {list.items.map((r) => (
-            <ReviewRow key={r.id} profileId={profileId} review={r} timezone={timezone} now={now} />
+            <ReviewItem
+              key={r.id}
+              review={{ name: r.reviewer?.displayName || r.reviewer?.username || null, rating: r.rating, text: r.body, reply: r.ownerResponse, createdAt: r.createdAt }}
+              answer={{ action: replyToReview.bind(null, profileId, r.id, r.ownerResponse !== null), max: 4000, removable: true }}
+              timezone={timezone}
+              now={now}
+            />
           ))}
         </ul>
       )}
@@ -62,7 +69,8 @@ export function ReviewsCard({ profileId, published, rating, list, unanswered, on
   );
 }
 
-function Summary({ rating }: { rating: RatingSummary }) {
+/** The average, and how many gave each number of stars. */
+export function RatingOverview({ rating }: { rating: RatingSummary }) {
   const rows = [5, 4, 3, 2, 1].map((stars) => ({ stars, reviews: rating.distribution[stars] ?? 0 }));
   const top = Math.max(1, ...rows.map((r) => r.reviews));
   const average = Number((rating.averageRating ?? 0).toFixed(1));
@@ -88,12 +96,29 @@ function Summary({ rating }: { rating: RatingSummary }) {
   );
 }
 
-function ReviewRow({ profileId, review: r, timezone, now }: { profileId: string; review: Review; timezone: string; now: Date }) {
-  const name = r.reviewer?.displayName || r.reviewer?.username || "A member";
-  const first = r.reviewer ? name.split(/\s+/)[0] : "them";
-  const reply = (answered: boolean) => (
+/** One review with its public reply. `answer` is null when this person can't reply, or not to this review. */
+export function ReviewItem({ review: r, answer, timezone, now }: {
+  review: {
+    /** Null when the reviewer's name isn't known. */
+    name: string | null;
+    rating: number;
+    text: string | null;
+    reply: string | null;
+    createdAt: string;
+    /** What was bought. */
+    about?: string | null;
+    look?: StatusLook | null;
+    photos?: string[];
+  };
+  answer: { action: FormAction; max: number; /** An empty reply takes it away. */ removable: boolean } | null;
+  timezone: string;
+  now: Date;
+}) {
+  const answered = r.reply !== null;
+  const first = r.name?.split(/\s+/)[0] ?? "them";
+  const form = answer && (
     <ActionForm
-      action={replyToReview.bind(null, profileId, r.id, answered)}
+      action={answer.action}
       label={answered ? "Save reply" : "Post reply"}
       busy={answered ? "Saving…" : "Posting…"}
       primary={!answered}
@@ -104,36 +129,45 @@ function ReviewRow({ profileId, review: r, timezone, now }: { profileId: string;
         <textarea
           name="reply"
           rows={3}
-          maxLength={4000}
-          required={!answered}
-          defaultValue={r.ownerResponse ?? ""}
+          maxLength={answer.max}
+          required={!answered || !answer.removable}
+          defaultValue={r.reply ?? ""}
           placeholder={r.rating >= 4 ? `Thank ${first} for the review` : `Answer ${first}`}
           className={`${INPUT} py-2.5`}
         />
       </label>
-      {answered && <p className="text-[13px] leading-[18px] text-muted">Leave it empty to take your reply away.</p>}
+      {answered && answer.removable && <p className="text-[13px] leading-[18px] text-muted">Leave it empty to take your reply away.</p>}
     </ActionForm>
   );
   return (
     <li className="flex flex-col gap-2.5 p-5">
       <div className="flex flex-wrap items-center gap-2.5">
-        <span className="text-sm font-semibold text-ink">{name}</span>
+        <span className="text-sm font-semibold text-ink">{r.name ?? "A member"}</span>
         <Stars rating={r.rating} />
         <span className="text-[13px] text-muted">{shortDate(r.createdAt, timezone, now)}</span>
+        {r.look && <Status look={r.look} />}
       </div>
-      {r.body && <p className="whitespace-pre-line text-sm leading-[22px] text-ink [overflow-wrap:anywhere]">{r.body}</p>}
-      {r.ownerResponse ? (
+      {r.about && <p className="text-[13px] text-muted [overflow-wrap:anywhere]">{r.about}</p>}
+      {r.text && <p className="whitespace-pre-line text-sm leading-[22px] text-ink [overflow-wrap:anywhere]">{r.text}</p>}
+      {r.photos && r.photos.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {r.photos.map((url) => <Thumb key={url} url={url} className="size-16" />)}
+        </div>
+      )}
+      {answered ? (
         <div className="rounded-[10px] bg-background px-3.5 py-3">
           <p className="whitespace-pre-line text-sm leading-[22px] text-ink [overflow-wrap:anywhere]">
-            <strong className="font-semibold">You replied:</strong> {r.ownerResponse}
+            <strong className="font-semibold">You replied:</strong> {r.reply}
           </p>
           {/* Closes again once the reply changed. */}
-          <details key={r.ownerResponse} className="mt-1">
-            <summary className="w-fit cursor-pointer text-[13px] font-semibold text-brand-700">Change reply</summary>
-            {reply(true)}
-          </details>
+          {form && (
+            <details key={r.reply} className="mt-1">
+              <summary className="w-fit cursor-pointer text-[13px] font-semibold text-brand-700">Change reply</summary>
+              {form}
+            </details>
+          )}
         </div>
-      ) : reply(false)}
+      ) : form}
     </li>
   );
 }

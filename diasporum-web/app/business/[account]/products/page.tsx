@@ -77,6 +77,7 @@ async function Products({ params, searchParams }: Props) {
       <PageHeader title="Products" description={`${plural(counts.total, "product")} in your shop`}>
         <ShopPicker shops={account.shops} current={shop.id} href={(id) => accountPath(account.id, "products", { days: keep.days, shop: id })} />
         {seesSales && <Link href={accountPath(account.id, "products/codes", { shop: keep.shop })} className={SECONDARY}>Discount codes</Link>}
+        <Link href={accountPath(account.id, "products/reviews", { shop: keep.shop })} className={SECONDARY}>Reviews</Link>
         {can(shop, "SHOP_ADMIN") && <Link href={accountPath(account.id, "products/settings", { shop: keep.shop })} className={SECONDARY}>Shop settings</Link>}
         {can(shop, "CATALOG_EDIT") && (
           <Link href={accountPath(account.id, "products/new", { shop: keep.shop })} className={PRIMARY}>Add product</Link>

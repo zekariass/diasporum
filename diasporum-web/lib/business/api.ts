@@ -5,12 +5,12 @@ import type { CampaignView } from "@/lib/ads/types";
 import { seg } from "./access";
 import type { SHOP_RULES } from "./shop-settings";
 import type {
-  AdCheckout, AdDailyReport, AdDeposit, AdFunding, AdMetricRow, AdPricing, AttributeDefinition, BusinessLocation, BuyerProblem, Category,
+  AdCheckout, AdDailyReport, AdDeposit, AdFunding, AdMetricRow, AdPricing, AttributeDefinition, BusinessLocation, BuyerProblem, BuyerReview, Category,
   ChatMessage, Conversation, ConversationReport, ConversationThread, DirectoryDailyReport, DirectoryProfile, DiscountCode, EventCategory, EventDailyReport,
   EventDetail, EventMoney, EventMoneyReport, EventPayoutAccount, GuestPage, InventoryRow, ManagedEventPage, Market, MyCommunity, OwnPost, Page,
   ParticipantPage, Place, ProductCounts, ProfileDetail, PromoCode, PromoCodeReport, RatingSummary, RefundRequest, ReturnCounts, Review, SellerOrderDetail, SellerOrderSummary,
   SellerProduct, SellerProductRow, SellerReturn, SellerShopDetail, Shipment, ShippingConfig, ShippingMethod, ShippingProfile, ShippingZone, ShopCodeReport, ShopDailyReport, ShopDashboard, ShopEarnings, ShopMoneyReport, ShopPayoutSettings,
-  ShopProductReport, ShopReturnReport, SingleEventReport, TeamMember, TicketOrderPage, TicketRefundReport, TicketSales, TicketSettings,
+  ShopProductReport, ShopReturnReport, ShopReviewReport, SingleEventReport, TeamMember, TicketOrderPage, TicketRefundReport, TicketSales, TicketSettings,
   TicketSummary, TicketType,
 } from "./types";
 
@@ -161,6 +161,17 @@ export const createDiscount = (shopId: string, body: unknown) =>
 /** CANCELLED is for good to the dashboard, like in the app. */
 export const changeDiscount = (shopId: string, codeId: string, status: "ACTIVE" | "PAUSED" | "CANCELLED") =>
   apiFetch<DiscountCode>(`${shopPath(shopId)}/discounts/${seg(codeId)}/status`, { method: "POST", body: { status } });
+
+// ---------------------------------------------------------------- shop reviews
+
+export const shopReviews = (shopId: string, query: { unanswered: boolean; cursor?: string; size: number }) =>
+  apiFetch<{ items: BuyerReview[]; nextCursor: string | null }>(`${shopPath(shopId)}/reviews`, { query });
+export const productReviews = (shopId: string, query: { cursor?: string; size: number }) =>
+  apiFetch<{ items: BuyerReview[]; nextCursor: string | null }>(`${shopPath(shopId)}/product-reviews`, { query });
+export const shopReviewReport = (shopId: string, query: { days: number; timezone: string }) =>
+  apiFetch<ShopReviewReport>(`${shopPath(shopId)}/reports/reviews`, { query });
+export const replyToShopReview = (shopId: string, reviewId: string, response: string) =>
+  apiFetch<void>(`${shopPath(shopId)}/reviews/${seg(reviewId)}/response`, { method: "POST", body: { response } });
 
 // ---------------------------------------------------------------- shop settings
 

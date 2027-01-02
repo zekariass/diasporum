@@ -80,6 +80,12 @@ export function todayItems(data: {
       action: { label: "See ads", page: "ads", query: {} },
     });
   }
+  if (shop && data.seesOrders && shop.unansweredReviews > 0) {
+    items.push({
+      key: "shop-reviews", title: `${plural(shop.unansweredReviews, "shop review")} without a reply`, detail: "Buyers read your replies before they order",
+      action: { label: "Reply", page: "products/reviews", query: { show: "UNANSWERED" } },
+    });
+  }
   if (directory && directory.unansweredReviews > 0) {
     items.push({
       key: "reviews", title: `${plural(directory.unansweredReviews, "review")} without a reply`, detail: "Everyone who looks at your profile sees your reply",

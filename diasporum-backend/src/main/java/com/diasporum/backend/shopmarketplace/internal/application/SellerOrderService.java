@@ -967,8 +967,19 @@ public class SellerOrderService {
 
     /** Every review of the seller's shop, including ones still in moderation, newest first. */
     public Page<Review> shopReviews(UUID actor, UUID shopId, String cursor, Integer size) {
+        return shopReviews(actor, shopId, false, cursor, size);
+    }
+
+    /** {@code unanswered}: only published ones without a reply. */
+    public Page<Review> shopReviews(UUID actor, UUID shopId, boolean unanswered, String cursor, Integer size) {
         policy.requireShop(actor, shopId, null);
-        return catalog.shopReviews(shopId, true, cursor, size);
+        return unanswered ? catalog.unansweredShopReviews(shopId, cursor, size) : catalog.shopReviews(shopId, true, cursor, size);
+    }
+
+    /** What buyers say about the shop's products, newest first. */
+    public Page<Review> productReviews(UUID actor, UUID shopId, String cursor, Integer size) {
+        policy.requireShop(actor, shopId, null);
+        return catalog.reviewsOfProducts(shopId, cursor, size);
     }
 
     /**

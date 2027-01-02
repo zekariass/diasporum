@@ -560,6 +560,8 @@ public class SellerService {
                 + "AND ii.quantity_on_hand<=ii.low_stock_threshold", shopId);
         long returns = count("SELECT count(*) FROM return_requests r JOIN seller_orders so ON so.id=r.seller_order_id "
                 + "WHERE so.shop_id=? AND r.status IN ('REQUESTED','UNDER_REVIEW','RECEIVED','INSPECTED')", shopId);
+        long unansweredReviews = count("SELECT count(*) FROM shop_reviews WHERE shop_id=? AND status='PUBLISHED' "
+                + "AND seller_response IS NULL", shopId);
         List<ActivityItem> activity = jdbc.query("SELECT * FROM (SELECT 'ORDER' AS type,'Order ' || seller_order_number AS title,"
                 + "created_at AS at,id FROM seller_orders WHERE shop_id=? AND status<>'PAYMENT_PENDING' UNION ALL "
                 + "SELECT 'RETURN','Return requested',r.created_at,r.id FROM return_requests r JOIN seller_orders so "
@@ -567,8 +569,8 @@ public class SellerService {
                 + "created_at,id FROM shop_reviews WHERE shop_id=?) x ORDER BY at DESC LIMIT 10", (rs, i) -> new ActivityItem(
                         rs.getString("type"), rs.getString("title"), instant(rs, "at"), rs.getObject("id", UUID.class)),
                 shopId, shopId, shopId);
-        return new Dashboard(shopId, shop.status(), gross, orders, newOrders, awaiting, lowStock, returns, seller.status(),
-                seller.verificationStatus(), access.has(PAYMENTS) || finance ? paymentAccount(seller.id()) : null, activity, finance);
+        return new Dashboard(shopId, shop.status(), gross, orders, newOrders, awaiting, lowStock, returns, unansweredReviews,
+                seller.status(), seller.verificationStatus(), access.has(PAYMENTS) || finance ? paymentAccount(seller.id()) : null, activity, finance);
     }
 
     private long count(String sql, UUID id) {
