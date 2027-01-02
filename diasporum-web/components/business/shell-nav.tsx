@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams, useSelectedLayoutSegment } from "next/navigation";
 import { initials } from "@/lib/business/format";
-import { accountPath } from "@/lib/business/paths";
+import { PERSONAL_ACCOUNT, accountPath } from "@/lib/business/paths";
 
 /* The parts of the dashboard's frame that react to where the viewer is. */
 
@@ -22,6 +22,7 @@ const PAGES = [
   { page: "events", segment: "events", label: "Events", icon: "M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4V8Z" },
   { page: "ads", segment: "ads", label: "Ads", icon: "M4 10v4a1 1 0 0 0 1 1h2l8 4V5L7 9H5a1 1 0 0 0-1 1Zm14-1a4 4 0 0 1 0 6M8 15l1 5h3l-1-3.5" },
   { page: "directory", segment: "directory", label: "Directory", icon: "M4 10l1.5-5h13L20 10M5 10v10h14V10M4 10h16M10 20v-5h4v5" },
+  { page: "team", segment: "team", label: "Team", icon: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-6 9a6 6 0 0 1 12 0M17 11a2.5 2.5 0 1 0 0-5M21 20a5 5 0 0 0-4-4.9" },
 ] as const;
 
 function Icon({ d, className = "size-[18px]" }: { d: string; className?: string }) {
@@ -32,7 +33,7 @@ function Icon({ d, className = "size-[18px]" }: { d: string; className?: string 
   );
 }
 
-/** Links to the account's pages; keeps the chosen shop and time range. */
+/** Links to the account's pages; keeps the chosen shop and time range. Only a business has a team. */
 export function Pages({ account, variant }: { account: string; variant: "sidebar" | "tabs" }) {
   const active = useSelectedLayoutSegment();
   const search = useSearchParams();
@@ -50,7 +51,7 @@ export function Pages({ account, variant }: { account: string; variant: "sidebar
   return (
     <nav aria-label="Business dashboard">
       <ul ref={tabs} className={look.list}>
-        {PAGES.map((p) => (
+        {PAGES.filter((p) => p.page !== "team" || account !== PERSONAL_ACCOUNT).map((p) => (
           <li key={p.label}>
             <Link
               href={accountPath(account, p.page, keep)}

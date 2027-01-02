@@ -9,7 +9,8 @@ import { hasSession } from "@/lib/auth/session";
 import type { CampaignView } from "@/lib/ads/types";
 import { problemText } from "./messages";
 import { BUSINESS_PREFIX, PERSONAL_ACCOUNT, TIMEZONE_COOKIE, isUuid, loginPath, safeTimezone } from "./paths";
-import type { BusinessAccount, Capability, EventDetail, ProfileDetail, SellerOnboarding, SellerShop } from "./types";
+import { isFull } from "./team";
+import type { BusinessAccount, BusinessPlan, Capability, EventDetail, ProfileDetail, SellerOnboarding, SellerShop } from "./types";
 
 /** One entry of the account switcher: the signed-in person, or a business they work for. */
 export interface Account {
@@ -105,6 +106,11 @@ export function managesAds({ role }: Account): boolean {
   return role === null || ["OWNER", "ADMINISTRATOR", "EDITOR", "LISTING_MANAGER"].includes(role);
 }
 
+/** Same roles as the backend's BusinessAccountAuthorization. */
+export function managesTeam({ role }: Account): boolean {
+  return role !== null && ["OWNER", "ADMINISTRATOR"].includes(role);
+}
+
 export async function viewerTimezone(): Promise<string> {
   return safeTimezone((await cookies()).get(TIMEZONE_COOKIE)?.value);
 }
@@ -161,13 +167,14 @@ export async function requireProfile(account: Account, profileId: string): Promi
   return profile;
 }
 
+/** What the plan of this business allows and how much of it is used. Null when the member can't see it, and for the personal account. */
+export const businessPlan = cache(async (businessAccountId: string | null): Promise<BusinessPlan | null> =>
+  businessAccountId === null ? null : ifAllowed(() => apiFetch<BusinessPlan>(`/business-accounts/${seg(businessAccountId)}/billing`)));
+
 /** Whether the plan of this business has no room for another one. False when the member can't see the plan: saving then tells. */
 export async function planIsFull(account: Account, featureKey: "BUSINESS_PROFILE_CREATE" | "BUSINESS_LOCATION_CREATE"): Promise<boolean> {
-  const { businessAccountId } = account;
-  if (businessAccountId === null) return false;
-  const plan = await ifAllowed(() =>
-    apiFetch<{ limits: { featureKey: string; used: number; limit: number | null }[] }>(`/business-accounts/${seg(businessAccountId)}/billing`));
-  return plan?.limits.some((l) => l.featureKey === featureKey && l.limit !== null && l.used >= l.limit) ?? false;
+  const plan = await businessPlan(account.businessAccountId);
+  return plan?.limits.some((l) => l.featureKey === featureKey && isFull(l)) ?? false;
 }
 
 /** A campaign of this account; the 404 page for anyone else's. */

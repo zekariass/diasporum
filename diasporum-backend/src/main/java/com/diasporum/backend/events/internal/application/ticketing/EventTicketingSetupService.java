@@ -226,7 +226,9 @@ public class EventTicketingSetupService {
         if (maxPerOrder < 1) {
             throw bad("MAX_PER_ORDER_INVALID");
         }
-        Instant start = cmd.salesStartAt() == null ? Instant.now() : cmd.salesStartAt();
+        // The database's clock, which also decides what is on sale: the server's can run ahead of it.
+        Instant start = cmd.salesStartAt() == null
+                ? jdbc.queryForObject("SELECT now()", Timestamp.class).toInstant() : cmd.salesStartAt();
         Instant end = cmd.salesEndAt() == null ? e.startsAt() : cmd.salesEndAt();
         if (end == null || !end.isAfter(start)) {
             throw bad("SALES_WINDOW_INVALID");
