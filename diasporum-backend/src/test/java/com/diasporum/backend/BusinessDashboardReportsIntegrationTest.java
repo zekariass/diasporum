@@ -277,6 +277,105 @@ class BusinessDashboardReportsIntegrationTest {
     }
 
     @Test
+    void oneAccountsEventsAreListedWithWhatIsAheadFirst() throws Exception {
+        UUID soon = event("Christmas Market", business, null, "5 days");
+        event("New Year", business, null, "200 days");
+        UUID past = event("Past", business, null, "-5 days");
+        UUID gone = event("Deleted", business, null, "3 days");
+        UUID off = event("Called off", business, null, "4 days");
+        event("Own party", null, owner, "2 days");
+        jdbc.update("UPDATE events SET status='DELETED' WHERE id=?", gone);
+        jdbc.update("UPDATE events SET cancelled_at=now() WHERE id=?", off);
+        tickets(soon, 3, "0 days");
+        jdbc.update("INSERT INTO event_rsvps(event_id,user_id,status) VALUES(?,?,'GOING')", soon, buyer);
+
+        as(owner, "/me/events/managed?businessAccountId={id}", business).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].title").value(contains("Called off", "Christmas Market", "New Year", "Past")))
+                .andExpect(jsonPath("$.total").value(4))
+                .andExpect(jsonPath("$.upcoming").value(2))
+                .andExpect(jsonPath("$.items[1].ticketTypes").value(1))
+                .andExpect(jsonPath("$.items[1].ticketsSold").value(3))
+                .andExpect(jsonPath("$.items[1].ticketsTotal").value(200))
+                .andExpect(jsonPath("$.items[1].attending").value(1))
+                .andExpect(jsonPath("$.items[1].onSale").value(true))
+                .andExpect(jsonPath("$.items[2].onSale").value(false));
+        jdbc.update("UPDATE event_ticket_types SET is_active=false WHERE event_id=?", soon);
+        as(owner, "/me/events/managed?businessAccountId={id}", business)
+                .andExpect(jsonPath("$.items[1].onSale").value(false));
+        as(owner, "/me/events/managed?businessAccountId={id}&page=1&size=3", business).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].id").value(contains(past.toString())))
+                .andExpect(jsonPath("$.total").value(4));
+        as(owner, "/me/events/managed?size=1000000&page=-4").andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].title").value(contains("Own party")));
+        as(member("EDITOR"), "/me/events/managed?businessAccountId={id}", business).andExpect(status().isOk());
+        as(member("BILLING_MANAGER"), "/me/events/managed?businessAccountId={id}", business)
+                .andExpect(status().isForbidden());
+        as(buyer, "/me/events/managed?businessAccountId={id}", business).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void oneEventsFiguresStayApartFromTheOthers() throws Exception {
+        UUID event = event("Christmas Market", business, null, "5 days");
+        UUID other = event("New Year", business, null, "200 days");
+        tickets(event, 3, "0 days");
+        tickets(event, 2, "31 days");
+        tickets(event, 7, null);
+        tickets(other, 9, "0 days");
+        jdbc.update("INSERT INTO event_rsvps(event_id,user_id,status) VALUES(?,?,'GOING'),(?,?,'INTERESTED'),"
+                + "(?,?,'GOING')", event, buyer, event, owner, other, owner);
+
+        as(owner, "/events/{id}/reports/daily?timezone=Europe/London", event).andExpect(status().isOk())
+                .andExpect(jsonPath("$.tickets.total").value(3))
+                .andExpect(jsonPath("$.tickets.previousTotal").value(2))
+                .andExpect(jsonPath("$.tickets.byDay", hasSize(30)))
+                .andExpect(jsonPath("$.tickets.byDay[29].value").value(3))
+                .andExpect(jsonPath("$.going.total").value(1));
+        as(owner, "/events/{id}/reports/daily?days=8", event).andExpect(status().isBadRequest());
+        as(member("LISTING_MANAGER"), "/events/{id}/reports/daily", event).andExpect(status().isForbidden());
+        as(buyer, "/events/{id}/reports/daily", event).andExpect(status().isForbidden());
+        as(owner, "/events/{id}/reports/daily", UUID.randomUUID()).andExpect(status().isNotFound());
+    }
+
+    private void guest(UUID event, String name, String... states) {
+        tickets(event, states.length, "1 day");
+        UUID item = id("SELECT i.id FROM ticket_order_items i JOIN ticket_orders o ON o.id=i.order_id"
+                + " WHERE o.event_id=? ORDER BY o.created_at DESC,o.id LIMIT 1", event);
+        for (String state : states) {
+            jdbc.update("INSERT INTO issued_tickets(order_item_id,ticket_type_id,event_id,holder_user_id,holder_name,"
+                    + "ticket_code,qr_payload,status,checked_in_at) SELECT i.id,i.ticket_type_id,?,?,?,?,?,?,"
+                    + "CASE WHEN ?='CHECKED_IN' THEN now() END FROM ticket_order_items i WHERE i.id=?", event, buyer, name,
+                    "CODE-" + UUID.randomUUID(), "QR-" + UUID.randomUUID(), state, state, item);
+        }
+    }
+
+    @Test
+    void theGuestListNamesTicketHoldersWithoutTheirCodes() throws Exception {
+        UUID event = event("Christmas Market", business, null, "5 days");
+        guest(event, "selam 50% Haile", "VALID", "CHECKED_IN", "REFUNDED");
+        guest(event, "Abel Tesfaye", "VALID");
+        guest(event, "Refunded Guest", "REFUNDED");
+        guest(event("New Year", business, null, "200 days"), "Someone Else", "VALID");
+
+        as(owner, "/events/{id}/ticketing/guests", event).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].name").value(contains("Abel Tesfaye", "selam 50% Haile")))
+                .andExpect(jsonPath("$.items[1].tickets").value(2))
+                .andExpect(jsonPath("$.items[1].checkedIn").value(1))
+                .andExpect(jsonPath("$.items[1].ticketCode").doesNotExist())
+                .andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.tickets").value(3))
+                .andExpect(jsonPath("$.checkedIn").value(1));
+        as(owner, "/events/{id}/ticketing/guests?q={q}", event, "SELAM").andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(1)));
+        as(owner, "/events/{id}/ticketing/guests?q={q}", event, "0%").andExpect(jsonPath("$.total").value(1));
+        as(owner, "/events/{id}/ticketing/guests?q={q}", event, "_").andExpect(jsonPath("$.total").value(0));
+        as(owner, "/events/{id}/ticketing/guests?size=1&page=1", event).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].name").value(contains("selam 50% Haile")))
+                .andExpect(jsonPath("$.total").value(2));
+        as(member("BILLING_MANAGER"), "/events/{id}/ticketing/guests", event).andExpect(status().isForbidden());
+        as(buyer, "/events/{id}/ticketing/guests", event).andExpect(status().isForbidden());
+    }
+
+    @Test
     void adFiguresCoverOneAdvertisersCampaigns() throws Exception {
         String campaign = "INSERT INTO ad_campaigns(business_account_id,individual_user_id,created_by_user_id,name,"
                 + "campaign_kind,objective,pricing_model,charge_model,currency_code,fixed_fee_amount_minor,starts_at,"

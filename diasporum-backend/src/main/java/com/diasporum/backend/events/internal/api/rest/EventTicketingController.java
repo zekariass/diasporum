@@ -13,6 +13,7 @@ import com.diasporum.backend.events.internal.application.ticketing.OrganiserPayo
 import com.diasporum.backend.events.internal.application.ticketing.OrganiserPayoutService.SalesSummary;
 import com.diasporum.backend.events.internal.application.ticketing.TicketSalesReportService;
 import com.diasporum.backend.events.internal.application.ticketing.TicketSalesReportService.SalesBreakdown;
+import com.diasporum.backend.events.internal.application.ticketing.TicketGuestListService;
 import com.diasporum.backend.events.internal.application.ticketing.TicketOrderService;
 import com.diasporum.backend.events.internal.application.ticketing.TicketOrderService.OrderPage;
 import com.diasporum.backend.events.internal.application.ticketing.TicketRefundService;
@@ -50,10 +51,13 @@ public class EventTicketingController {
     private final TicketRefundService refunds;
     private final TicketSalesReportService salesReport;
     private final EventReportService reports;
+    private final TicketGuestListService guests;
 
     public EventTicketingController(EventTicketingSetupService setup, TicketOrderService orders,
             OrganiserPayoutService payouts, TicketRefundService refunds,
-            TicketSalesReportService salesReport, EventReportService reports) {
+            TicketSalesReportService salesReport, EventReportService reports,
+            TicketGuestListService guests) {
+        this.guests = guests;
         this.reports = reports;
         this.salesReport = salesReport;
         this.setup = setup;
@@ -75,6 +79,29 @@ public class EventTicketingController {
             @RequestParam(required = false) UUID businessAccountId,
             @RequestParam(defaultValue = "30") int days, @RequestParam(required = false) String timezone) {
         return reports.daily(p.userId(), businessAccountId, days, timezone);
+    }
+
+    /** The caller's own events, or those of a business account they manage, with how many tickets are sold. */
+    @GetMapping("/me/events/managed")
+    public EventReportService.ManagedEventPage managedEvents(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @RequestParam(required = false) UUID businessAccountId, @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return reports.managed(p.userId(), businessAccountId, page, size);
+    }
+
+    /** Tickets sold and people going per day, for one event. */
+    @GetMapping("/events/{eventId}/reports/daily")
+    public EventReportService.SingleEventReport eventReport(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID eventId, @RequestParam(defaultValue = "30") int days,
+            @RequestParam(required = false) String timezone) {
+        return reports.event(p.userId(), eventId, days, timezone);
+    }
+
+    @GetMapping("/events/{eventId}/ticketing/guests")
+    public TicketGuestListService.GuestPage guests(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID eventId, @RequestParam(required = false) @Size(max = 100) String q,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size) {
+        return guests.guests(p.userId(), eventId, q, page, size);
     }
 
     // settings
