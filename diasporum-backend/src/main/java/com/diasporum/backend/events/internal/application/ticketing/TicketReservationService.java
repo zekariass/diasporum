@@ -72,10 +72,11 @@ public class TicketReservationService {
         events.requireViewer(buyer, eventId);
         TicketedEvent e = access.requireEvent(eventId);
         requireOnSale(e);
-        var type = jdbc.query("SELECT is_active,max_per_order,sales_start_at,sales_end_at,price_amount"
+        var type = jdbc.query("SELECT is_active,max_per_order,"
+                + "sales_start_at<=now() AND sales_end_at>now(),price_amount"
                 + " FROM event_ticket_types WHERE id=? AND event_id=?", rs -> rs.next()
-                ? new Object[]{rs.getBoolean(1), rs.getInt(2), rs.getTimestamp(3).toInstant(),
-                    rs.getTimestamp(4).toInstant(), rs.getBigDecimal(5)} : null, ticketTypeId, eventId);
+                ? new Object[]{rs.getBoolean(1), rs.getInt(2), rs.getBoolean(3), rs.getBigDecimal(4)}
+                : null, ticketTypeId, eventId);
         if (type == null || !(Boolean) type[0]) {
             throw notFound("TICKET_TYPE_NOT_FOUND");
         }
@@ -85,9 +86,8 @@ public class TicketReservationService {
         if (quantity > (Integer) type[1]) {
             throw bad("MAX_PER_ORDER_EXCEEDED");
         }
-        BigDecimal price = (BigDecimal) type[4];
-        Instant now = Instant.now();
-        if (now.isBefore((Instant) type[2]) || !now.isBefore((Instant) type[3])) {
+        BigDecimal price = (BigDecimal) type[3];
+        if (!(Boolean) type[2]) {
             throw conflict("TICKET_SALES_CLOSED");
         }
         // One live hold per buyer per type: replace an earlier hold that is
