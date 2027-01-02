@@ -48,17 +48,17 @@ export function payoutRows(summary: TicketSummary): { rows: PayoutRow[]; total: 
   return { rows, total: { label: paidOut < 0 ? "Left to pay out" : "You receive", amount: balance } };
 }
 
-/** When the money can be asked for. Asking is done in the app. */
-export function payoutNote({ payout }: TicketSummary, currencyCode: string, timezone: string, now: Date): string {
+/** When the money can be asked for. */
+export function payoutNote({ payout }: Pick<TicketSummary, "payout">, currencyCode: string, timezone: string, now: Date): string {
   const amount = (n: number) => money(ticketMoney(n, currencyCode));
-  if (payout.eligible) return `${amount(payout.availableBalance)} is ready. Ask for it in the app.`;
+  if (payout.eligible) return `${amount(payout.availableBalance)} is ready. Ask for it under Money.`;
   switch (payout.blockedReason) {
     case "PAYOUT_BLOCKED_EVENT_CANCELLED":
       return "The event is cancelled, so nothing is paid out while buyers get their money back.";
     case "PAYOUT_BLOCKED_OPEN_DISPUTE":
       return "A buyer disputes a payment. Payouts go on once Diasporum has settled it.";
     case "PAYOUT_NOT_YET_ELIGIBLE":
-      return `You can ask for this in the app from ${shortDate(payout.eligibleAt, timezone, now)}, after the event.`;
+      return `You can ask for this from ${shortDate(payout.eligibleAt, timezone, now)}, after the event.`;
     case "PAYOUT_BELOW_MINIMUM":
       return payout.availableBalance > 0
         ? `Payouts start at ${amount(payout.minPayoutAmount)}.`
@@ -72,7 +72,7 @@ export function payoutNote({ payout }: TicketSummary, currencyCode: string, time
 
 export const REFUND_POLICIES = [
   { value: "NO_REFUNDS", label: "No refunds", detail: "Buyers can't ask for their money back." },
-  { value: "ORGANISER_DISCRETION", label: "You decide", detail: "Buyers can ask, and you say yes or no in the app." },
+  { value: "ORGANISER_DISCRETION", label: "You decide", detail: "Buyers can ask, and you say yes or no." },
   { value: "REFUND_UNTIL_EVENT", label: "Until the event starts", detail: "Buyers can get their money back any time before the start." },
   { value: "REFUND_UNTIL_CUTOFF", label: "Until some hours before", detail: "Buyers can get their money back until the number of hours you set." },
 ] as const;

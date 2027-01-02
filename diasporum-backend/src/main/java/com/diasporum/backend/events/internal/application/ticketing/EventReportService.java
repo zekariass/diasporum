@@ -38,8 +38,12 @@ public class EventReportService {
             String locationName, boolean ticketed, long ticketsSold, long ticketsTotal) {
     }
 
+    /**
+     * {@code refundRequests}: orders whose buyer waits for a yes or no; {@code refundEventId} is the event
+     * with the one waiting longest. 0 and null for members who don't decide about the money.
+     */
     public record EventDailyReport(int days, LocalDate from, LocalDate to, String timezone, long eventCount,
-            DailySeries tickets, NextEvent nextEvent) {
+            DailySeries tickets, NextEvent nextEvent, long refundRequests, UUID refundEventId) {
     }
 
     /**
@@ -142,7 +146,17 @@ public class EventReportService {
                         TicketingAccess.instant(rs.getTimestamp(3)), TicketingAccess.instant(rs.getTimestamp(4)),
                         rs.getString(5), rs.getString(6), rs.getBoolean(7), rs.getLong(8), rs.getLong(9)), owner)
                 .stream().findFirst().orElse(null);
+        long waiting = 0;
+        UUID waitingEvent = null;
+        if (businessAccountId == null || access.canManageBusinessFinances(actor, businessAccountId)) {
+            List<Object[]> requests = jdbc.query("SELECT o.event_id,count(DISTINCT o.id) FROM ticket_refunds r"
+                    + " JOIN ticket_orders o ON o.id=r.order_id JOIN events e ON e.id=o.event_id WHERE " + scope
+                    + " AND r.status='PENDING' GROUP BY 1 ORDER BY min(r.created_at)",
+                    (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getLong(2)}, owner);
+            waiting = requests.stream().mapToLong(r -> (long) r[1]).sum();
+            waitingEvent = requests.isEmpty() ? null : (UUID) requests.get(0)[0];
+        }
         return new EventDailyReport(period.days(), period.from(), period.to(), period.zone().getId(),
-                count == null ? 0 : count, tickets, next);
+                count == null ? 0 : count, tickets, next, waiting, waitingEvent);
     }
 }

@@ -1,5 +1,5 @@
 import { plural } from "./format.ts";
-import type { AdDailyReport, DirectoryDailyReport, ProductCounts, ShopDashboard } from "./types.ts";
+import type { AdDailyReport, DirectoryDailyReport, EventDailyReport, ProductCounts, ReturnCounts, ShopDashboard } from "./types.ts";
 
 /** What the "Needs you today" list says. `page` links to a dashboard page; without it the item is done in the app. */
 export interface TodayItem {
@@ -13,11 +13,14 @@ export function todayItems(data: {
   shop: ShopDashboard | null;
   /** Null when the member doesn't handle orders. */
   seesOrders: boolean;
+  returns: ReturnCounts | null;
+  unreadMessages: number;
+  events: Pick<EventDailyReport, "refundRequests" | "refundEventId"> | null;
   products: ProductCounts | null;
   ads: AdDailyReport | null;
   directory: DirectoryDailyReport | null;
 }): TodayItem[] {
-  const { shop, products, ads, directory } = data;
+  const { shop, returns, unreadMessages, events, products, ads, directory } = data;
   const items: TodayItem[] = [];
   if (shop && data.seesOrders) {
     if (shop.newOrders > 0) {
@@ -32,9 +35,30 @@ export function todayItems(data: {
         action: { label: "See orders", page: "orders", query: { filter: "TO_SEND" } },
       });
     }
-    if (shop.openReturns > 0) {
-      items.push({ key: "returns", title: `${plural(shop.openReturns, "return")} to look at`, detail: "Answer returns in the app" });
-    }
+  }
+  if (returns && returns.problemsToAnswer > 0) {
+    items.push({
+      key: "problems", title: `${plural(returns.problemsToAnswer, "buyer")} reported a problem`, detail: "Answer in time, or Diasporum decides without you",
+      action: { label: "Answer", page: "returns", query: { show: "PROBLEMS" } },
+    });
+  }
+  if (returns && returns.toAnswer > 0) {
+    items.push({
+      key: "returns", title: `${plural(returns.toAnswer, "return")} to answer`, detail: "Your money for these orders is on hold until then",
+      action: { label: "See returns", page: "returns", query: { show: "TO_ANSWER" } },
+    });
+  }
+  if (events && events.refundRequests > 0 && events.refundEventId) {
+    items.push({
+      key: "refunds", title: `${plural(events.refundRequests, "ticket buyer")} asked for a refund`, detail: "Say yes or no, so they know where they stand",
+      action: { label: "Answer", page: `events/${events.refundEventId}/refunds`, query: {} },
+    });
+  }
+  if (unreadMessages > 0) {
+    items.push({
+      key: "messages", title: plural(unreadMessages, "unread message"), detail: "From people who wrote to you",
+      action: { label: "Read", page: "messages", query: {} },
+    });
   }
   if (products && products.lowStock > 0) {
     items.push({

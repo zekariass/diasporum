@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, use, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams, useSelectedLayoutSegment } from "next/navigation";
 import { initials } from "@/lib/business/format";
@@ -18,12 +18,34 @@ export interface AccountChoice {
 const PAGES = [
   { page: "", segment: null, label: "Overview", icon: "M4 13h6V4H4v9Zm0 7h6v-5H4v5Zm10 0h6v-9h-6v9Zm0-16v5h6V4h-6Z" },
   { page: "orders", segment: "orders", label: "Orders", icon: "M4 7l8-4 8 4v10l-8 4-8-4V7Zm0 0 8 4 8-4M12 11v10" },
+  { page: "returns", segment: "returns", label: "Returns", icon: "M9 14l-5-5 5-5M4 9h10a6 6 0 0 1 0 12h-3" },
+  { page: "messages", segment: "messages", label: "Messages", icon: "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-4 4v-4H6a2 2 0 0 1-2-2V6Z" },
   { page: "products", segment: "products", label: "Products", icon: "M5 8h14l-1 12H6L5 8Zm4 0V6a3 3 0 0 1 6 0v2" },
   { page: "events", segment: "events", label: "Events", icon: "M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4V8Z" },
   { page: "ads", segment: "ads", label: "Ads", icon: "M4 10v4a1 1 0 0 0 1 1h2l8 4V5L7 9H5a1 1 0 0 0-1 1Zm14-1a4 4 0 0 1 0 6M8 15l1 5h3l-1-3.5" },
   { page: "directory", segment: "directory", label: "Directory", icon: "M4 10l1.5-5h13L20 10M5 10v10h14V10M4 10h16M10 20v-5h4v5" },
+  { page: "money", segment: "money", label: "Money", icon: "M4 7a2 2 0 0 1 2-2h11v3M4 7v10a2 2 0 0 0 2 2h14V9H6a2 2 0 0 1-2-2Zm12 7h.5" },
   { page: "team", segment: "team", label: "Team", icon: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-6 9a6 6 0 0 1 12 0M17 11a2.5 2.5 0 1 0 0-5M21 20a5 5 0 0 0-4-4.9" },
 ] as const;
+
+/** What waits for an answer, for the bubbles in the menu. */
+export interface Waiting {
+  /** Returns and problems, for every shop whose orders the member handles; first the shop that shows without a choice. */
+  shops: { id: string; count: number }[];
+  messages: number;
+}
+
+function Bubble({ page, waiting }: { page: string; waiting: Promise<Waiting> }) {
+  const { shops, messages } = use(waiting);
+  const shop = useSearchParams().get("shop");
+  const n = page === "messages" ? messages : (shops.find((s) => s.id === shop) ?? shops[0])?.count ?? 0;
+  if (n === 0) return null;
+  return (
+    <span className="ml-auto min-w-[22px] rounded-full bg-brand-700 px-1.5 text-center text-xs font-bold leading-[22px] text-white">
+      {n > 99 ? "99+" : n}<span className="sr-only"> waiting</span>
+    </span>
+  );
+}
 
 function Icon({ d, className = "size-[18px]" }: { d: string; className?: string }) {
   return (
@@ -34,7 +56,7 @@ function Icon({ d, className = "size-[18px]" }: { d: string; className?: string 
 }
 
 /** Links to the account's pages; keeps the chosen shop and time range. Only a business has a team. */
-export function Pages({ account, variant }: { account: string; variant: "sidebar" | "tabs" }) {
+export function Pages({ account, variant, waiting }: { account: string; variant: "sidebar" | "tabs"; waiting: Promise<Waiting> }) {
   const active = useSelectedLayoutSegment();
   const search = useSearchParams();
   const keep = { shop: search.get("shop"), days: search.get("days") };
@@ -60,6 +82,7 @@ export function Pages({ account, variant }: { account: string; variant: "sidebar
             >
               <Icon d={p.icon} className={`size-[18px] ${variant === "tabs" ? "max-sm:hidden" : ""}`} />
               {p.label}
+              {(p.page === "returns" || p.page === "messages") && <Suspense fallback={null}><Bubble page={p.page} waiting={waiting} /></Suspense>}
             </Link>
           </li>
         ))}

@@ -1,5 +1,6 @@
 package com.diasporum.backend.events.internal.api.rest;
 
+import com.diasporum.backend.events.internal.application.ticketing.EventMoneyService;
 import com.diasporum.backend.events.internal.application.ticketing.OrganiserPayoutService;
 import com.diasporum.backend.events.internal.application.ticketing.OrganiserPayoutService.PayoutView;
 import com.diasporum.backend.events.internal.application.ticketing.PayoutAccountService;
@@ -34,14 +35,32 @@ public class OrganiserPayoutController {
 
     private final PayoutAccountService accounts;
     private final OrganiserPayoutService payouts;
+    private final EventMoneyService money;
 
-    public OrganiserPayoutController(PayoutAccountService accounts, OrganiserPayoutService payouts) {
+    public OrganiserPayoutController(PayoutAccountService accounts, OrganiserPayoutService payouts,
+            EventMoneyService money) {
+        this.money = money;
         this.accounts = accounts;
         this.payouts = payouts;
     }
 
     public record PayoutRequest(@NotNull UUID eventId, @NotNull UUID payoutAccountId,
             @NotBlank @Size(max = 120) String idempotencyKey) {
+    }
+
+    /** The caller's events with ticket money, or those of a business account whose money they manage. */
+    @GetMapping("/me/events/money")
+    public EventMoneyService.EventMoneyPage eventMoney(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @RequestParam(required = false) UUID businessAccountId, @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return money.events(p.userId(), businessAccountId, page, size);
+    }
+
+    @GetMapping("/me/events/reports/money")
+    public EventMoneyService.EventMoneyReport moneyReport(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @RequestParam(required = false) UUID businessAccountId, @RequestParam(defaultValue = "30") int days,
+            @RequestParam(required = false) String timezone) {
+        return money.report(p.userId(), businessAccountId, days, timezone);
     }
 
     @GetMapping("/payout-account-requirements")

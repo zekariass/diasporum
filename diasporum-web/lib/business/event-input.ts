@@ -84,6 +84,12 @@ export function hasStarted(event: { status: string; startsAt: string }, now: Dat
   return event.status === "PUBLISHED" && new Date(event.startsAt) < now;
 }
 
+/** Like the backend: until the event is over, or for a day after the start when it has no end. */
+export function canCancel(event: { status: string; cancelledAt: string | null; startsAt: string; endsAt: string | null }, now: Date): boolean {
+  const over = event.endsAt ? new Date(event.endsAt).getTime() : new Date(event.startsAt).getTime() + 24 * 3_600_000;
+  return event.status === "PUBLISHED" && !event.cancelledAt && now.getTime() < over;
+}
+
 type Result = { ok: true; input: Record<string, unknown> } | { ok: false; error: string };
 
 const fail = (error: string): Result => ({ ok: false, error });

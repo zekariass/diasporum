@@ -106,6 +106,9 @@ export function managesAds({ role }: Account): boolean {
   return role === null || ["OWNER", "ADMINISTRATOR", "EDITOR", "LISTING_MANAGER"].includes(role);
 }
 
+/** Roles that read and answer the messages of a business; same as the backend's. */
+export const managesMessages = managesAds;
+
 /** Same roles as the backend's BusinessAccountAuthorization. */
 export function managesTeam({ role }: Account): boolean {
   return role !== null && ["OWNER", "ADMINISTRATOR"].includes(role);

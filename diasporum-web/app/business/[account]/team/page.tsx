@@ -116,6 +116,7 @@ function PlanUse({ plan }: { plan: BusinessPlan }) {
 const AREAS = [
   { key: "events", label: "Events" },
   { key: "shop", label: "Shop" },
+  { key: "messages", label: "Messages" },
   { key: "ads", label: "Ads" },
   { key: "directory", label: "Directory" },
   { key: "team", label: "Team" },

@@ -5,7 +5,7 @@ import { CountChart, MoneyChart } from "@/components/business/series-charts";
 import {
   Card, DateTile, Empty, Notice, PageBody, PageHeader, PageSkeleton, RangeHeading, SECONDARY, ShareBar, ShopPicker,
 } from "@/components/business/ui";
-import { can, getWorkspace, ifAllowed, pickShop, requireAccount, viewerTimezone } from "@/lib/business/access";
+import { can, getWorkspace, ifAllowed, managesMessages, pickShop, requireAccount, viewerTimezone } from "@/lib/business/access";
 import * as api from "@/lib/business/api";
 import { count, eventTime, greeting, longDate } from "@/lib/business/format";
 import { accountPath, param, safeTimezone } from "@/lib/business/paths";
@@ -34,7 +34,7 @@ async function Overview({ params, searchParams }: Props) {
   const period = { days, timezone };
   const seesOrders = can(shop, "ORDERS");
 
-  const [workspace, dashboard, products, sales, events, ads, directory] = await Promise.all([
+  const [workspace, dashboard, products, sales, events, ads, directory, returns, unreadMessages] = await Promise.all([
     getWorkspace(),
     shop && ifAllowed(() => api.shopDashboard(shop.id)),
     shop && ifAllowed(() => api.productCounts(shop.id)),
@@ -42,10 +42,12 @@ async function Overview({ params, searchParams }: Props) {
     ifAllowed(() => api.eventReport(account.businessAccountId, period)),
     ifAllowed(() => api.adReport(account.businessAccountId, period)),
     ifAllowed(() => api.directoryReport(account.businessAccountId, period)),
+    shop && seesOrders ? ifAllowed(() => api.returnCounts(shop.id)) : null,
+    managesMessages(account) ? ifAllowed(() => api.unreadMessages(account.businessAccountId)) : null,
   ]);
 
   const now = new Date();
-  const items = todayItems({ shop: dashboard, seesOrders, products, ads, directory });
+  const items = todayItems({ shop: dashboard, seesOrders, returns, unreadMessages: unreadMessages ?? 0, events, products, ads, directory });
   const keep = { shop: shop && account.shops.length > 1 ? shop.id : null, days: query.days ? days : null };
   const topSales = sales?.sales[0];
 

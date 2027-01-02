@@ -111,6 +111,9 @@ class TicketingIntegrationTest {
     @Autowired TicketRefundService refunds;
     @Autowired TicketCheckInService checkIns;
     @Autowired PayoutAccountService payoutAccounts;
+    @Autowired com.diasporum.backend.events.internal.application.ticketing.TicketOrderDeskService desk;
+    @Autowired com.diasporum.backend.events.internal.application.ticketing.EventMoneyService eventMoney;
+    @Autowired com.diasporum.backend.events.internal.application.ticketing.EventReportService eventReports;
     @Autowired OrganiserPayoutService payouts;
     @Autowired TicketingJobs jobs;
     @Autowired com.diasporum.backend.events.internal.application.ticketing.TicketSalesReportService salesReport;
@@ -785,6 +788,63 @@ class TicketingIntegrationTest {
     }
 
     @Test
+    void theDashboardShowsOrdersRefundRequestsAndTheMoneyPerDay() throws Exception {
+        setup.updateSettings(organizer, eventId,
+                new SettingsCommand(true, "EUR", "ORGANISER_ABSORBS", null, null));
+        UUID type = ticketType("20.00", 10);
+        OrderView two = payViaWebhook(buy(buyer, type, 2, null));
+        OrderView one = payViaWebhook(buy(buyer2, type, 1, null));
+        buy(buyer2, type, 1, null); // never paid: not an order yet
+        refunds.requestByBuyer(buyer, two.id(), null, "Can't attend");
+
+        var page = desk.orders(organizer, eventId, null, 0, 20);
+        assertEquals(2, page.total());
+        assertEquals(List.of(one.id(), two.id()), page.items().stream().map(o -> o.id()).toList());
+        assertEquals(List.of("PENDING", "PENDING"),
+                page.items().get(1).tickets().stream().map(t -> t.refundStatus()).toList());
+        assertNull(page.items().get(0).tickets().get(0).refundStatus());
+        assertMoney("20.00", page.items().get(0).tickets().get(0).amount());
+        assertEquals(List.of(one.id()), desk.orders(organizer, eventId, one.orderNumber().toLowerCase(), 0, 20)
+                .items().stream().map(o -> o.id()).toList());
+        assertEquals(0, desk.orders(organizer, eventId, "%", 0, 20).total());
+
+        // Two tickets handed back together are one request.
+        var request = desk.requests(organizer, eventId);
+        assertEquals(1, request.size());
+        assertEquals(2, request.get(0).refundIds().size());
+        assertMoney("40.00", request.get(0).amount());
+        assertEquals("Can't attend", request.get(0).reason());
+        var daily = eventReports.daily(organizer, null, 7, "UTC");
+        assertEquals(1, daily.refundRequests());
+        assertEquals(eventId, daily.refundEventId());
+
+        for (UUID id : request.get(0).refundIds()) {
+            refunds.approve(organizer, id);
+        }
+        assertTrue(desk.requests(organizer, eventId).isEmpty());
+        assertEquals(0, eventReports.daily(organizer, null, 7, "UTC").refundRequests());
+        var report = desk.report(organizer, eventId, 7, "UTC");
+        assertEquals("EUR", report.currencyCode());
+        assertEquals(4000, report.amount().total());
+        assertEquals(2, report.tickets().total());
+
+        var money = eventMoney.events(organizer, null, 0, 10);
+        assertEquals(1, money.total());
+        assertMoney("17.50", money.items().get(0).payout().ledgerBalance());
+        var earned = eventMoney.report(organizer, null, 7, "UTC").currencies();
+        assertEquals(1, earned.size());
+        assertEquals(1750, earned.get(0).earned().total()); // 60 sold, 40 back, 2.50 fee on the ticket left
+        assertEquals(0, earned.get(0).paidOut().total());
+
+        assertEquals("NOT_EVENT_ORGANIZER", code(() -> desk.orders(buyer, eventId, null, 0, 20)));
+        assertEquals("NOT_EVENT_ORGANIZER", code(() -> desk.requests(buyer, eventId)));
+        assertEquals("NOT_EVENT_ORGANIZER", code(() -> desk.report(buyer, eventId, 7, "UTC")));
+        assertEquals(0, eventMoney.events(buyer, null, 0, 10).total());
+        assertEquals("NOT_EVENT_FINANCE_MANAGER", code(() -> eventMoney.events(buyer, UUID.randomUUID(), 0, 10)));
+        assertEquals("NOT_EVENT_FINANCE_MANAGER", code(() -> eventMoney.report(buyer, UUID.randomUUID(), 7, "UTC")));
+    }
+
+    @Test
     void refundPolicyIsEnforcedForBuyers() throws Exception {
         // The event starts in 72h; a 96h cutoff has already passed.
         setup.updateSettings(organizer, eventId, new SettingsCommand(true, "EUR", null,
@@ -846,6 +906,40 @@ class TicketingIntegrationTest {
     }
 
     @Test
+    void cancellingAnEventPaysBuyersWhoHadAlreadyAskedInFullToo() throws Exception {
+        if ("DRAFT".equals(jdbc.queryForObject("SELECT status FROM events WHERE id=?", String.class, eventId))) {
+            events.publish(organizer, eventId);
+        }
+        UUID type = ticketType("20.00", 10);
+        OrderView first = payViaWebhook(buy(buyer, type, 2, null));
+        OrderView second = payViaWebhook(buy(buyer2, type, 1, null));
+        OrderView third = payViaWebhook(buy(buyer2, type, 1, null));
+        UUID asked = refunds.requestByBuyer(buyer, first.id(), List.of(first.tickets().get(0).id()), "Ill").get(0).id();
+        UUID answered = refunds.requestByBuyer(buyer2, second.id(), null, "Ill").get(0).id();
+        assertMoney("20.00", refunds.view(asked).refundAmount());
+        events.cancel(organizer, eventId, "Venue flooded");
+
+        // Said yes to, or refunded by hand, after the cancellation: with the booking fee.
+        var approved = refunds.approve(organizer, answered);
+        assertEquals("PROCESSED", approved.status());
+        assertMoney("22.50", approved.refundAmount());
+        assertMoney("2.50", approved.platformFeeRefund());
+        assertMoney("22.50", refunds.createByOrganiser(organizer, eventId, third.id(), null,
+                "ORGANISER_INITIATED", "Cancelled").get(0).refundAmount());
+
+        // Not answered: the worker doesn't wait for the organiser, and pays each ticket once.
+        int sent = fake.refundCalls.get();
+        jobs.run();
+        jobs.run();
+        assertEquals(sent + 2, fake.refundCalls.get());
+        assertEquals("PROCESSED", refunds.view(asked).status());
+        assertMoney("22.50", refunds.view(asked).refundAmount());
+        assertEquals("REFUNDED", orders.order(buyer, first.id()).status());
+        assertMoney("90.00", jdbc.queryForObject("SELECT sum(refund_amount) FROM ticket_refunds"
+                + " WHERE status='PROCESSED'", java.math.BigDecimal.class));
+    }
+
+    @Test
     void aRefundTheBankReturnsAfterItWasPaidIsReopenedForAManualPayout() throws Exception {
         UUID type = ticketType("20.00", 10);
         OrderView order = payViaWebhook(buy(buyer, type, 2, null));
@@ -873,7 +967,8 @@ class TicketingIntegrationTest {
                 String.class, ticket));
 
         // The worker never sends it to the provider again; an admin sees it and pays by hand.
-        jdbc.update("UPDATE ticket_refunds SET created_at=now()-interval '1 hour' WHERE id=?", paid.id());
+        jdbc.update("UPDATE ticket_refunds SET created_at=now()-interval '1 hour',"
+                + "approved_at=now()-interval '1 hour' WHERE id=?", paid.id());
         jobs.run();
         assertEquals(providerRefunds, fake.refundCalls.get());
         assertEquals("PROCESSING", refunds.view(paid.id()).status());
@@ -898,6 +993,28 @@ class TicketingIntegrationTest {
                 + " AND title LIKE '%was returned'", Integer.class, buyer));
         assertEquals("REFUND_NOT_AWAITING_MANUAL_PAYOUT",
                 code(() -> refunds.completeManually(admin, paid.id(), "BANK-2")));
+    }
+
+    @Test
+    void aRefundApprovedDaysAfterItWasAskedForIsStillResentAfterAnOutage() throws Exception {
+        UUID type = ticketType("20.00", 10);
+        OrderView order = payViaWebhook(buy(buyer, type, 1, null));
+        UUID asked = refunds.requestByBuyer(buyer, order.id(), null, "Can't attend").get(0).id();
+        int sent = fake.refundCalls.get();
+
+        // Approved while the provider was down, so it was never given a provider id. A day on, the
+        // provider may no longer know the key, and a resend could pay twice: it waits for a person.
+        jdbc.update("UPDATE ticket_refunds SET status='PROCESSING',created_at=now()-interval '4 days',"
+                + "approved_at=now()-interval '21 hours' WHERE id=?", asked);
+        jobs.run();
+        assertEquals(sent, fake.refundCalls.get());
+        assertEquals("PROCESSING", refunds.view(asked).status());
+
+        // Approved ten minutes ago: sent again, however long ago the buyer asked.
+        jdbc.update("UPDATE ticket_refunds SET approved_at=now()-interval '10 minutes' WHERE id=?", asked);
+        jobs.run();
+        assertEquals(sent + 1, fake.refundCalls.get());
+        assertEquals("PROCESSED", refunds.view(asked).status());
     }
 
     private void disputeWebhook(String type, String disputeId, String paymentIntent, String status)
@@ -1121,7 +1238,11 @@ class TicketingIntegrationTest {
         assertEquals("VALID", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
                 String.class, ticket.id()));
 
+        jdbc.update("UPDATE ticket_orders SET paid_at=now()-interval '3 days' WHERE id=?", order.id());
         refunds.reject(organizer, requested.get(0).id(), "Policy");
+        // Paid once, three days ago: saying no to a refund doesn't make it a sale of today.
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM ticket_orders WHERE id=?"
+                + " AND status='PAID' AND paid_at<now()-interval '2 days'", Integer.class, order.id()));
         assertEquals("VALID", checkIns.checkIn(organizer, new Scan(ticket.qrPayload(), null, eventId,
                 "door-1", null, null, null, null)).scanResult());
     }

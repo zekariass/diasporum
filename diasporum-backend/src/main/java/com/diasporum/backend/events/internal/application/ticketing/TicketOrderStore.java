@@ -97,7 +97,8 @@ public class TicketOrderStore {
             return false;
         }
         jdbc.update("UPDATE ticket_orders SET status=?,"
-                + " paid_at=CASE WHEN ?='PAID' THEN now() ELSE paid_at END,"
+                // An order is PAID again after a declined refund; it was still paid when it was paid.
+                + " paid_at=CASE WHEN ?='PAID' THEN coalesce(paid_at,now()) ELSE paid_at END,"
                 + " cancelled_at=CASE WHEN ? IN ('CANCELLED','EXPIRED') THEN now() ELSE cancelled_at END"
                 + " WHERE id=? AND status=?", to, to, to, orderId, previous);
         if (!previous.equals(to)) {

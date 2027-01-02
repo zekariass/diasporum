@@ -1,10 +1,11 @@
 import { Suspense } from "react";
 import { signOut } from "@/app/business/actions";
-import { AccountSwitcher, Pages, type AccountChoice } from "@/components/business/shell-nav";
+import { AccountSwitcher, Pages, type AccountChoice, type Waiting } from "@/components/business/shell-nav";
 import { TimezoneCookie } from "@/components/business/timezone-cookie";
 import { PageSkeleton } from "@/components/business/ui";
 import { LogoMark } from "@/components/site/logo";
-import { getWorkspace, requireAccount } from "@/lib/business/access";
+import { can, getWorkspace, managesMessages, requireAccount, type Account } from "@/lib/business/access";
+import * as api from "@/lib/business/api";
 import { roleLabel } from "@/lib/business/labels";
 
 /**
@@ -27,6 +28,7 @@ async function Frame({ children, params }: Pick<LayoutProps<"/business/[account]
     name: a.name,
     detail: a.role ? `${a.kind}, ${roleLabel(a.role)}` : a.kind,
   }));
+  const waiting = waitingFor(account);
   const switcher = <AccountSwitcher accounts={choices} current={account.id} />;
 
   return (
@@ -42,7 +44,7 @@ async function Frame({ children, params }: Pick<LayoutProps<"/business/[account]
         </div>
         {switcher}
         <div className="flex flex-1 flex-col gap-5">
-          <Pages account={account.id} variant="sidebar" />
+          <Pages account={account.id} variant="sidebar" waiting={waiting} />
         </div>
         <SignOut className="w-full" />
       </aside>
@@ -53,12 +55,24 @@ async function Frame({ children, params }: Pick<LayoutProps<"/business/[account]
           <div className="min-w-0 flex-1">{switcher}</div>
           <SignOut />
         </div>
-        <Pages account={account.id} variant="tabs" />
+        <Pages account={account.id} variant="tabs" waiting={waiting} />
       </div>
 
       <main className="min-w-0 flex-1">{children}</main>
     </div>
   );
+}
+
+/** The bubbles in the menu are an extra: without an answer from the backend there just are none. */
+async function waitingFor(account: Account): Promise<Waiting> {
+  const [messages, shops] = await Promise.all([
+    managesMessages(account) ? api.unreadMessages(account.businessAccountId).catch(() => 0) : 0,
+    Promise.all(account.shops.map(async (shop) => ({
+      id: shop.id,
+      count: can(shop, "ORDERS") ? await api.returnCounts(shop.id).then((c) => c.toAnswer + c.problemsToAnswer, () => 0) : 0,
+    }))),
+  ]);
+  return { shops, messages };
 }
 
 function SignOut({ className = "" }: { className?: string }) {

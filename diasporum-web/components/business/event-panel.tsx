@@ -30,6 +30,8 @@ export async function EventPanel({ account, stored, days, href, now }: {
   const withTickets = currency !== null && sales.byType.length > 0;
   const summary = withTickets && sales.byType.some((t) => t.priceAmount > 0 || t.grossRevenue > 0) ? await signedIn(() => api.ticketSummary(event.id)) : null;
 
+  const requests = withTickets ? await signedIn(() => api.refundRequests(event.id)) : [];
+
   const timezone = safeTimezone(event.timezone);
   const page = (name: string) => accountPath(account, `events/${event.id}${name}`);
   const look = eventStatus({ ...event, onSale: stored.tickets !== null && !stored.soldOut, soldOut: withTickets && sold >= places }, now);
@@ -55,12 +57,20 @@ export async function EventPanel({ account, stored, days, href, now }: {
             )}
             {!event.cancelledAt && <Link href={page("")} className={SECONDARY}>Edit event</Link>}
             {(!event.cancelledAt || withTickets) && <Link href={page("/tickets")} className={SECONDARY}>Ticket types</Link>}
+            {withTickets && sold + requests.length > 0 && <Link href={page("/refunds")} className={SECONDARY}>Orders and refunds</Link>}
             <Link href={page("/guests")} className={SECONDARY}>Guest list</Link>
           </div>
         </div>
       </Card>
 
       {event.cancelledAt && <Notice tone="red">This event is cancelled. Buyers of paid tickets get their money back automatically.</Notice>}
+
+      {requests.length > 0 && (
+        <Notice tone="amber">
+          {plural(requests.length, "buyer")} asked for a refund.{" "}
+          <Link href={page("/refunds")} className="font-semibold underline">Answer now</Link>
+        </Notice>
+      )}
 
       <RangeHeading title={withTickets ? "How it sells" : "Who is coming"} days={days} href={href} />
       <div className="flex flex-wrap items-start gap-5">

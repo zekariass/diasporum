@@ -1160,14 +1160,51 @@ public class MessagingService {
     public ConversationPage conversations(UUID actor, String cursor,
             int size, boolean includeArchived, UUID businessFilter,
             MailboxFilter filter) {
-        var bizIds = businessFilter == null
-                ? businesses.messagingAccountIdsOf(actor)
-                : scopedBusiness(actor, businessFilter);
-        String sideSql = businessFilter == null
-                ? mySidesSql("dc", actor, bizIds)
-                : "(dc.participant_a_business_account_id='" + businessFilter
-                + "'::uuid OR dc.participant_b_business_account_id='"
-                + businessFilter + "'::uuid)";
+        return conversations(actor, cursor, size, includeArchived ? Archived.INCLUDED
+                : Archived.LEFT_OUT, inboxScope(actor, businessFilter, false), filter);
+    }
+
+    /** What a conversation list does with the ones the actor archived. */
+    public enum Archived { LEFT_OUT, INCLUDED, ONLY }
+
+    /** Whose conversations: a side condition on {@code dc}, and the business sides the actor writes as. */
+    public record InboxScope(String sideSql, List<UUID> bizIds) {
+    }
+
+    /**
+     * {@code businessFilter} scopes to that business's inbox. Without it, {@code sellerSide} keeps the
+     * actor's personal conversations about what they themselves sell or run: their own shop, its
+     * products and orders, their events and their directory profiles — never the ones they wrote to
+     * other sellers as a customer. Neither means everything the actor can read.
+     */
+    public InboxScope inboxScope(UUID actor, UUID businessFilter, boolean sellerSide) {
+        if (businessFilter != null) {
+            return new InboxScope("(dc.participant_a_business_account_id='" + businessFilter
+                    + "'::uuid OR dc.participant_b_business_account_id='"
+                    + businessFilter + "'::uuid)", scopedBusiness(actor, businessFilter));
+        }
+        if (sellerSide) {
+            return new InboxScope(mySidesSql("dc", actor, List.of()) + " AND "
+                    + OWN_CONTEXT_SQL.replace(":owner", "'" + actor + "'::uuid"), List.of());
+        }
+        var bizIds = businesses.messagingAccountIdsOf(actor);
+        return new InboxScope(mySidesSql("dc", actor, bizIds), bizIds);
+    }
+
+    private static final String OWN_CONTEXT_SQL = "CASE dc.context_type"
+            + " WHEN 'SHOP' THEN EXISTS(SELECT 1 FROM shops s JOIN marketplace_sellers ms ON ms.id=s.seller_id"
+            + " WHERE s.id=dc.context_id AND ms.owner_user_id=:owner)"
+            + " WHEN 'SHOP_PRODUCT' THEN EXISTS(SELECT 1 FROM products pr JOIN shops s ON s.id=pr.shop_id"
+            + " JOIN marketplace_sellers ms ON ms.id=s.seller_id WHERE pr.id=dc.context_id AND ms.owner_user_id=:owner)"
+            + " WHEN 'SHOP_ORDER' THEN EXISTS(SELECT 1 FROM seller_orders so JOIN marketplace_sellers ms"
+            + " ON ms.id=so.seller_id WHERE so.id=dc.context_id AND ms.owner_user_id=:owner)"
+            + " WHEN 'EVENT' THEN EXISTS(SELECT 1 FROM events e WHERE e.id=dc.context_id AND e.owner_user_id=:owner)"
+            + " WHEN 'BUSINESS_PROFILE' THEN EXISTS(SELECT 1 FROM business_listings l WHERE l.id=dc.context_id"
+            + " AND l.owner_user_id=:owner) ELSE false END";
+
+    public ConversationPage conversations(UUID actor, String cursor,
+            int size, Archived archived, InboxScope scope, MailboxFilter filter) {
+        var bizIds = scope.bizIds();
         int limit = Math.min(size <= 0 ? DEFAULT_PAGE : size, MAX_PAGE) + 1;
 
         Instant afterAt = null;
@@ -1206,13 +1243,13 @@ public class MessagingService {
                 + "  ON p.conversation_id=dc.id AND p.user_id=?"
                 + " WHERE dc.status IN ('REQUESTED','ACCEPTED')"
                 + " AND matchmaking_chat_is_accessible(dc.matchmaking_match_id)"
-                + " AND " + sideSql
+                + " AND " + scope.sideSql()
                 + filter.clause();
         var args = new ArrayList<Object>();
         args.add(actor);                                   // unread: own sends
         args.add(actor);                                   // p.user_id
-        if (!includeArchived) {
-            sql += " AND p.archived_at IS NULL";
+        if (archived != Archived.INCLUDED) {
+            sql += archived == Archived.ONLY ? " AND p.archived_at IS NOT NULL" : " AND p.archived_at IS NULL";
         }
         if (afterAt != null) {
             sql += " AND (COALESCE(dc.last_message_at,dc.created_at),dc.id)"
@@ -1601,9 +1638,18 @@ public class MessagingService {
                         identities, urls, dating),
                 participantView(actor, "B", c.endpointB(), c, profiles,
                         identities, urls, dating));
+        // The actor's own read, archived and muted state, as the inbox shows it.
+        var state = jdbc.query("SELECT last_read_seq,archived_at,muted_until"
+                        + " FROM direct_conversation_participants"
+                        + " WHERE conversation_id=? AND user_id=? AND side=?",
+                (rs, i) -> new Object[]{rs.getLong(1), ts(rs, "archived_at"),
+                        ts(rs, "muted_until")},
+                c.id(), actor, c.sideOf(self)).stream().findFirst()
+                .orElseGet(() -> new Object[]{0L, null, null});
         var out = new LinkedHashMap<String, Object>();
         out.put("conversation",
-                toView(c, actor, self, null, null, null, -1, null, null,
+                toView(c, actor, self, (Long) state[0], (Instant) state[1],
+                        (Instant) state[2], -1, null, null,
                         identities, ctx, profiles, urls, dating));
         out.put("participants", participants);
         if (ctx != null) {
@@ -2396,9 +2442,9 @@ public class MessagingService {
     private void upsertParticipantState(UUID convId, String side, UUID actor,
             String column, String valueExpr) {
         jdbc.update("INSERT INTO direct_conversation_participants"
-                        + "(conversation_id,side,user_id) VALUES(?,?,?)"
+                        + "(conversation_id,side,user_id," + column + ") VALUES(?,?,?," + valueExpr + ")"
                         + " ON CONFLICT (conversation_id,side,user_id)"
-                        + " DO UPDATE SET " + column + "=" + valueExpr,
+                        + " DO UPDATE SET " + column + "=excluded." + column,
                 convId, side, actor);
     }
 
@@ -2412,7 +2458,12 @@ public class MessagingService {
      * mailbox so a dating message never lights the main Messages badge.
      */
     public UnreadCountView unreadCount(UUID actor, MailboxFilter filter) {
-        var bizIds = businesses.messagingAccountIdsOf(actor);
+        return unreadCount(inboxScope(actor, null, false), actor, filter);
+    }
+
+    /** The same count over the conversations of one {@link #inboxScope}. */
+    public UnreadCountView unreadCount(InboxScope scope, UUID actor, MailboxFilter filter) {
+        var bizIds = scope.bizIds();
         Long messages = jdbc.queryForObject(
                 "SELECT COALESCE(SUM(cnt.cnt),0) FROM ("
                         + "SELECT (SELECT count(*) FROM direct_messages m"
@@ -2424,13 +2475,13 @@ public class MessagingService {
                         + "  ON p.conversation_id=dc.id AND p.user_id=?"
                         + " WHERE dc.status='ACCEPTED' AND p.archived_at IS NULL"
                         + " AND matchmaking_chat_is_accessible(dc.matchmaking_match_id) AND "
-                        + mySidesSql("dc", actor, bizIds)
+                        + scope.sideSql()
                         + filter.clause() + ") cnt",
                 Long.class, actor, actor);
         Long pending = jdbc.queryForObject(
                 "SELECT count(*) FROM message_requests mr"
                         + " JOIN direct_conversations dc ON dc.id=mr.conversation_id"
-                        + " WHERE mr.status='REQUESTED'"
+                        + " WHERE mr.status='REQUESTED' AND " + scope.sideSql()
                         + " AND ((mr.recipient_id=? AND"
                         + "  mr.recipient_business_account_id IS NULL) OR "
                         + bizIn("mr.recipient_business_account_id", bizIds) + ")"
@@ -2439,6 +2490,40 @@ public class MessagingService {
         long m = messages == null ? 0 : messages;
         long pr = pending == null ? 0 : pending;
         return new UnreadCountView(m, pr, m + pr);
+    }
+
+    /** How often people got in touch; {@code mailbox} as in the list's {@code mailbox} filter. */
+    public record MailboxCount(String mailbox, long count) {
+    }
+
+    public record ConversationDailyReport(int days, java.time.LocalDate from, java.time.LocalDate to,
+            String timezone, com.diasporum.backend.platform.DailySeries conversations,
+            List<MailboxCount> mailboxes) {
+    }
+
+    /**
+     * Conversations of one {@link #inboxScope} by the day they were started, and what those of this
+     * period are about (most first). One that was opened without writing anything doesn't count.
+     */
+    @Transactional(readOnly = true)
+    public ConversationDailyReport dailyReport(InboxScope scope, Integer days, String timezone) {
+        var period = com.diasporum.backend.platform.ReportPeriod.of(days, timezone);
+        var byDay = new java.util.HashMap<java.time.LocalDate, Long>();
+        var byMailbox = new java.util.TreeMap<String, Long>();
+        jdbc.query("SELECT (dc.created_at AT TIME ZONE ?)::date,dc.context_type,count(*)"
+                + " FROM direct_conversations dc WHERE dc.status IN ('REQUESTED','ACCEPTED')"
+                + " AND dc.context_type<>'MATCHMAKING_MATCH' AND dc.last_message_seq>0 AND " + scope.sideSql()
+                + " AND dc.created_at>=? AND dc.created_at<? GROUP BY 1,2", rs -> {
+                    var day = rs.getObject(1, java.time.LocalDate.class);
+                    byDay.merge(day, rs.getLong(3), Long::sum);
+                    if (!day.isBefore(period.from())) {
+                        byMailbox.merge(ConversationSections.mailboxOf(rs.getString(2)), rs.getLong(3), Long::sum);
+                    }
+                }, period.zone().getId(), period.previousStart(), period.end());
+        return new ConversationDailyReport(period.days(), period.from(), period.to(), period.zone().getId(),
+                period.series(byDay), byMailbox.entrySet().stream()
+                .map(e -> new MailboxCount(e.getKey(), e.getValue()))
+                .sorted(java.util.Comparator.comparingLong(MailboxCount::count).reversed()).toList());
     }
 
     // =================== message requests ===================

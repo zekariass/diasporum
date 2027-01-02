@@ -11,7 +11,7 @@ business dashboard for sellers, and a hidden platform-admin console wired to the
 - `/p/[id]`, `/invite` — landing pages for links shared from the app (`components/share/`, `lib/share/`). Fixed copy only: no post content (posts are members-only) and nothing from the URL is rendered; "Open in the app" uses `diasporummobile://posts/<id>` / `community/<c>` (valid UUID `?c=`) / home. Both noindex; robots disallows `/p/`
 - `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json` — app-link verification for `/p/*`, `/events/*`, `/invite`, built per request from `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` (unset → 404); excluded from the proxy matcher
 - Admin console — mounted at `/{ADMIN_CONSOLE_SLUG}/...` (see below); ad review, moderation, billing (read-only) and shop finance (manual payouts, payee accounts, failures, reconciliation, markets, provider accounts), ticketing (organiser payouts, payout accounts, refunds, fee rules), community access (module flags, community activation, country-change waivers) and taxonomy (country categories) are wired end to end
-- Business dashboard — `/business/...` (see below): sign-in, account switcher, Overview, Orders, Products, Events, Ads (with card payment) and Directory with graphs, and Team. Accepting a team invitation, the business inbox and plan, verifying or deleting a directory profile, changing ads with own pictures or other pricing, manual transfers, returns, shipping labels, buyer messages, ticket refunds, promo codes, check-in and cancelling an event are in the app only
+- Business dashboard — `/business/...` (see below): sign-in, account switcher, Overview, Orders, Returns, Messages, Products, Events (with refunds and cancelling), Ads (with card payment), Directory and Money with graphs, and Team. Accepting a team invitation, the business plan, verifying or deleting a directory profile, changing ads with own pictures or other pricing, manual transfers, shipping labels, payout accounts, shop settings, promo codes and check-in are in the app only
 - `robots.ts` / `sitemap.ts` list public pages only (event URLs come from the public API)
 - Unit tests: `npm test` (Node's built-in runner on `lib/**/*.test.ts`; keep tested modules import-free or use `.ts` extensions)
 
@@ -75,6 +75,12 @@ lib/
   sends only what changed, and what can't change any more once the event has started stays out.
 - Event pages get their event through `requireEvent()`, which answers 404 unless it belongs to the account in the URL. Event and ticket sale times
   are typed and shown in the event's own timezone (`lib/business/event-time.ts`), graphs in the viewer's.
+- Returns: `lib/business/returns.ts` says what can be done with a return or problem and by when; the page opens one with `?open=`. Refunds go through the
+  backend, which checks the amount again.
+- Messages: `isOfAccount()` keeps a chat of another account out (404). The page looks for new messages every 20 seconds while it is in front; there is
+  no live connection here. Files are fetched through `/business/file/...`, which sends the browser on to a short-lived link.
+- Ticket refunds: only owners and administrators decide (`managesEventMoney()`). When the payment company can't be reached the refund still counts as
+  given: the backend keeps sending it.
 - Ads: the form makes one kind of ad, a promoted listing paid per 1,000 views. `editableAd()` says whether a campaign is one of those; others are
   shown, paid, paused and stopped here but changed in the app. Saving replaces the campaign: `buildAdInput` sends back what the form doesn't show.
 - Paying for an ad opens the provider's own page; no card details touch this site. It comes back to `/business/paid`, which asks the backend to

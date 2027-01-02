@@ -108,6 +108,9 @@ export interface EventDailyReport {
     ticketsSold: number;
     ticketsTotal: number;
   } | null;
+  /** Orders whose buyer waits for a yes or no to a refund, and the event of the one waiting longest. */
+  refundRequests: number;
+  refundEventId: string | null;
 }
 
 export interface AdDailyReport {
@@ -201,12 +204,131 @@ export interface SellerOrderDetail {
   } | null;
   customerDisplayName: string;
   shipments: Shipment[];
-  returns: { id: string; status: string }[];
+  returns: { id: string; status: string; reasonCode: string }[];
   allowedActions: string[];
   createdAt: string;
   shipBy: string | null;
   refundStatus: string | null;
   platformTaxMinor: number;
+}
+
+/** `GET …/returns` item; `photoUrls` are only there when one return is read. */
+export interface SellerReturn {
+  id: string;
+  sellerOrderId: string;
+  sellerOrderNumber: string;
+  customerDisplayName: string;
+  reasonCode: string;
+  description: string | null;
+  status: string;
+  /** What the seller wrote when answering. */
+  decisionReason: string | null;
+  requestedAt: string;
+  decidedAt: string | null;
+  resolvedAt: string | null;
+  deliveredAt: string | null;
+  items: {
+    orderItemId: string;
+    productName: string;
+    variantLabel: string;
+    quantity: number;
+    orderedQuantity: number;
+    requestedResolution: string;
+    imageUrl: string | null;
+    value: Money;
+  }[];
+  /** The most that can go back for this return; null when the buyer didn't ask for money. */
+  refundable: Money | null;
+  refund: { amount: Money; status: string; createdAt: string } | null;
+  photoCount: number;
+  photoUrls: string[];
+}
+
+export interface ReturnCounts {
+  toAnswer: number;
+  waiting: number;
+  finished: number;
+  problemsToAnswer: number;
+  problemsOpen: number;
+  problemsClosed: number;
+}
+
+export interface ShopReturnReport {
+  financeVisible: boolean;
+  requested: DailySeries;
+  problems: DailySeries;
+  refunded: { currencyCode: string; exponent: number; sales: DailySeries }[];
+  reasons: { reasonCode: string; count: number }[];
+}
+
+/** One side of a conversation, as the other side sees it. */
+export interface ChatSide {
+  userId: string;
+  businessAccountId: string | null;
+  displayName: string;
+  avatarUrl: string | null;
+  /** SHOP, BUSINESS_LISTING…, with the id of that shop or profile. */
+  publicProfileType: string | null;
+  publicProfileId: string | null;
+}
+
+export interface Conversation {
+  id: string;
+  contextType: string;
+  contextId: string | null;
+  status: string;
+  self: ChatSide;
+  other: ChatSide;
+  lastMessageAt: string | null;
+  lastMessagePreview: string | null;
+  unreadCount: number;
+  archivedAt: string | null;
+  section: string;
+  contextTitle: string | null;
+  contextSubtitle: string | null;
+}
+
+export interface ConversationThread {
+  conversation: Conversation;
+  /** What it is about; missing for a general chat. */
+  context?: { title: string | null; subtitle: string | null; imageUrl: string | null; status: string | null; available: boolean };
+}
+
+export interface ChatMessage {
+  id: string;
+  sequenceNo: number;
+  senderId: string;
+  senderBusinessAccountId: string | null;
+  /** The member who wrote it for the business; only the business sees this. */
+  actorDisplayName: string | null;
+  body: string | null;
+  createdAt: string;
+  attachments: { assetId: string; purpose: string; mimeType: string; sizeBytes: number | null }[];
+}
+
+export interface ConversationReport {
+  conversations: DailySeries;
+  mailboxes: { mailbox: string; count: number }[];
+}
+
+/** A problem a buyer reported about an order; Diasporum decides it after the seller's one answer. */
+export interface BuyerProblem {
+  id: string;
+  sellerOrderId: string;
+  sellerOrderNumber: string;
+  customerDisplayName: string;
+  reasonCode: string;
+  buyerStatement: string;
+  sellerResponse: string | null;
+  sellerRespondedAt: string | null;
+  sellerResponseDueAt: string | null;
+  status: string;
+  resolution: string | null;
+  resolutionNote: string | null;
+  refunded: Money | null;
+  disputedAmount: Money;
+  createdAt: string;
+  resolvedAt: string | null;
 }
 
 export interface SellerProductRow {
@@ -423,6 +545,145 @@ export interface TicketSummary {
     eligible: boolean;
     blockedReason: string | null;
   };
+}
+
+/** What can be paid out for one event, and why not yet. */
+export type EventPayout = TicketSummary["payout"];
+
+export interface TicketOrder {
+  id: string;
+  orderNumber: string;
+  buyerName: string | null;
+  currencyCode: string;
+  totalAmount: number;
+  boughtAt: string;
+  tickets: {
+    id: string;
+    ticketTypeName: string;
+    status: string;
+    /** What goes back for this ticket; 0 for a free one. */
+    amount: number;
+    /** Of its latest refund. */
+    refundStatus: string | null;
+  }[];
+}
+
+export interface TicketOrderPage {
+  items: TicketOrder[];
+  total: number;
+}
+
+export interface RefundRequest {
+  orderId: string;
+  orderNumber: string;
+  buyerName: string | null;
+  reason: string;
+  requestedAt: string;
+  currencyCode: string;
+  amount: number;
+  refundIds: string[];
+  ticketTypeNames: string[];
+}
+
+export interface TicketRefundReport {
+  /** Null before tickets were set up. */
+  currencyCode: string | null;
+  exponent: number;
+  /** In minor units, by the day the money went back. */
+  amount: DailySeries;
+  tickets: DailySeries;
+}
+
+export interface EventPayoutRecord {
+  id: string;
+  netPayoutAmount: number;
+  currencyCode: string;
+  status: string;
+  failureReason: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface EventMoney {
+  eventId: string;
+  title: string;
+  startsAt: string;
+  currencyCode: string;
+  payout: EventPayout;
+  payouts: EventPayoutRecord[];
+}
+
+export interface EventMoneyReport {
+  currencies: { currencyCode: string; exponent: number; earned: DailySeries; paidOut: DailySeries }[];
+}
+
+/** Where event money goes; the numbers are masked. */
+export interface EventPayoutAccount {
+  id: string;
+  payoutMethod: string;
+  currencyCode: string | null;
+  accountHolderName: string | null;
+  bankName: string | null;
+  iban: string | null;
+  accountNumber: string | null;
+  mobileMoneyProvider: string | null;
+  mobileMoneyPhone: string | null;
+  verificationStatus: string;
+  isDefault: boolean;
+}
+
+export interface CurrencySeries {
+  currencyCode: string;
+  exponent: number;
+  sales: DailySeries;
+}
+
+export interface ShopMoneyReport {
+  earned: CurrencySeries[];
+  paidOut: CurrencySeries[];
+}
+
+export interface ShopPayout {
+  id: string;
+  kind: string;
+  status: string;
+  /** Code of why it is on hold or failed. */
+  reason: string | null;
+  amount: Money;
+  reversed: Money;
+  sellerOrderId: string | null;
+  sellerOrderNumber: string | null;
+  breakdown: { orderTotal: Money; commission: Money; platformTaxMinor: number; sellerNet: Money; deductions: Money } | null;
+  destinationLabel: string | null;
+  createdAt: string;
+  paidAt: string | null;
+}
+
+/** `GET …/earnings`, without the parts the dashboard doesn't use. */
+export interface ShopEarnings {
+  balances: {
+    currencyCode: string;
+    pending: Money;
+    /** Negative when the shop owes money, such as after a refund for an order that was paid out. */
+    available: Money;
+    reserved: Money;
+    paidOut: Money;
+  }[];
+  payoutHistory: ShopPayout[];
+}
+
+export interface ShopPayoutSettings {
+  accounts: {
+    id: string;
+    providerDisplayName: string;
+    displayLabel: string | null;
+    currencyCode: string | null;
+    isDefault: boolean;
+    eligibleForPayout: boolean;
+    ineligibleReason: string | null;
+  }[];
+  /** Days between delivery and payout. */
+  holdDays: number;
 }
 
 export interface TicketSales {

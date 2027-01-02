@@ -14,6 +14,7 @@ import com.diasporum.backend.events.internal.application.ticketing.OrganiserPayo
 import com.diasporum.backend.events.internal.application.ticketing.TicketSalesReportService;
 import com.diasporum.backend.events.internal.application.ticketing.TicketSalesReportService.SalesBreakdown;
 import com.diasporum.backend.events.internal.application.ticketing.TicketGuestListService;
+import com.diasporum.backend.events.internal.application.ticketing.TicketOrderDeskService;
 import com.diasporum.backend.events.internal.application.ticketing.TicketOrderService;
 import com.diasporum.backend.events.internal.application.ticketing.TicketOrderService.OrderPage;
 import com.diasporum.backend.events.internal.application.ticketing.TicketRefundService;
@@ -52,12 +53,15 @@ public class EventTicketingController {
     private final TicketSalesReportService salesReport;
     private final EventReportService reports;
     private final TicketGuestListService guests;
+    private final TicketOrderDeskService desk;
 
     public EventTicketingController(EventTicketingSetupService setup, TicketOrderService orders,
             OrganiserPayoutService payouts, TicketRefundService refunds,
             TicketSalesReportService salesReport, EventReportService reports,
-            TicketGuestListService guests) {
+            TicketGuestListService guests,
+            TicketOrderDeskService desk) {
         this.guests = guests;
+        this.desk = desk;
         this.reports = reports;
         this.salesReport = salesReport;
         this.setup = setup;
@@ -102,6 +106,28 @@ public class EventTicketingController {
             @PathVariable UUID eventId, @RequestParam(required = false) @Size(max = 100) String q,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size) {
         return guests.guests(p.userId(), eventId, q, page, size);
+    }
+
+    /** Paid orders with their tickets, for the dashboard's refunds page. */
+    @GetMapping("/events/{eventId}/ticketing/order-desk")
+    public TicketOrderDeskService.DeskOrderPage orderDesk(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID eventId, @RequestParam(required = false) @Size(max = 100) String q,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return desk.orders(p.userId(), eventId, q, page, size);
+    }
+
+    /** What buyers want back and nobody decided yet, one line per request. */
+    @GetMapping("/events/{eventId}/ticketing/refund-requests")
+    public Map<String, List<TicketOrderDeskService.RefundRequest>> refundRequests(
+            @AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID eventId) {
+        return Map.of("items", desk.requests(p.userId(), eventId));
+    }
+
+    @GetMapping("/events/{eventId}/reports/refunds")
+    public TicketOrderDeskService.TicketRefundReport refundReport(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID eventId, @RequestParam(defaultValue = "30") int days,
+            @RequestParam(required = false) String timezone) {
+        return desk.report(p.userId(), eventId, days, timezone);
     }
 
     // settings

@@ -902,6 +902,9 @@ public class SellerOrderService {
     @Transactional
     public ReturnRequestView receiveReturn(UUID actor, UUID shopId, UUID returnId, Long refundAmountMinor) {
         policy.requireShop(actor, shopId, ORDERS);
+        if (refundAmountMinor != null && refundAmountMinor < 0) {
+            throw badRequest("INVALID_REFUND_AMOUNT");
+        }
         Object[] r = jdbc.query("SELECT rr.seller_order_id,rr.status FROM return_requests rr JOIN seller_orders so "
                 + "ON so.id=rr.seller_order_id WHERE rr.id=? AND so.shop_id=? FOR UPDATE",
                 rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2)} : null, returnId, shopId);
@@ -942,8 +945,9 @@ public class SellerOrderService {
         lifecycle.refreshParentStatus(jdbc.queryForObject("SELECT order_id FROM seller_orders WHERE id=?",
                 UUID.class, sellerOrderId));
         UUID customer = jdbc.queryForObject("SELECT customer_user_id FROM return_requests WHERE id=?", UUID.class, returnId);
-        support.notify(customer, "MARKETPLACE_RETURN_UPDATE", "Return refunded",
-                "Your return was received and refunded.", "SHOP_ORDER", parentOrderId(sellerOrderId),
+        support.notify(customer, "MARKETPLACE_RETURN_UPDATE", refund > 0 ? "Return refunded" : "Return received",
+                refund > 0 ? "Your return was received and refunded." : "The seller has received your return.",
+                "SHOP_ORDER", parentOrderId(sellerOrderId),
                 "return-refunded:" + returnId);
         return returnsOf(sellerOrderId).stream().filter(v -> v.id().equals(returnId)).findFirst().orElseThrow();
     }

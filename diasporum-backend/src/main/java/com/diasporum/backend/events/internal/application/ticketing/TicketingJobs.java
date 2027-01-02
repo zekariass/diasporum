@@ -111,7 +111,8 @@ public class TicketingJobs {
 
     /**
      * Cancelled events owe every buyer a refund (PAY-P1-3). Finds paid orders that still hold
-     * valid tickets without an open refund and refunds them, fee included. Idempotent per ticket.
+     * valid tickets without a refund under way and refunds them, fee included; a request the
+     * organiser hadn't answered doesn't keep the buyer waiting. Idempotent per ticket.
      */
     int refundCancelledEvents() {
         List<UUID> orderIds = jdbc.queryForList("SELECT DISTINCT i.order_id FROM issued_tickets t"
@@ -119,7 +120,7 @@ public class TicketingJobs {
                 + " JOIN events e ON e.id=t.event_id"
                 + " WHERE e.cancelled_at IS NOT NULL AND t.status='VALID'"
                 + " AND NOT EXISTS (SELECT 1 FROM ticket_refunds r WHERE r.issued_ticket_id=t.id"
-                + " AND r.status IN ('PENDING','APPROVED','PROCESSING'))"
+                + " AND r.status IN ('APPROVED','PROCESSING'))"
                 + " LIMIT " + BATCH, UUID.class);
         int created = 0;
         for (UUID orderId : orderIds) {
