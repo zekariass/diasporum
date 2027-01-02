@@ -119,7 +119,7 @@ export default function CampaignDetailScreen() {
       { text: label, style: "destructive", onPress: onYes },
     ]);
   const cancel = () =>
-    confirm("Cancel campaign", "Your ads stop immediately and the campaign can't be restarted. Contact the Diasporum team about any unspent funds.",
+    confirm("Cancel campaign", "Your ads stop immediately and the campaign can't be restarted. Contact the Dyaspor team about any unspent funds.",
       "Cancel campaign", () => void run("cancel"));
   const archive = (creative: CreativeView) =>
     confirm("Archive creative", `"${creative.name}" will stop showing and can't be edited again.`, "Archive", () => {
@@ -271,7 +271,7 @@ export default function CampaignDetailScreen() {
           </Section>
 
           <Section title="Billing" subtitle="Payments and spend for this campaign" icon="card-outline" right={canFund ? <PillButton label={t("adFunds.entry")} icon="add" variant="outline" onPress={addFunds} /> : undefined}>
-            {ledger.length === 0 ? <ThemedText style={TextStyles.body} themeColor="textSecondary">No transactions recorded yet.{c.status === "PENDING_PAYMENT" && !canFund ? " The Diasporum team will contact you with payment details." : ""}</ThemedText> : ledger.map((entry) => <InfoRow key={entry.id} label={`${LEDGER_LABELS[entry.entryType] ?? entry.entryType} · ${day(entry.createdAt)}${entry.reference ? ` · ${entry.reference}` : ""}${entry.reason ? ` — ${entry.reason}` : ""}`} value={formatMinor(entry.amountMinor, entry.currencyCode)} />)}
+            {ledger.length === 0 ? <ThemedText style={TextStyles.body} themeColor="textSecondary">No transactions recorded yet.{c.status === "PENDING_PAYMENT" && !canFund ? " The Dyaspor team will contact you with payment details." : ""}</ThemedText> : ledger.map((entry) => <InfoRow key={entry.id} label={`${LEDGER_LABELS[entry.entryType] ?? entry.entryType} · ${day(entry.createdAt)}${entry.reference ? ` · ${entry.reference}` : ""}${entry.reason ? ` — ${entry.reason}` : ""}`} value={formatMinor(entry.amountMinor, entry.currencyCode)} />)}
           </Section>
 
           {actions.cancel ? (

@@ -45,7 +45,7 @@ export function ConsoleSidebar({ base, identity }: { base: string; identity: Sid
         <div className="flex items-center gap-2.5 px-5 py-5">
           <LogoMark className="size-7" />
           <div className="leading-tight">
-            <p className="text-[15px] font-bold text-ink">diasporum</p>
+            <p className="text-[15px] font-bold text-ink">dyaspor</p>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-600">Admin console</p>
           </div>
         </div>

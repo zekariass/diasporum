@@ -121,7 +121,7 @@ const kindOf = (kind: AdKind["kind"]) => adKinds(true).find((k) => k.kind === ki
 
 async function Products({ account, query }: { account: Account; query: Query }) {
   const shop = pickShop(account, param(query.shop));
-  if (!shop) return <Card flush><Empty title={`${account.name} has no shop yet`}>Open one under Sell in the Diasporum app, then advertise your products from here.</Empty></Card>;
+  if (!shop) return <Card flush><Empty title={`${account.name} has no shop yet`}>Open one under Sell in the Dyaspor app, then advertise your products from here.</Empty></Card>;
   const q = param(query.q).trim().slice(0, 100);
   const cursor = param(query.cursor);
   const keep = { kind: "product", shop: account.shops.length > 1 ? shop.id : null, q: q || null };
@@ -186,7 +186,7 @@ async function Posts({ account }: { account: Account }) {
       kind={kindOf("post")}
       account={account}
       rows={posts.map((p) => ({ id: p.sourceId, title: postTitle(p), detail: shortDate(p.publishedAt, timezone, now) }))}
-      empty={<Empty title="No posts yet">Write one in the Diasporum app first, then advertise it from here.</Empty>}
+      empty={<Empty title="No posts yet">Write one in the Dyaspor app first, then advertise it from here.</Empty>}
     />
   );
 }

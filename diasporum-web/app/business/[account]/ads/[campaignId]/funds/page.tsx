@@ -50,7 +50,7 @@ async function AddFunds({ params, searchParams }: Props) {
           <Card flush>
             <Empty title="You can't add funds here">
               {funding.fundable || funding.reason === "AD_NO_PAYMENT_METHOD"
-                ? "Paying on the website isn't possible in your country yet. Open this ad in the Diasporum app and choose Add funds."
+                ? "Paying on the website isn't possible in your country yet. Open this ad in the Dyaspor app and choose Add funds."
                 : problemText({ code: funding.reason ?? "AD_CAMPAIGN_NOT_FUNDABLE" })}
             </Empty>
           </Card>

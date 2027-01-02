@@ -22,7 +22,7 @@ export function SplashText({ leaving, status }: { leaving: boolean; status: stri
   return (
     <Animated.View style={[StyleSheet.absoluteFill, fading]} pointerEvents="none">
       <Rise delay={2300} style={[styles.row, { top: nameTop }]}>
-        <GlobeText style={styles.name} accessibilityRole="header">diasporum</GlobeText>
+        <GlobeText style={styles.name} accessibilityRole="header">dyaspor</GlobeText>
       </Rise>
       {status ? (
         <Rise key={status} style={[styles.row, { top: lineTop }]}>

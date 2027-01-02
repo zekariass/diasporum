@@ -64,7 +64,7 @@ export function SiteFooter() {
           ))}
         </div>
         <div className="mt-12 border-t border-white/15 pt-6 text-[13px] text-white/60">
-          © <CopyrightYear /> Diasporum
+          © <CopyrightYear /> Dyaspor
         </div>
       </div>
     </footer>

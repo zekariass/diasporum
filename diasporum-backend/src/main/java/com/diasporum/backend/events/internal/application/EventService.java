@@ -448,7 +448,7 @@ public class EventService {
         UUID originId = "ORIGIN".equals(visibilityScope)
                 ? c.originCountryId() : null;
         if (eventMode == null || !MODES.contains(eventMode)) {
-            // ONLINE_VOICE references a Diasporum voice room (events.voice_room_id,
+            // ONLINE_VOICE references a Dyaspor voice room (events.voice_room_id,
             // see V5) and requires the Voice Rooms milestone — still rejected.
             if ("ONLINE_VOICE".equals(eventMode)) {
                 throw bad("ONLINE_VOICE_NOT_SUPPORTED");

@@ -1,4 +1,4 @@
-# Diasporum
+# Dyaspor
 
 A community-based social platform for diaspora communities. Users are auto-assigned
 to a community based on their origin country and current country of residence.
@@ -63,7 +63,7 @@ com.diasporum.backend.{module}/
 
 ## Authentication
 
-First-party auth — Diasporum issues and validates its own RS256 JWTs.
+First-party auth — Dyaspor issues and validates its own RS256 JWTs.
 Keycloak was removed (V2 migration). Google/Apple are identity-verification
 providers only, not session authorities.
 

@@ -11,7 +11,7 @@ export interface RoleChoice {
   label: string;
 }
 
-/** Asks someone on Diasporum to join the team. */
+/** Asks someone on Dyaspor to join the team. */
 export function InviteForm({ account, roles, note }: { account: string; roles: RoleChoice[]; note: string }) {
   const first = roles.find((r) => r.value === "EDITOR")?.value ?? roles[0].value;
   const [username, setUsername] = useState("");
@@ -32,7 +32,7 @@ export function InviteForm({ account, roles, note }: { account: string; roles: R
           });
         }}
       >
-        <Field label="Diasporum username">
+        <Field label="Dyaspor username">
           <input value={username} onChange={(e) => setUsername(e.target.value)} required maxLength={62} autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} placeholder="@username" className={INPUT} />
         </Field>
         <Field label="Role">

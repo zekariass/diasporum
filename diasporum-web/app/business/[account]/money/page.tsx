@@ -172,7 +172,7 @@ function ShopMoney({ earnings, settings, several, account, shop, timezone, now }
         </Card>
         <Card title="Where the money goes">
           {settings.accounts.length === 0 ? (
-            <Notice tone="amber">No payout account yet, so nothing can be paid out. Add one under Sell in the Diasporum app.</Notice>
+            <Notice tone="amber">No payout account yet, so nothing can be paid out. Add one under Sell in the Dyaspor app.</Notice>
           ) : (
             <ul className="flex flex-col gap-4">
               {settings.accounts.map((a) => (
@@ -187,7 +187,7 @@ function ShopMoney({ earnings, settings, several, account, shop, timezone, now }
               ))}
             </ul>
           )}
-          <p className="mt-4 text-[13px] leading-[18px] text-muted">Payout accounts are changed in the Diasporum app.</p>
+          <p className="mt-4 text-[13px] leading-[18px] text-muted">Payout accounts are changed in the Dyaspor app.</p>
         </Card>
       </div>
     </>
@@ -275,7 +275,7 @@ function EventRow({ item: e, accounts, account, timezone, now }: {
       {e.payout.eligible ? (
         usable.length > 0
           ? <AskForPayout key={e.payout.availableBalance} eventId={e.eventId} amount={amount(e.payout.availableBalance)} accounts={usable.map((a) => ({ id: a.id, label: accountLabel(a) }))} />
-          : <Notice tone="amber">{amount(e.payout.availableBalance)} is ready. Add a payout account for {e.currencyCode} in the Diasporum app, then ask for it here.</Notice>
+          : <Notice tone="amber">{amount(e.payout.availableBalance)} is ready. Add a payout account for {e.currencyCode} in the Dyaspor app, then ask for it here.</Notice>
       ) : <p className="text-[13px] leading-[18px] text-ink-soft">{payoutNote(e, e.currencyCode, timezone, now)}</p>}
     </li>
   );

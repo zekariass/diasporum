@@ -17,7 +17,7 @@
 | File | What it is | Use |
 |---|---|---|
 | `screen-designs/feed-design.jpeg` | **[Screenshot]** A genuine **Threads** home feed: Android, dark mode, about Oct 2026. It shows the top bar (menu, wordmark, search), the "What's new?" composer prompt, post rows with a verified badge, a 16h timestamp, ···, a portrait video with a mute toggle, and the action row ♡ 25 · 💬 12 · ↻ 1 · ✈. Bottom bar: Home · DMs (paper plane) · Create (+ in a rounded square) · Activity (heart, with a red dot) · Profile. | The primary visual benchmark for feed rhythm. **Note:** it contains third-party users' names and photos. Keep it internal; do not publish it or embed it in public material. |
-| `screen-designs/Diasporum Community Feed UI.png` | **Internal Diasporum concept mockup** (not a benchmark). It shows a community header with a member count, a module icon strip, category chips with icons, posts with category pills, an event card, and a "View 64 replies" facepile. | Useful for intent (community header, facepile, repost slot). This design system **rejects** its module icon strip, pill badges on every post and icon chips. |
+| `screen-designs/Diasporum Community Feed UI.png` | **Internal Dyaspor concept mockup** (not a benchmark). It shows a community header with a member count, a module icon strip, category chips with icons, posts with category pills, an event card, and a "View 64 replies" facepile. | Useful for intent (community header, facepile, repost slot). This design system **rejects** its module icon strip, pill badges on every post and icon chips. |
 | `screen-designs/profile-screen.jpeg` | A screenshot of a **third-party dating app** profile (not X or Threads) | Not a social benchmark. Matchmaking may refer to it. |
 
 ### 0.2 How to add real references later
@@ -36,19 +36,19 @@ Each entry: **Reference** (product · screen · source) → **Pattern** → **Ad
 - **Reference:** X · Home · [Product knowledge]
 - **Pattern:** "For you" / "Following" text tabs directly under a slim top bar; the top bar hides on scroll; a floating compose button.
 - **Adopt:** text tabs (For you · Following · Latest) as the only sticky element; hide the header on scroll.
-- **Do differently:** no floating compose button (Diasporum has a Create tab); a third **Latest** tab, because "For you" is not truly ranked yet and community members value chronological order for local updates.
+- **Do differently:** no floating compose button (Dyaspor has a Create tab); a third **Latest** tab, because "For you" is not truly ranked yet and community members value chronological order for local updates.
 
 ### 1.2 Feed visual rhythm
 - **Reference:** Threads · Home · **[Screenshot]** `feed-design.jpeg`
 - **Pattern:** no cards; a hairline divider between posts; a 40-ish pt avatar column; name, badge and time on one line; body directly under the name; media inside the content column with rounded corners; an icon-only action row with small counts; a lot of black space.
 - **Adopt:** all of it, through PostRow (avatar column, IdentityLine, `postBody` 15/22, media radius 12, compact action bar).
-- **Do differently:** show the **display name and @username** (Threads shows the username only), because Diasporum users recognise each other by real names, often in Ethiopic script. Bookmark lives in the row (practical guides are saved often).
+- **Do differently:** show the **display name and @username** (Threads shows the username only), because Dyaspor users recognise each other by real names, often in Ethiopic script. Bookmark lives in the row (practical guides are saved often).
 
 ### 1.3 "+" follow badge on avatars
 - **Reference:** Threads · Home · **[Screenshot]** (the "+" on avatars of accounts not followed)
 - **Pattern:** a tiny follow affordance on the avatar instead of a button in the header.
 - **Adopt:** Avatar `badge='follow'` in For you and Explore.
-- **Do differently:** load follow state **once per page** (batched). Today Diasporum makes one request per post.
+- **Do differently:** load follow state **once per page** (batched). Today Dyaspor makes one request per post.
 
 ### 1.4 Inline composer prompt
 - **Reference:** Threads · Home · **[Screenshot]** ("What's new?" under your avatar and username)
@@ -58,13 +58,13 @@ Each entry: **Reference** (product · screen · source) → **Pattern** → **Ad
 ### 1.5 Switching between feeds
 - **Reference:** Threads · Home · [Public report]. Feeds became swipeable on the home screen (Nov 2024); a "Feeds" drop-down menu was added later for custom feeds, reportedly because few people used the swipe gesture.
 - **Adopt:** an explicit, tappable control (tabs) rather than relying on swipe.
-- **Do differently:** the Diasporum-specific axis is **community**, not custom topic feeds. It is switched from the header title, not from the feed tabs.
+- **Do differently:** the Dyaspor-specific axis is **community**, not custom topic feeds. It is switched from the header title, not from the feed tabs.
 
 ### 1.6 Post anatomy and type handling
 - **Reference:** X · Timeline · [Product knowledge]
 - **Pattern:** a single row anatomy for every type (text, media, poll, quote, repost) with a "social context" line above ("X reposted", "Pinned"); polls, quotes and cards render as embedded objects.
 - **Adopt:** PostContextLine (one, prioritised) and a single attachment slot.
-- **Do differently:** Diasporum context lines include **help requests** and **cross-community reach**, and never stack.
+- **Do differently:** Dyaspor context lines include **help requests** and **cross-community reach**, and never stack.
 
 ### 1.7 Conversation threads
 - **Reference:** X · Post detail · [Product knowledge]. Threads · Replies · [Public report]: replies under a post are now **indented** to make conversations easier to follow (rolled out on iOS, testing on Android).
@@ -77,7 +77,7 @@ Each entry: **Reference** (product · screen · source) → **Pattern** → **Ad
 - **Reference:** X and Threads · Feed · **[Screenshot]** for Threads, [Product knowledge] for X
 - **Pattern:** Threads: ♡ 💬 ↻ ✈, left-aligned, small counts. X: reply · repost · like · views · bookmark · share, spread across the full width.
 - **Adopt:** Threads' left-aligned compactness and icon weight; X's right-aligned bookmark.
-- **Do differently:** no view counts (Diasporum records views but showing them invites comparison in small communities); Like comes first (the most common action).
+- **Do differently:** no view counts (Dyaspor records views but showing them invites comparison in small communities); Like comes first (the most common action).
 
 ### 1.9 Repost and quote
 - **Reference:** X and Threads · Repost menu · [Product knowledge]
@@ -103,12 +103,12 @@ Each entry: **Reference** (product · screen · source) → **Pattern** → **Ad
 - **Reference:** Threads · Activity · [Product knowledge] (filters: All, Follows, Replies, Mentions, Quotes, Reposts, Verified). X · Notifications · [Product knowledge] (tabs: All, Verified, Mentions; grouped likes).
 - **Pattern:** an actor avatar with a small type glyph, grouped likes ("and 12 others"), filter chips, a Follow button on follow notifications.
 - **Adopt:** avatar + glyph rows, filter chips, an inline Follow back.
-- **Do differently:** an **Updates** filter collects marketplace, events, jobs and billing notifications, which Diasporum has and X/Threads don't; grouping waits for the backend.
+- **Do differently:** an **Updates** filter collects marketplace, events, jobs and billing notifications, which Dyaspor has and X/Threads don't; grouping waits for the backend.
 
 ### 1.13 Search and Explore
 - **Reference:** X · Explore · [Product knowledge] (search bar, "Trending in {location}", topic tabs). Threads · Search · [Product knowledge] (search bar plus a "Follow suggestions" list).
 - **Adopt:** a search bar at the top; trends labelled by place, here by **community** ("Trending in Ethiopian community in the UK"); follow suggestions.
-- **Do differently:** sections are capped at five rows, with no news or entertainment modules; trends appear only when the backend provides them; "Open help requests" and "Communities for you" are Diasporum-specific sections.
+- **Do differently:** sections are capped at five rows, with no news or entertainment modules; trends appear only when the backend provides them; "Open help requests" and "Communities for you" are Dyaspor-specific sections.
 
 ### 1.14 Bookmarks
 - **Reference:** X · Bookmarks · [Product knowledge]
@@ -120,24 +120,24 @@ Each entry: **Reference** (product · screen · source) → **Pattern** → **Ad
 - **Reference:** X · "Translate post" link · [Product knowledge]. Threads · "Translate" · [Product knowledge].
 - **Pattern:** a small text link under foreign-language posts, with an inline translation and attribution.
 - **Adopt:** an inline text control with "Show original".
-- **Do differently:** show the **source language's own name** (አማርኛ); never translate hashtags; Diasporum's multilingual audience makes this a core feature, not an extra. **[Needs backend]**
+- **Do differently:** show the **source language's own name** (አማርኛ); never translate hashtags; Dyaspor's multilingual audience makes this a core feature, not an extra. **[Needs backend]**
 
 ### 1.16 Media viewer
 - **Reference:** X and Threads · Full-screen media · [Product knowledge]
 - **Pattern:** a black background, swipe down to dismiss, paging, the post's actions available at the bottom.
-- **Adopt:** all of it. Diasporum's `PhotoViewerModal` already has paging and swipe-to-dismiss; add the bottom action bar.
+- **Adopt:** all of it. Dyaspor's `PhotoViewerModal` already has paging and swipe-to-dismiss; add the bottom action bar.
 
 ### 1.17 Bottom navigation
 - **Reference:** Threads · **[Screenshot]** (Home · DMs · Create · Activity · Profile, Oct 2026). X · [Public report]: Android app rebuilt in July 2026; bottom-bar customisation reportedly withdrawn and the bar reset to the default layout.
-- **Adopt:** a 5-slot bar, icon-first with a neutral active state, and Create in the centre as a soft rounded rectangle (matching the Threads screenshot and Diasporum's current Create button).
-- **Do differently:** **Explore** and **Inbox** take slots; Activity lives in the header (see SOCIAL_NAVIGATION §2.2 for the reasoning and the alternative). Labels stay visible under icons; Diasporum's audience includes less tech-fluent users, and labels aid translation.
+- **Adopt:** a 5-slot bar, icon-first with a neutral active state, and Create in the centre as a soft rounded rectangle (matching the Threads screenshot and Dyaspor's current Create button).
+- **Do differently:** **Explore** and **Inbox** take slots; Activity lives in the header (see SOCIAL_NAVIGATION §2.2 for the reasoning and the alternative). Labels stay visible under icons; Dyaspor's audience includes less tech-fluent users, and labels aid translation.
 
 ---
 
-## 2. What Diasporum should never copy
+## 2. What Dyaspor should never copy
 - Brand marks, wordmarks, the X blue, Threads' "@" logo, verification badge shapes or colours, or proprietary icon glyphs.
 - Engagement-maximising patterns that conflict with small, tight-knit communities: public view counts, quote-dunking prompts, algorithmic rage amplification, infinite autoplay of unrelated video.
-- Verification-for-payment semantics. Any future Diasporum verification must mean identity or organisation verification ([README decision #4](README.md#outstanding-decisions)).
+- Verification-for-payment semantics. Any future Dyaspor verification must mean identity or organisation verification ([README decision #4](README.md#outstanding-decisions)).
 
 ## 3. Sources (public reporting used for [Public report] labels)
 - [TechCrunch: Threads now lets you swipe between different feeds right from the home screen (Nov 2024)](https://techcrunch.com/2024/11/27/threads-now-lets-you-swipe-between-different-feeds-right-from-the-home-screen)

@@ -384,8 +384,8 @@ export default function EventCheckInScreen() {
           title="Allow the camera to scan tickets"
           body={
             permission.canAskAgain
-              ? "Diasporum only uses the camera while this scanner is open. You can also type the code printed on the ticket below."
-              : "Camera access is off for Diasporum. Turn it on in Settings, or type the ticket codes below."
+              ? "Dyaspor only uses the camera while this scanner is open. You can also type the code printed on the ticket below."
+              : "Camera access is off for Dyaspor. Turn it on in Settings, or type the ticket codes below."
           }
           actionLabel={permission.canAskAgain ? "Allow camera" : "Open Settings"}
           onAction={() => (permission.canAskAgain ? void requestPermission() : void Linking.openSettings())}
@@ -507,7 +507,7 @@ export default function EventCheckInScreen() {
               </View>
               {syncBlocked ? (
                 <ThemedText style={[styles.offlineNote, { color: theme.error }]}>
-                  Diasporum wouldn&apos;t accept these scans because you can no longer check people in for this event.
+                  Dyaspor wouldn&apos;t accept these scans because you can no longer check people in for this event.
                   They&apos;re still saved here; ask the organiser for access.
                 </ThemedText>
               ) : null}

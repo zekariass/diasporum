@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Spring Security principal for an authenticated Diasporum user.
+ * Spring Security principal for an authenticated Dyaspor user.
  * userId = users.id (permanent account identity). sessionId = user_sessions.id.
  */
 public record DiasporumUserPrincipal(UUID userId, UUID sessionId,

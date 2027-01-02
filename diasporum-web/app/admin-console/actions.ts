@@ -21,7 +21,7 @@ export async function signIn(_prev: SignInState, formData: FormData): Promise<Si
 
   // The backend derives the session's client type and device label from these headers.
   const incoming = await headers();
-  const forwarded: Record<string, string> = { "X-Device-Name": "Diasporum admin console (web)" };
+  const forwarded: Record<string, string> = { "X-Device-Name": "Dyaspor admin console (web)" };
   const userAgent = incoming.get("user-agent");
   if (userAgent) forwarded["User-Agent"] = userAgent;
 

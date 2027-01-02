@@ -178,7 +178,7 @@ export function verificationDetail(status: string, notes?: string | null): strin
       ? `We couldn't verify this account: ${notes} Add a corrected account to get paid.`
       : "We couldn't verify this account. Add a corrected account to get paid.";
   }
-  return "Diasporum is checking this account. You can request a payout once it's verified.";
+  return "Dyaspor is checking this account. You can request a payout once it's verified.";
 }
 
 export const DELETE_ACCOUNT_NOTE =

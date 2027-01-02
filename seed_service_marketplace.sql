@@ -1,5 +1,5 @@
 -- ============================================================================
--- Diasporum — Service Marketplace demo seed (v10_12 / v10.14 schema)
+-- Dyaspor — Service Marketplace demo seed (v10_12 / v10.14 schema)
 -- ----------------------------------------------------------------------------
 -- Populates a realistic service marketplace for local development:
 --   * 10 demo accounts (4 customers, 6 provider owners) across six cities

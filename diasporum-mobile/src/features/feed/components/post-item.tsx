@@ -528,7 +528,7 @@ export const PostItem = React.memo(function PostItem({
     void Share.share({
       message: item.body
         ? `${item.body.slice(0, 140)}\n${link}`
-        : `Check this out on Diasporum\n${link}`,
+        : `Check this out on Dyaspor\n${link}`,
     });
   };
   const closeMenu = () => {

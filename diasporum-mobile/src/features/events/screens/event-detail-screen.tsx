@@ -474,7 +474,7 @@ export default function EventDetailScreen() {
           tone: "warning",
           title: "Calendar access needed",
           message:
-            "Allow Diasporum to add events to your calendar in Settings.",
+            "Allow Dyaspor to add events to your calendar in Settings.",
           actions: [
             { label: "Not now", style: "cancel" },
             {
@@ -543,7 +543,7 @@ export default function EventDetailScreen() {
     ? detail.businessAccountName
     : detail.organizer
       ? (detail.organizer.displayName ?? `@${detail.organizer.username}`)
-      : "Diasporum member";
+      : "Dyaspor member";
   const published = detail.organizerStats?.publishedEvents ?? 0;
   const followed = followOverride ?? detail.organizerStats?.followed ?? null;
   const spotsLeft =

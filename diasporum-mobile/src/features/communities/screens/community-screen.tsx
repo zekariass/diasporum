@@ -143,7 +143,7 @@ export default function CommunityScreen() {
     }, "Couldn't open the composer");
   const invite = () => {
     void Share.share({
-      message: `Join me in ${overview?.name ?? "my community"} on Diasporum.\n${inviteShareUrl(id)}`,
+      message: `Join me in ${overview?.name ?? "my community"} on Dyaspor.\n${inviteShareUrl(id)}`,
     }).catch(() => {});
   };
 

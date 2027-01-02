@@ -1,4 +1,4 @@
-# Diasporum — local development infrastructure
+# Dyaspor — local development infrastructure
 #
 # Persistent PostgreSQL/PostGIS development database.
 # Credentials/ports resolve from diasporum-backend/.env via --env-file:

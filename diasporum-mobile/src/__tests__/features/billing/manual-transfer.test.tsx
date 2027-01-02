@@ -22,8 +22,8 @@ const view = (over: Partial<TransferView> = {}): TransferView => ({
   currencyCode: "ETB",
   paymentReference: "DSP-ABC",
   accounts: [
-    { bank: "CBE", bankName: "Commercial Bank of Ethiopia", accountName: "Diasporum", accountNumber: "1000123456789" },
-    { bank: "TELEBIRR", bankName: "telebirr", accountName: "Diasporum", accountNumber: "0911000000" },
+    { bank: "CBE", bankName: "Commercial Bank of Ethiopia", accountName: "Dyaspor", accountNumber: "1000123456789" },
+    { bank: "TELEBIRR", bankName: "telebirr", accountName: "Dyaspor", accountNumber: "0911000000" },
   ],
   proof: null,
   ...over,
@@ -75,7 +75,7 @@ describe("ManualTransfer", () => {
 
   it("asks for nothing more than the reference when the bank needs no more", async () => {
     await mount();
-    await fireEvent.press(await screen.findByLabelText("telebirr, 0911000000, Diasporum"));
+    await fireEvent.press(await screen.findByLabelText("telebirr, 0911000000, Dyaspor"));
     expect(screen.queryByLabelText(/digits of the account you paid from/)).toBeNull();
     await send("  ");
     expect(await screen.findByText("Enter the reference from your receipt.")).toBeTruthy();

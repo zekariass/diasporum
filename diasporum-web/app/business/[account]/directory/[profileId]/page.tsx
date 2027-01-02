@@ -29,7 +29,7 @@ async function EditProfile({ params }: Props) {
       <PageHeader title="Edit profile" description={business.name} back={{ href: accountPath(account.id, "directory", { profile: business.id }), label: "Back to the profile" }} />
       <PageBody>
         <ProfileEditor account={account} stored={stored} />
-        <p className="text-[13px] text-muted">To have the business verified, or to delete this profile, open it in the Diasporum app.</p>
+        <p className="text-[13px] text-muted">To have the business verified, or to delete this profile, open it in the Dyaspor app.</p>
       </PageBody>
     </>
   );

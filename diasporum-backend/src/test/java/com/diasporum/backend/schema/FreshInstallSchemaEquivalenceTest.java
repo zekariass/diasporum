@@ -132,12 +132,12 @@ class FreshInstallSchemaEquivalenceTest {
                 "restored schema differs from the migrated schema — diff target/schema-migrated.sql target/schema-restored.sql");
         assertEquals(rowCounts(db), rowCounts("fresh_install_check"), "restored seed data differs from migrations");
 
-        String header = "-- Diasporum v10.16 strict clean install — GENERATED from Flyway V1..latest by\n"
+        String header = "-- Dyaspor v10.16 strict clean install — GENERATED from Flyway V1..latest by\n"
                 + "-- FreshInstallSchemaEquivalenceTest (pg_dump, PostGIS 17-3.5). Do not edit by hand.\n"
                 + "-- Apply to an EMPTY database: psql -v ON_ERROR_STOP=1 --single-transaction -f <this file>\n"
                 + "-- Equivalent to running the Flyway migrations, minus flyway_schema_history; to let Flyway manage\n"
                 + "-- a database installed from this file, baseline it at the latest version.\n";
-        String schemaHeader = "-- Diasporum v10.16 full schema (DDL only) — GENERATED, see the strict clean install header.\n";
+        String schemaHeader = "-- Dyaspor v10.16 full schema (DDL only) — GENERATED, see the strict clean install header.\n";
         Path freshFile = Path.of(FRESH_INSTALL);
         Path schemaFile = Path.of(SCHEMA_ONLY);
         if (Boolean.getBoolean("diasporum.schema.export")) {

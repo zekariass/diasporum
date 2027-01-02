@@ -1,6 +1,6 @@
 # AI Agent Instructions: Implementing the Social Design System
 
-You are an AI coding agent working on the Diasporum mobile app (`diasporum-mobile/`). This file tells you **what to read, what you may change, how to build it and how to verify it.** Follow it together with the repository rules in `AGENTS.md` and `diasporum-mobile/AGENTS.md`. Where they conflict, the repository rules win.
+You are an AI coding agent working on the Dyaspor mobile app (`diasporum-mobile/`). This file tells you **what to read, what you may change, how to build it and how to verify it.** Follow it together with the repository rules in `AGENTS.md` and `diasporum-mobile/AGENTS.md`. Where they conflict, the repository rules win.
 
 ---
 

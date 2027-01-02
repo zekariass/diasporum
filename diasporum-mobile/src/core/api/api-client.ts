@@ -1,5 +1,5 @@
 /**
- * Centralized HTTP client for the Diasporum backend.
+ * Centralized HTTP client for the Dyaspor backend.
  *
  * Features:
  *  - Centralized base URL from environment config
@@ -39,7 +39,7 @@ export interface ApiClientDeps {
 
 /**
  * Determines whether a URL is on the configured API host.
- * Bearer tokens are only attached to requests targeting the Diasporum backend.
+ * Bearer tokens are only attached to requests targeting the Dyaspor backend.
  */
 export function isApiHost(url: string): boolean {
   try {

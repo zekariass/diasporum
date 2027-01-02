@@ -137,6 +137,9 @@ class ProfileManagementIntegrationTest {
         assertEquals("INVALID_FORMAT",
                 availability("Ab!").get("reason"));
         assertEquals("RESERVED", availability("admin").get("reason"));
+        // The app's name, old and new: nobody may pose as the app.
+        assertEquals("RESERVED", availability("Dyaspor").get("reason"));
+        assertEquals("RESERVED", availability("diasporum").get("reason"));
         var p = profiles.updateProfile(id,
                 new com.diasporum.backend.identity.internal.api.rest.UpdateProfileRequest(
                         "Free_Name", null, null, null, null, null, null, null));

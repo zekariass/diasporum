@@ -12,7 +12,7 @@ const country = (over: Partial<CountryPaymentMethods> = {}): CountryPaymentMetho
     { providerKey: "ARIFPAY", displayName: "ArifPay", active: true, ready: true },
     { providerKey: "BANK_TRANSFER", displayName: "Manual transfer", active: true, ready: true },
   ],
-  accounts: [{ bank: "CBE", bankName: "CBE", accountName: "Diasporum", accountNumber: "1000123456789" }],
+  accounts: [{ bank: "CBE", bankName: "CBE", accountName: "Dyaspor", accountNumber: "1000123456789" }],
   ...over,
 });
 const view = (over: Partial<PaymentMethodsView> = {}): PaymentMethodsView => ({
@@ -45,11 +45,11 @@ test("countryWarnings names only what is missing", () => {
 });
 
 test("checkAccounts drops empty rows and refuses incomplete ones", () => {
-  const row = { bank: "CBE", bankName: "", accountName: " Diasporum ", accountNumber: "1000123456789" };
+  const row = { bank: "CBE", bankName: "", accountName: " Dyaspor ", accountNumber: "1000123456789" };
   const empty = { bank: null, bankName: "", accountName: "", accountNumber: "" };
   assert.deepEqual(checkAccounts(JSON.stringify([row, empty]), ["CBE"]), {
     ok: true,
-    value: [{ bank: "CBE", bankName: "", accountName: "Diasporum", accountNumber: "1000123456789" }],
+    value: [{ bank: "CBE", bankName: "", accountName: "Dyaspor", accountNumber: "1000123456789" }],
   });
   assert.deepEqual(checkAccounts("[]", ["CBE"]), { ok: true, value: [] });
   for (const bad of [

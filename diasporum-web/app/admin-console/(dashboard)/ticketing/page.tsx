@@ -147,7 +147,7 @@ async function Payouts({ base, status: raw }: { base: string; status: string | u
       <StatusChips href={href} statuses={PAYOUT_STATUSES} current={status} all="Open" />
       <Notice tone="info">
         Organisers request payouts of an event&apos;s ticket revenue after the event. Approve a request once its payout account is
-        verified, transfer the money outside Diasporum, then record the transfer reference: that debits the event&apos;s balance.
+        verified, transfer the money outside Dyaspor, then record the transfer reference: that debits the event&apos;s balance.
         Account numbers are masked; reveal them only when you make the transfer.
       </Notice>
       {!result.ok ? (
@@ -305,7 +305,7 @@ async function Refunds() {
       <Panel title="Refunds paid by hand">
         <p className="mb-4 text-sm text-muted">
           Refunds the payment provider can&apos;t pay: providers without a refund API, or refunds the provider sent back. Pay the
-          buyer outside Diasporum (ask them for their details by email), then record the transfer reference.
+          buyer outside Dyaspor (ask them for their details by email), then record the transfer reference.
         </p>
         {!result.ok ? (
           <ApiProblem error={result.error} />

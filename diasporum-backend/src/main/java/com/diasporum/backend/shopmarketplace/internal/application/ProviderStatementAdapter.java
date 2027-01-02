@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * Reads a payment provider's own statement of money movements (Stripe: balance transactions) so
- * reconciliation can compare it with Diasporum's records. One adapter per provider that has a
+ * reconciliation can compare it with Dyaspor's records. One adapter per provider that has a
  * statement API; a provider without one (ArifPay, the manual payout rail) simply has no adapter and
  * is reported as "statement not supported" instead of failing the run.
  */
@@ -43,7 +43,7 @@ public interface ProviderStatementAdapter {
      * @param providerTransactionId the statement line's id (Stripe {@code txn_...})
      * @param type one of the constants above
      * @param rawType the provider's own type, for display
-     * @param sourceId the object that moved the money (charge, refund, transfer id): what Diasporum's
+     * @param sourceId the object that moved the money (charge, refund, transfer id): what Dyaspor's
      *     records store as their provider reference
      * @param amountMinor signed amount in ISO 4217 minor units of {@code currency}, as charged,
      *     refunded or transferred (before fees and before any conversion into the balance currency)

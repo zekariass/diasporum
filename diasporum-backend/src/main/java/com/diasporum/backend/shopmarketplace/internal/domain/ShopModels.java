@@ -559,7 +559,7 @@ public final class ShopModels {
      *
      * <p>{@code kind}: ORDER_PAYOUT (one seller order's earnings, a transfer or a payout), BALANCE_PAYOUT
      * (a balance sweep of the seller's available balance, seller-wide) or MANUAL_PAYOUT (paid by
-     * finance staff outside Diasporum, for an order or a balance). {@code status}: BLOCKED, PENDING,
+     * finance staff outside Dyaspor, for an order or a balance). {@code status}: BLOCKED, PENDING,
      * PROCESSING, AWAITING_MANUAL_PAYMENT, PAID, PARTIALLY_REVERSED, REVERSED, FAILED or CANCELLED.
      * {@code reason} is a machine code for BLOCKED and FAILED only (the client words it).
      * {@code breakdown} is set for payouts of one seller order.

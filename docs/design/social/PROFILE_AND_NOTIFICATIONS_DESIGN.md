@@ -44,7 +44,7 @@
 | **Tabs: Posts · Replies · Media · Listings** (self adds **Saved**) | Nine chips become four or five tabs. "Listings" merges Events, Jobs, Services, Vehicles, Properties and Spare Bag into one list, with a segmented filter inside the tab. | Restyle; Replies **[Needs backend]**; Saved **[Needs backend]** |
 | **Polls** become a filter inside Posts ("All · Polls · Help") | Avoids a tab per post type | Restyle (data exists via `/feed/mine?postType`) |
 | **Message** button on others' profiles | Exists today (`useRelationships().message`) | Exists |
-| **Community line** | Diasporum-specific identity: "where I am from, where I live" | Client-only (community name from the session for self; for others it needs the community name. `ProfileSummary` has `originCountryId` and `currentCountryId`, so the name can be resolved through the taxonomy communities search). |
+| **Community line** | Dyaspor-specific identity: "where I am from, where I live" | Client-only (community name from the session for self; for others it needs the community name. `ProfileSummary` has `originCountryId` and `currentCountryId`, so the name can be resolved through the taxonomy communities search). |
 
 Tabs that are **[Needs backend]** are hidden until their endpoint exists; they are not shown disabled.
 

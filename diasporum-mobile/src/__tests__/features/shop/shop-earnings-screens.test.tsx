@@ -1,6 +1,6 @@
 /**
  * The seller's Earnings tab lists every payout (order, balance and bank / mobile money payouts) in
- * plain words, and order breakdowns show the tax Diasporum collected and pays.
+ * plain words, and order breakdowns show the tax Dyaspor collected and pays.
  */
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
@@ -116,12 +116,12 @@ describe("Seller earnings: payouts", () => {
     expect(screen.queryByText(/AWAITING_MANUAL_PAYMENT|MANUAL_PAYOUT|SELLER_NOT_ACTIVE|BALANCE_PAYOUT/)).toBeNull();
   });
 
-  it("breaks an order payout down, including the tax Diasporum collected and pays", async () => {
+  it("breaks an order payout down, including the tax Dyaspor collected and pays", async () => {
     mockParams = { shopId: "shop-1", tab: "earnings" };
     await mount(<SellerManageScreen />);
-    expect(screen.queryByText("Tax collected and paid by Diasporum")).toBeNull();
+    expect(screen.queryByText("Tax collected and paid by Dyaspor")).toBeNull();
     await fireEvent.press(await screen.findByLabelText("Show breakdown"));
-    expect(screen.getByText("Tax collected and paid by Diasporum")).toBeTruthy();
+    expect(screen.getByText("Tax collected and paid by Dyaspor")).toBeTruthy();
     expect(screen.getByText("Order total")).toBeTruthy();
     expect(screen.getByText("Commission")).toBeTruthy();
     expect(screen.getByText("This payout")).toBeTruthy();
@@ -147,11 +147,11 @@ describe("Seller order breakdown", () => {
     refundStatus: "NONE", platformTaxMinor,
   });
 
-  it("shows the tax Diasporum collected and pays when it is the liable party", async () => {
+  it("shows the tax Dyaspor collected and pays when it is the liable party", async () => {
     mockParams = { shopId: "shop-1", orderId: "so1" };
     mockClient.get.mockResolvedValue(order(450));
     await mount(<SellerOrderDetailScreen />);
-    expect(await screen.findByText("Tax collected and paid by Diasporum")).toBeTruthy();
+    expect(await screen.findByText("Tax collected and paid by Dyaspor")).toBeTruthy();
     expect(screen.getAllByText(/^−\D*4\.50$/)).toHaveLength(2);
   });
 
@@ -160,6 +160,6 @@ describe("Seller order breakdown", () => {
     mockClient.get.mockResolvedValue(order(0));
     await mount(<SellerOrderDetailScreen />);
     expect(await screen.findByText("Your net")).toBeTruthy();
-    expect(screen.queryByText("Tax collected and paid by Diasporum")).toBeNull();
+    expect(screen.queryByText("Tax collected and paid by Dyaspor")).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 /**
  * Shop media upload helper — shared initiate → PUT → complete lifecycle through
- * the Diasporum media module. `purpose` must match what the attaching endpoint
+ * the Dyaspor media module. `purpose` must match what the attaching endpoint
  * validates: "PRODUCT" (product photos, review media), "SHOP" (logo/cover/
  * gallery), "OTHER" (return-request attachments).
  */

@@ -117,7 +117,7 @@ describe('decodeJwtPayload', () => {
 // ---------- extractUserInfo ----------
 
 describe('extractUserInfo', () => {
-  it('extracts userId/sessionId from a Diasporum access token', () => {
+  it('extracts userId/sessionId from a Dyaspor access token', () => {
     const payload = { sub: 'abc-123', sid: 'sess-456', email: 'alice@example.com' };
     const encoded = toBase64url(JSON.stringify(payload));
     const fakeToken = `h.${encoded}.s`;

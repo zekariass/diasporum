@@ -56,7 +56,7 @@ export function payoutNote({ payout }: Pick<TicketSummary, "payout">, currencyCo
     case "PAYOUT_BLOCKED_EVENT_CANCELLED":
       return "The event is cancelled, so nothing is paid out while buyers get their money back.";
     case "PAYOUT_BLOCKED_OPEN_DISPUTE":
-      return "A buyer disputes a payment. Payouts go on once Diasporum has settled it.";
+      return "A buyer disputes a payment. Payouts go on once Dyaspor has settled it.";
     case "PAYOUT_NOT_YET_ELIGIBLE":
       return `You can ask for this from ${shortDate(payout.eligibleAt, timezone, now)}, after the event.`;
     case "PAYOUT_BELOW_MINIMUM":
@@ -101,7 +101,7 @@ function texts<K extends string>(form: unknown, keys: readonly K[], flag: string
   return { ...(Object.fromEntries(keys.map((key) => [key, f[key]])) as Record<K, string>), flag: f[flag] as boolean };
 }
 
-/** `feeModel` is the event's own choice so far: null while it follows Diasporum's default. */
+/** `feeModel` is the event's own choice so far: null while it follows Dyaspor's default. */
 export function settingsInput(form: unknown, stored: { feeModel: string | null; effectiveFeeModel: string }): Result {
   const d = texts(form, ["currency", "feeModel", "refundPolicy", "cutoffHours"], "selling");
   if (!d) return fail("Something is off with this page. Reload it and try again.");

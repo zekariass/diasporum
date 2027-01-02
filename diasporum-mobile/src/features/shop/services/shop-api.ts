@@ -77,8 +77,8 @@ function query(params: [string, QueryValue][]): string {
 }
 
 /**
- * Diasporum Shop Marketplace REST surface. The mobile app only ever talks to
- * Diasporum endpoints — Stripe/Shippo are backend-internal and never appear here.
+ * Dyaspor Shop Marketplace REST surface. The mobile app only ever talks to
+ * Dyaspor endpoints — Stripe/Shippo are backend-internal and never appear here.
  */
 export function createShopApi(client: ApiClient) {
   return {

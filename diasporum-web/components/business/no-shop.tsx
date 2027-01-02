@@ -7,7 +7,7 @@ export function NoShop({ title, account }: { title: string; account: string }) {
       <PageHeader title={title} />
       <PageBody>
         <Card flush>
-          <Empty title={`${account} has no shop yet`}>Open one under Sell in the Diasporum app, then run it from here.</Empty>
+          <Empty title={`${account} has no shop yet`}>Open one under Sell in the Dyaspor app, then run it from here.</Empty>
         </Card>
       </PageBody>
     </>

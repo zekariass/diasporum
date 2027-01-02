@@ -21,7 +21,7 @@ public interface PaymentsApi {
     String PAYEE_MARKETPLACE_SELLER = "MARKETPLACE_SELLER";
 
     /**
-     * The manual payout rail: finance staff pay the payee outside Diasporum (bank transfer or
+     * The manual payout rail: finance staff pay the payee outside Dyaspor (bank transfer or
      * mobile-money send from the platform treasury) and mark each payout paid or failed.
      */
     String MANUAL_PAYOUT_PROVIDER = "MANUAL_PAYOUT";
@@ -109,7 +109,7 @@ public interface PaymentsApi {
                     && "SAME_PROVIDER_BALANCE".equals(fundingMechanism);
         }
 
-        /** Paid by finance staff outside Diasporum to the payee's registered bank / mobile-money details. */
+        /** Paid by finance staff outside Dyaspor to the payee's registered bank / mobile-money details. */
         public boolean isManualPayout() {
             return resolved && MANUAL_PAYOUT_PROVIDER.equals(providerKey);
         }
@@ -156,7 +156,7 @@ public interface PaymentsApi {
     /**
      * Bank / mobile-money destinations go through the provider's beneficiary API. Throws
      * {@code PAYOUT_METHOD_NOT_AVAILABLE} if no active route exists for the payee country and
-     * {@code PAYOUT_METHOD_NOT_IMPLEMENTED} if Diasporum has no adapter for the provider.
+     * {@code PAYOUT_METHOD_NOT_IMPLEMENTED} if Dyaspor has no adapter for the provider.
      */
     UUID registerExternalAccount(PayeeRef payee, String destinationType, String providerKey, String currencyCode,
             UUID actorUserId);

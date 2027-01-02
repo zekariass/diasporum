@@ -17,7 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * The manual payout rail ({@code MANUAL_PAYOUT}): sellers register bank / mobile-money details,
- * finance staff pay each payout outside Diasporum and mark it paid or failed.
+ * finance staff pay each payout outside Dyaspor and mark it paid or failed.
  *
  * <p>"Verified" for a manual account means a platform admin checked the details out of band (for
  * example a bank letter or a small test deposit acknowledged by the seller) and set the account

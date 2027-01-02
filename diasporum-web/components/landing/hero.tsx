@@ -120,7 +120,7 @@ export function Hero({ storeLinks }: { storeLinks: AppStoreLinks }) {
           </h1>
 
           <p className="mt-7 max-w-xl text-lg leading-relaxed text-ink-soft">
-            Tell us where you&apos;re from and where you live now — Diasporum places you in your community
+            Tell us where you&apos;re from and where you live now — Dyaspor places you in your community
             automatically. Then everything you need is in one place: the conversations, the marketplace, the
             events and the people who understand both of your homes.
           </p>

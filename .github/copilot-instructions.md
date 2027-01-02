@@ -1,4 +1,4 @@
-Diasporum is a community-based social platform monorepo.
+Dyaspor is a community-based social platform monorepo.
 
 See `AGENTS.md` at the repository root for project-wide instructions.
 See `diasporum-backend/AGENTS.md`, `diasporum-mobile/AGENTS.md`, and

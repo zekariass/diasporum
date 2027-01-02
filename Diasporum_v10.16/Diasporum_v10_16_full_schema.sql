@@ -1,4 +1,4 @@
--- Diasporum v10.16 full schema (DDL only) — GENERATED, see the strict clean install header.
+-- Dyaspor v10.16 full schema (DDL only) — GENERATED, see the strict clean install header.
 --
 -- PostgreSQL database dump
 --
@@ -1659,7 +1659,7 @@ BEGIN
         marital_status=NULL, has_children=NULL, wants_children=NULL, smoking=NULL,
         drinking=NULL, activity_level=NULL, height_cm=NULL, marriage_timeline=NULL,
         long_distance_relationship=NULL, religion_importance=NULL,
-        willing_to_relocate=NULL, anonymous_alias='Diasporum member', bio=NULL,
+        willing_to_relocate=NULL, anonymous_alias='Dyaspor member', bio=NULL,
         avatar_key=matchmaking_default_avatar(p_user_id, gender_key),
         photos_public=false, show_real_name=false, show_city=false,
         matchmaking_visibility='OWN_COMMUNITY', activated_at=NULL, last_active_at=NULL,
@@ -9255,7 +9255,7 @@ CREATE TABLE public.matchmaking_profiles (
     long_distance_relationship boolean,
     religion_importance text,
     willing_to_relocate boolean,
-    anonymous_alias text DEFAULT 'Diasporum member'::text NOT NULL,
+    anonymous_alias text DEFAULT 'Dyaspor member'::text NOT NULL,
     verification_status public.matchmaking_verification_status DEFAULT 'NOT_VERIFIED'::public.matchmaking_verification_status NOT NULL,
     status public.matchmaking_profile_status DEFAULT 'DRAFT'::public.matchmaking_profile_status NOT NULL,
     activated_at timestamp with time zone,
@@ -9951,7 +9951,7 @@ CREATE TABLE public.payment_provider_accounts (
 -- Name: TABLE payment_provider_accounts; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.payment_provider_accounts IS 'Diasporum''s own merchant/platform accounts with providers. merchant_country = the legal entity''s country. secret_reference names the config key / secret-manager entry; the secret itself is never stored here.';
+COMMENT ON TABLE public.payment_provider_accounts IS 'Dyaspor''s own merchant/platform accounts with providers. merchant_country = the legal entity''s country. secret_reference names the config key / secret-manager entry; the secret itself is never stored here.';
 
 
 --
@@ -10068,7 +10068,7 @@ CREATE TABLE public.payment_providers (
 -- Name: COLUMN payment_providers.adapter_status; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.payment_providers.adapter_status IS 'Whether Diasporum code implements this provider. Routes to NOT_IMPLEMENTED providers are never offered.';
+COMMENT ON COLUMN public.payment_providers.adapter_status IS 'Whether Dyaspor code implements this provider. Routes to NOT_IMPLEMENTED providers are never offered.';
 
 
 --

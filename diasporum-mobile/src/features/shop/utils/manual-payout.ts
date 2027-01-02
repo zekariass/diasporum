@@ -123,7 +123,7 @@ export function buildManualPayoutInput(
   };
 }
 
-/** A manual account's state in words: it is used for payouts only once a person at Diasporum has checked it. */
+/** A manual account's state in words: it is used for payouts only once a person at Dyaspor has checked it. */
 export function payoutVerificationLabel(status: string): string {
   switch (status) {
     case "VERIFIED": return "Verified";

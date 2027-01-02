@@ -94,7 +94,7 @@ public class ArifPayTicketPaymentGateway implements TicketPaymentGateway {
                 ? Instant.parse(metadata.get("expires_at"))
                 : Instant.now().plus(30, ChronoUnit.MINUTES);
         String back = returnUrl + (returnUrl.contains("?") ? "&" : "?") + "orderId=" + orderId;
-        String name = "Diasporum tickets" + (metadata.containsKey("order_number")
+        String name = "Dyaspor tickets" + (metadata.containsKey("order_number")
                 ? " " + metadata.get("order_number") : "");
         // Unique per call (ArifPay requires it); the order id prefix ties a callback to its order.
         Session session = client.createSession(new SessionRequest(

@@ -196,7 +196,7 @@ describe("Cart", () => {
 describe("Sell section", () => {
   it("walks a new seller through setup and starts selling", async () => {
     await mount(<SellScreen />);
-    expect(await screen.findByText("Sell on Diasporum")).toBeTruthy();
+    expect(await screen.findByText("Sell on Dyaspor")).toBeTruthy();
     expect(screen.getByText("Seller setup")).toBeTruthy();
     expect(screen.getByText("Seller details")).toBeTruthy();
     expect(screen.getByLabelText("Start selling")).toBeEnabled();

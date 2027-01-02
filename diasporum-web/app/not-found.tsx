@@ -16,7 +16,7 @@ export default function NotFound() {
           <h1 className="mt-3 text-3xl font-extrabold tracking-tight text-ink">We couldn&apos;t find that page</h1>
           <p className="mt-3 text-ink-soft">The link may be broken, or the page may have moved.</p>
           <Link href="/" className="mt-8 inline-block rounded-full bg-brand-600 px-6 py-3 text-sm font-semibold text-white hover:bg-brand-700">
-            Back to Diasporum
+            Back to Dyaspor
           </Link>
         </div>
       </main>

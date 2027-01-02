@@ -47,7 +47,7 @@ public class AdFundingService {
     /** Campaigns that may receive funds: approved and not finished. */
     static final Set<String> FUNDABLE = Set.of("PENDING_PAYMENT", "ACTIVE", "PAUSED", "BUDGET_EXHAUSTED");
     /** Shown on the provider's checkout page and the manual transfer instructions. */
-    static final String DESCRIPTION = "Diasporum ad budget";
+    static final String DESCRIPTION = "Dyaspor ad budget";
 
     private final AdsRepository repository;
     private final AdAccess access;

@@ -25,7 +25,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import java.util.List;
 
 /**
- * First-party REST API security: stateless Diasporum JWT resource server.
+ * First-party REST API security: stateless Dyaspor JWT resource server.
  * RS256 tokens issued and validated by JwtService — no external OIDC provider.
  */
 @Configuration

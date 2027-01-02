@@ -110,7 +110,7 @@ public class StripeBillingPaymentProvider implements PaymentProvider {
         String back = page + (page.contains("?") ? "&" : "?") + "paymentId=" + command.paymentId();
         String name = command.description() != null ? command.description()
                 : command.price() == null || command.price().planDisplayName() == null
-                ? "Diasporum subscription" : "Diasporum " + command.price().planDisplayName();
+                ? "Dyaspor subscription" : "Dyaspor " + command.price().planDisplayName();
 
         List<String[]> form = new ArrayList<>();
         add(form, "mode", "payment");

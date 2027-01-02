@@ -45,7 +45,7 @@ export function CorridorForm({ markets, countries }: { markets: Option[]; countr
         </label>
       </div>
       <p className="text-xs text-muted">
-        The money is collected and paid out in this one currency, with no conversion: Diasporum books no FX. The corridor is
+        The money is collected and paid out in this one currency, with no conversion: Dyaspor books no FX. The corridor is
         created inactive and unapproved. Corridors can&apos;t be edited; to change one, create a new corridor.
       </p>
       <FormMessage state={state} />

@@ -265,7 +265,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
               >
                 <ThemedText style={styles.logoLetter}>D</ThemedText>
               </View>
-              <ThemedText style={styles.wordmark}>diasporum</ThemedText>
+              <ThemedText style={styles.wordmark}>dyaspor</ThemedText>
             </View>
             <Pressable
               onPress={onClose}

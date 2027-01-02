@@ -12,7 +12,7 @@ export async function EventEditor({ account, stored }: { account: Account; store
   if (!stored && mine.length === 0) {
     return (
       <Card flush>
-        <Empty title="Join a community first">Every event is organised in a community. Finish your profile in the Diasporum app, then come back here.</Empty>
+        <Empty title="Join a community first">Every event is organised in a community. Finish your profile in the Dyaspor app, then come back here.</Empty>
       </Card>
     );
   }

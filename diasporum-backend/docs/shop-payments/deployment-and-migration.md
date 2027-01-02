@@ -51,7 +51,7 @@ id and `{acct}` is the returned provider account id.
    GOOGLE_PAY), onboarding, transfer and refund rows should be VERIFIED_SUPPORTED and enabled.
 2. **Register the platform account:**
    `POST /provider-accounts` with
-   `{"providerKey":"STRIPE","accountLabel":"Diasporum GB","merchantCountryId":"{GB}","environment":"LIVE","secretReference":"diasporum.shop.stripe.secret-key"}`.
+   `{"providerKey":"STRIPE","accountLabel":"Dyaspor GB","merchantCountryId":"{GB}","environment":"LIVE","secretReference":"diasporum.shop.stripe.secret-key"}`.
    The secret itself stays in configuration (`DIASPORUM_SHOP_STRIPE_SECRET_KEY` and
    `DIASPORUM_SHOP_STRIPE_WEBHOOK_SECRET`, bound explicitly in `application.yaml`). `secretReference`
    only names it.

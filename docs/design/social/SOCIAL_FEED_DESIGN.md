@@ -1,14 +1,14 @@
 # Social Feed Design
 
 > Status tags: see [README › Status legend](README.md#status-legend-used-in-every-document).
-> The feed is the most important surface in Diasporum. It should be the fastest, calmest and most polished screen in the app.
+> The feed is the most important surface in Dyaspor. It should be the fastest, calmest and most polished screen in the app.
 
 ## 1. Today vs target
 
 ### Today (`home-feed-screen.tsx`)
 ```
 ┌───────────────────────────────────────┐
-│ (≡)        [D] diasporum     (🔔)(⇄)  │  FeedHeader – grey circles, wordmark centre
+│ (≡)        [D] dyaspor       (🔔)(⇄)  │  FeedHeader – grey circles, wordmark centre
 ├───────────────────────────────────────┤
 │ [🏠]  [🎞]  [✋]  [📊]                 │  FeatureNav – Feed/Clips/Help/Polls (icon bubbles)
 │ Feed  Clips Help  Polls               │

@@ -2,7 +2,7 @@
  * Native provider sign-in — Google + Apple.
  *
  * These functions obtain a provider-issued ID token via the NATIVE SDKs
- * (no WebViews). The token is then sent to the Diasporum backend, which is
+ * (no WebViews). The token is then sent to the Dyaspor backend, which is
  * the sole authority on verification — a successful client-side sign-in is
  * never treated as authentication by itself.
  */

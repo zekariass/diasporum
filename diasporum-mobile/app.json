@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "diasporum-mobile",
+    "name": "Dyaspor",
     "slug": "diasporum-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -42,13 +42,13 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow Diasporum to use your approximate location for nearby vehicle discovery and listing search."
+          "locationWhenInUsePermission": "Allow Dyaspor to use your approximate location for nearby vehicle discovery and listing search."
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow Diasporum to record voice messages for your posts.",
+          "microphonePermission": "Allow Dyaspor to record voice messages for your posts.",
           "enableBackgroundPlayback": false,
           "enableBackgroundRecording": false
         }
@@ -57,7 +57,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Diasporum to use the camera to scan tickets when checking people in to your events.",
+          "cameraPermission": "Allow Dyaspor to use the camera to scan tickets when checking people in to your events.",
           "microphonePermission": false,
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true

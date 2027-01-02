@@ -16,7 +16,7 @@ import java.io.IOException;
 import java.util.UUID;
 
 /**
- * Validates Diasporum JWT access tokens and checks the associated session is active.
+ * Validates Dyaspor JWT access tokens and checks the associated session is active.
  * Sets DiasporumUserPrincipal on SecurityContext for all authenticated requests.
  */
 @Component
@@ -32,7 +32,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     /**
      * RevenueCat's webhook carries its own shared secret in the Authorization header, which is
-     * not a Diasporum token; the billing controller checks it. Reading it as a JWT would reject
+     * not a Dyaspor token; the billing controller checks it. Reading it as a JWT would reject
      * every RevenueCat event with a 401.
      */
     static final String REVENUECAT_WEBHOOK = "/api/v1/billing/webhooks/revenuecat";

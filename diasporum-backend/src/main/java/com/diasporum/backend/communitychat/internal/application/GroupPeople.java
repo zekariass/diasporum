@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 @Component
 class GroupPeople {
 
-    static final String UNKNOWN = "Diasporum member";
+    static final String UNKNOWN = "Dyaspor member";
 
     private final IdentityApi identity;
     private final MediaApi media;

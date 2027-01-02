@@ -59,7 +59,7 @@ export function payoutStatusLine(p: PayoutEligibility, currency: string | null):
     return "This event was cancelled, so payouts are paused while buyers are refunded. Paid tickets are refunded automatically.";
   }
   if (p.blockedReason === "PAYOUT_BLOCKED_OPEN_DISPUTE") {
-    return "A buyer has an open dispute on this event. Payouts resume once Diasporum has resolved it.";
+    return "A buyer has an open dispute on this event. Payouts resume once Dyaspor has resolved it.";
   }
   if (p.blockedReason === "PAYOUT_NOT_YET_ELIGIBLE") {
     return `Payouts open on ${shortDate(p.eligibleAt)} (${p.payoutDelayDays} days after the event).`;
@@ -98,7 +98,7 @@ const REFUND_TYPES: Record<string, string> = {
   BUYER_REQUESTED: "Requested by buyer",
   ORGANISER_INITIATED: "Refunded by you",
   EVENT_CANCELLED: "Event cancelled",
-  ADMIN_OVERRIDE: "Refunded by Diasporum",
+  ADMIN_OVERRIDE: "Refunded by Dyaspor",
 };
 
 export function refundTypeLabel(type: string): string {
@@ -142,9 +142,9 @@ export function payoutStatusTone(status: string): StatusTone {
 export function payoutStatusDetail(p: OrganiserPayout): string {
   switch (p.status) {
     case "PENDING":
-      return "Waiting for Diasporum to review. We'll send it to your account once it's approved.";
+      return "Waiting for Dyaspor to review. We'll send it to your account once it's approved.";
     case "ON_HOLD":
-      return "Diasporum is checking this payout before sending it. We'll contact you if we need anything.";
+      return "Dyaspor is checking this payout before sending it. We'll contact you if we need anything.";
     case "PROCESSING":
       return "Approved. The transfer is being sent to your account.";
     case "COMPLETED":

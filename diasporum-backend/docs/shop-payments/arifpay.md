@@ -82,7 +82,7 @@ credit under `manual-refund-<id>` once a manual refund is sent.
 ## Chargebacks
 
 Not applicable: ArifPay has no card-network dispute flow or dispute API for these payments, and no
-dispute webhooks reach Diasporum. A buyer complaint goes through a buyer case and, if upheld, a
+dispute webhooks reach Dyaspor. A buyer complaint goes through a buyer case and, if upheld, a
 manual refund.
 
 ## Tax

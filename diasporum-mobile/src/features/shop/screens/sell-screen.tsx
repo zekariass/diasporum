@@ -110,7 +110,7 @@ export default function SellScreen() {
               <View style={[styles.heroIcon, { backgroundColor: theme.brandSubtle }]}>
                 <Ionicons name="storefront-outline" size={28} color={theme.brand} />
               </View>
-              <ThemedText style={TextStyles.title} accessibilityRole="header">Sell on Diasporum</ThemedText>
+              <ThemedText style={TextStyles.title} accessibilityRole="header">Sell on Dyaspor</ThemedText>
               <ThemedText style={TextStyles.body} themeColor="textSecondary">
                 List items from your diaspora community — clothing, food, crafts and more.
                 Set up your shop in a few steps, upload products, and start selling.

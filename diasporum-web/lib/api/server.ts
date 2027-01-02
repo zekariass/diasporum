@@ -14,7 +14,7 @@ export interface ApiRequest {
 }
 
 /**
- * Typed server-side fetch against the Diasporum API.
+ * Typed server-side fetch against the Dyaspor API.
  *
  * - Resolves `path` against API_BASE_URL (e.g. `/admin/ads/review-queue`).
  * - Attaches `Authorization: Bearer <access token>` from the httpOnly session cookie.
@@ -55,7 +55,7 @@ export async function apiFetch<T>(path: string, request: ApiRequest = {}): Promi
     throw new ApiError({
       status: 503,
       code: "API_UNREACHABLE",
-      message: "The Diasporum API could not be reached. Try again shortly.",
+      message: "The Dyaspor API could not be reached. Try again shortly.",
     });
   }
 
@@ -94,6 +94,6 @@ function defaultMessage(status: number): string {
   if (status === 401) return "Your session has expired. Sign in again.";
   if (status === 403) return "You don't have access to this.";
   if (status === 404) return "Not found.";
-  if (status >= 500) return "The Diasporum API had a problem. Try again shortly.";
+  if (status >= 500) return "The Dyaspor API had a problem. Try again shortly.";
   return "The request could not be processed.";
 }

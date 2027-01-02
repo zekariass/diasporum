@@ -240,7 +240,7 @@ export const am: PartialCatalogue = {
     advertising: "ማስታወቂያ",
     groupAccountActions: "የመለያ እርምጃዎች",
     logOut: "ውጣ",
-    logOutConfirm: "በዚህ መሣሪያ ከDiasporum ይውጡ?",
+    logOutConfirm: "በዚህ መሣሪያ ከDyaspor ይውጡ?",
     deleteAccount: "መለያ ሰርዝ",
     deleteAccountSubtitle: "መገለጫዎንና መረጃዎን እስከመጨረሻው ያስወግዱ",
     deleteAccountTitle: "መለያዎን ይሰርዙ?",

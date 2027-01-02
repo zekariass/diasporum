@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * JwtService RS256 sign/verify — replaces the old OAuth2 JwtDecoder validation tests.
- * Diasporum issues its own tokens; no external OIDC provider involved.
+ * Dyaspor issues its own tokens; no external OIDC provider involved.
  */
 class JwtClaimValidationTest {
 

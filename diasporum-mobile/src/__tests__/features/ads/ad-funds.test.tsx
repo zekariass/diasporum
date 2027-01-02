@@ -399,7 +399,7 @@ describe("DepositTransferScreen", () => {
       amount: 500,
       currencyCode: "ETB",
       paymentReference: "DSP-ABC",
-      accounts: [{ bank: "TELEBIRR", bankName: "telebirr", accountName: "Diasporum", accountNumber: "0911000000" }],
+      accounts: [{ bank: "TELEBIRR", bankName: "telebirr", accountName: "Dyaspor", accountNumber: "0911000000" }],
       proof: null,
     });
     await mount(<DepositTransferScreen />);
@@ -420,7 +420,7 @@ describe("DepositTransferScreen", () => {
       amount: 500,
       currencyCode: "ETB",
       paymentReference: "DSP-ABC",
-      accounts: [{ bank: "TELEBIRR", bankName: "telebirr", accountName: "Diasporum", accountNumber: "0911000000" }],
+      accounts: [{ bank: "TELEBIRR", bankName: "telebirr", accountName: "Dyaspor", accountNumber: "0911000000" }],
       proof: null,
     });
     mockApiClient.post.mockResolvedValue({ id: "pf1", status: "VERIFIED", check: "VERIFIED" });

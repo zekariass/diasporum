@@ -3,14 +3,14 @@ import { StoreButtons } from "@/components/landing/store-buttons";
 import { eventAppLink } from "@/lib/events/seo";
 
 /**
- * Where RSVPs and tickets happen: the Diasporum app. "Open in the app" deep-links into the event
+ * Where RSVPs and tickets happen: the Dyaspor app. "Open in the app" deep-links into the event
  * (custom scheme) and is shown on phones and tablets; the store links are the fallback for
  * everyone who does not have the app yet. Nothing here pretends the web page can reserve a spot.
  */
 export function EventAppCta({ eventId, storeLinks, ticketed }: { eventId: string; storeLinks: AppStoreLinks; ticketed: boolean }) {
   return (
     <div className="rounded-2xl border border-brand-200 bg-brand-50 p-5">
-      <h2 className="text-base font-bold text-ink">{ticketed ? "Get tickets in the Diasporum app" : "RSVP in the Diasporum app"}</h2>
+      <h2 className="text-base font-bold text-ink">{ticketed ? "Get tickets in the Dyaspor app" : "RSVP in the Dyaspor app"}</h2>
       <p className="mt-1.5 text-sm leading-relaxed text-ink-soft">
         {ticketed
           ? "Tickets, payment and your entry code live in the app, so you can show them at the door."

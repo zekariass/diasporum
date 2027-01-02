@@ -1,7 +1,7 @@
-# Diasporum Web
+# Dyaspor Web
 
 Next.js 16 / React 19 / Tailwind CSS 4 / TypeScript 5 — web frontend for the
-Diasporum platform: public landing page, public events pages (backend public events API), a
+Dyaspor platform: public landing page, public events pages (backend public events API), a
 business dashboard for sellers, and a hidden platform-admin console wired to the backend.
 
 ## Current state
