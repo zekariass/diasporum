@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { saveArea, saveDetails, saveDispatch, saveMethod, saveRule, type ShopTarget } from "@/app/business/[account]/products/settings/actions";
+import { saveArea, saveCommunities, saveDetails, saveDispatch, saveMethod, saveRule, type ShopTarget } from "@/app/business/[account]/products/settings/actions";
 import type { ActionState } from "./action-form";
 import { plural } from "@/lib/business/format";
 import {
-  MAX_SHOP_PHOTOS, METHOD_KINDS, methodAsks, needsReview, type AreaDraft, type DispatchDraft, type MethodDraft, type ShopDraft,
+  MAX_SHOP_COMMUNITIES, MAX_SHOP_PHOTOS, METHOD_KINDS, methodAsks, needsReview, toggleCommunity,
+  type AreaDraft, type CommunitiesDraft, type CommunityChoice, type DispatchDraft, type MethodDraft, type ShopDraft,
 } from "@/lib/business/shop-settings";
 import type { Place } from "@/lib/business/types";
 import { PhotoField } from "./photo-field";
@@ -286,6 +287,57 @@ export function RuleForm({ target, slug, label, start, back }: { target: ShopTar
       <Card title="What buyers read">
         <textarea value={text} onChange={(e) => setText(e.target.value)} aria-label={label} required rows={14} maxLength={20_000} className={`${INPUT} py-2.5`} />
         <Hint>Orders already placed keep the rules they were placed under.</Hint>
+      </Card>
+    </SettingForm>
+  );
+}
+
+/** The communities whose members find the shop, and the one it calls home. */
+export function ShopCommunitiesForm({ target, start, choices, back }: {
+  target: ShopTarget;
+  start: CommunitiesDraft;
+  choices: CommunityChoice[];
+  back: string;
+}) {
+  const [draft, setDraft] = useState(start);
+  const full = draft.chosen.length >= MAX_SHOP_COMMUNITIES;
+  const homes = choices.filter((c) => c.canBeHome && draft.chosen.includes(c.id));
+  return (
+    <SettingForm save={() => saveCommunities(target, draft)} back={back}>
+      <Card title="Show your shop in" aside={<span className="text-[13px] text-muted">{draft.chosen.length} of {MAX_SHOP_COMMUNITIES}</span>}>
+        <p className="mb-2 text-sm leading-[22px] text-ink-soft">
+          Buyers can choose to see only the shops of one community. Yours comes up in the ones you tick. Everyone else can still find it and order from it.
+        </p>
+        <div className="grid gap-x-6 sm:grid-cols-2">
+          {choices.map((c) => {
+            const on = draft.chosen.includes(c.id);
+            return (
+              <Tick
+                key={c.id}
+                label={c.name}
+                detail={c.blocked === "PREMIUM" ? "Needs Premium" : c.member ? undefined : "You aren't a member. Your shop stays in it until you take it away."}
+                checked={on}
+                disabled={!on && (full || c.blocked !== null)}
+                onChange={(next) => setDraft((d) => toggleCommunity(d, c.id, next))}
+              />
+            );
+          })}
+        </div>
+        {choices.some((c) => c.blocked === "PREMIUM") && (
+          <Hint>Your own home community is free. With Premium you can add the other communities you belong to. You can get it in the Dyaspor app, under Settings, Premium.</Hint>
+        )}
+        {full && <Hint>That is the most a shop can have. Take one away to add another.</Hint>}
+      </Card>
+      <Card title="Home community of your shop">
+        <Field label="Shown first on your shop page">
+          <select value={draft.home} onChange={(e) => setDraft((d) => ({ ...d, home: e.target.value }))} className={SELECT}>
+            <option value="">None</option>
+            {homes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </Field>
+        {homes.length === 0 && (
+          <Hint>{choices.some((c) => c.member && !c.canBeHome) ? "Tick your own home community first. With Premium it can be any you belong to." : "Tick a community you belong to first."}</Hint>
+        )}
       </Card>
     </SettingForm>
   );

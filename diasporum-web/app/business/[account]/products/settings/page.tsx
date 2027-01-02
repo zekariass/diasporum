@@ -12,7 +12,7 @@ import { accountPath, param } from "@/lib/business/paths";
 import {
   SHOP_RULES, addressLines, countryList, daysText, methodDays, methodPrice, missingSteps, setupIsDone, shopMove, shopStatus,
 } from "@/lib/business/shop-settings";
-import type { SellerShopDetail, ShippingProfile, ShippingZone } from "@/lib/business/types";
+import type { SellerShopDetail, ShippingProfile, ShippingZone, ShopCommunity } from "@/lib/business/types";
 
 export const metadata: Metadata = { title: "Shop settings" };
 
@@ -20,8 +20,8 @@ export default function ShopSettingsPage(props: PageProps<"/business/[account]/p
   return (
     <ShopAdmin title="Shop settings" page={props}>
       {async ({ account, shop, href }) => {
-        const [detail, { zones }, market, timezone] = await signedIn(() => Promise.all([
-          api.shopDetail(shop.id), api.shippingConfig(shop.id), api.market(shop.primaryMarketCountryId), viewerTimezone(),
+        const [detail, { zones }, communities, market, timezone] = await signedIn(() => Promise.all([
+          api.shopDetail(shop.id), api.shippingConfig(shop.id), api.shopCommunities(shop.id), api.market(shop.primaryMarketCountryId), viewerTimezone(),
         ]));
         const move = shopMove(detail.shop);
         const now = new Date();
@@ -55,6 +55,7 @@ export default function ShopSettingsPage(props: PageProps<"/business/[account]/p
                   </ul>
                 )}
               </Card>
+              <Communities list={communities} href={href("communities")} />
               <Card flush title="Rules buyers can read">
                 <ul className="divide-y divide-line">
                   {SHOP_RULES.map((rule) => {
@@ -74,7 +75,7 @@ export default function ShopSettingsPage(props: PageProps<"/business/[account]/p
                   })}
                 </ul>
               </Card>
-              <p className="text-sm text-muted">The communities your shop belongs to and your payout details are in the Dyaspor app.</p>
+              <p className="text-sm text-muted">Your payout details are in the Dyaspor app.</p>
             </PageBody>
           </>
         );
@@ -162,6 +163,22 @@ function Dispatch({ profile: p, showTown, href }: { profile: ShippingProfile | n
           {parcel && <Row term="Usual parcel">{parcel}</Row>}
           <Row term="Town on product pages">{showTown ? "Shown" : "Not shown"}</Row>
         </dl>
+      )}
+    </Card>
+  );
+}
+
+function Communities({ list, href }: { list: ShopCommunity[]; href: string }) {
+  return (
+    <Card title="Communities" aside={<Link href={href} className={SECONDARY}>{list.length > 0 ? "Change" : "Choose"}<span className="sr-only"> communities</span></Link>}>
+      {list.length === 0 ? <p className="text-sm text-muted">Your shop isn&apos;t in a community yet, so it doesn&apos;t come up when buyers choose to see only one community.</p> : (
+        <ul className="flex flex-wrap gap-2">
+          {list.map((c) => (
+            <li key={c.communityId} className="max-w-full rounded-full border border-line px-3.5 py-1.5 text-sm text-ink [overflow-wrap:anywhere]">
+              {c.name}{c.home && <span className="text-muted">, home</span>}
+            </li>
+          ))}
+        </ul>
       )}
     </Card>
   );
