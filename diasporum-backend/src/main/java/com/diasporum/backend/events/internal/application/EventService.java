@@ -108,7 +108,7 @@ public class EventService {
             + " AND it.status IN ('VALID','CHECKED_IN')";
 
     /** SQL for {@link ParticipantCounts#attending()} of the event aliased e. */
-    static final String ATTENDING = "((SELECT count(*) " + VALID_TICKET + ")"
+    public static final String ATTENDING = "((SELECT count(*) " + VALID_TICKET + ")"
             + " + (SELECT count(*) FROM event_rsvps ar WHERE ar.event_id=e.id"
             + " AND ar.status='GOING' AND NOT EXISTS (SELECT 1 " + VALID_TICKET
             + " AND it.holder_user_id=ar.user_id)))";
@@ -186,8 +186,8 @@ public class EventService {
             + " AND tt.sales_start_at<=now() AND tt.sales_end_at>now()"
             + " AND tt.quantity_sold+tt.quantity_reserved<tt.quantity_total))";
 
-    /** A ticket type that can be bought right now. */
-    private static final String PURCHASABLE = "tt.sales_start_at<=now()"
+    /** SQL for a ticket type (aliased tt) inside its sales window with stock left; it must be active too. */
+    public static final String PURCHASABLE = "tt.sales_start_at<=now()"
             + " AND tt.sales_end_at>now()"
             + " AND tt.quantity_sold+tt.quantity_reserved<tt.quantity_total";
 

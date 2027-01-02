@@ -270,3 +270,171 @@ export interface AttributeDefinition {
   variantLevel: boolean;
   options: { id: string; optionKey: string; displayValue: string }[];
 }
+
+// ---------------------------------------------------------------- events
+
+/** `GET /me/events/managed` item. */
+export interface ManagedEvent {
+  id: string;
+  title: string;
+  startsAt: string;
+  endsAt: string | null;
+  timezone: string;
+  locationName: string | null;
+  status: string;
+  cancelledAt: string | null;
+  ticketed: boolean;
+  ticketTypes: number;
+  ticketsSold: number;
+  ticketsTotal: number;
+  /** Valid tickets, plus people who said they are going and hold none. */
+  attending: number;
+  onSale: boolean;
+}
+
+export interface ManagedEventPage {
+  items: ManagedEvent[];
+  total: number;
+  upcoming: number;
+  page: number;
+  size: number;
+}
+
+/** `GET /events/{id}` (the parts used here). */
+export interface EventDetail {
+  event: {
+    id: string;
+    countryId: string;
+    communityId: string | null;
+    visibilityScope: string;
+    businessAccountId: string | null;
+    categoryId: string | null;
+    title: string;
+    description: string;
+    eventMode: string;
+    startsAt: string;
+    endsAt: string | null;
+    timezone: string;
+    locationName: string | null;
+    externalUrl: string | null;
+    capacity: number | null;
+    status: string;
+    cancelledAt: string | null;
+    coverMediaId: string | null;
+    publicListing: boolean;
+  };
+  category: EventCategory | null;
+  counts: EventCounts;
+  canManage: boolean;
+  /** No ticket can be bought right now, though some are switched on. */
+  soldOut: boolean;
+  communityName: string | null;
+  /** Null without tickets that are switched on. */
+  tickets: object | null;
+  targetCommunities: { id: string; name: string }[];
+}
+
+export interface EventCounts {
+  going: number;
+  interested: number;
+  waitlisted: number;
+  attending: number;
+}
+
+export interface EventCategory {
+  id: string;
+  /** Null when it is used in every country. */
+  countryId: string | null;
+  displayName: string;
+}
+
+export interface SingleEventReport {
+  tickets: DailySeries;
+  going: DailySeries;
+}
+
+/** A community the signed-in person belongs to. */
+export interface MyCommunity {
+  communityId: string;
+  communityName: string;
+  destinationCountryId: string;
+}
+
+export interface TicketSettings {
+  ticketed: boolean;
+  currencyCode: string | null;
+  /** Null while the event follows Diasporum's default. */
+  feeModel: string | null;
+  effectiveFeeModel: string;
+  refundPolicy: string;
+  refundCutoffHours: number | null;
+  allowedCurrencies: string[];
+}
+
+export interface TicketType {
+  id: string;
+  name: string;
+  description: string | null;
+  priceAmount: number;
+  currencyCode: string;
+  quantityTotal: number;
+  quantitySold: number;
+  quantityReserved: number;
+  quantityAvailable: number;
+  maxPerOrder: number;
+  salesStartAt: string;
+  salesEndAt: string;
+  active: boolean;
+}
+
+export interface TicketSummary {
+  ordersPaid: number;
+  ledgerByEntryType: Record<string, { credit?: number; debit?: number } | undefined>;
+  payout: {
+    ledgerBalance: number;
+    pendingPayouts: number;
+    availableBalance: number;
+    minPayoutAmount: number;
+    eligibleAt: string;
+    eligible: boolean;
+    blockedReason: string | null;
+  };
+}
+
+export interface TicketSales {
+  currencyCode: string | null;
+  byType: {
+    ticketTypeId: string;
+    name: string;
+    priceAmount: number;
+    active: boolean;
+    quantityTotal: number;
+    quantitySold: number;
+    grossRevenue: number;
+  }[];
+}
+
+export interface Guest {
+  orderId: string;
+  orderNumber: string;
+  name: string | null;
+  ticketTypeName: string;
+  tickets: number;
+  checkedIn: number;
+  boughtAt: string;
+}
+
+/** The totals cover everything that matches, not just this page. */
+export interface GuestPage {
+  items: Guest[];
+  total: number;
+  tickets: number;
+  checkedIn: number;
+  page: number;
+  size: number;
+}
+
+export interface ParticipantPage {
+  items: { profile: { id: string; username: string | null; displayName: string | null }; rsvpStatus: string }[];
+  counts: EventCounts;
+}

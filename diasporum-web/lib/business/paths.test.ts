@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountPath, isBusinessLogin, isBusinessPath, isUuid, loginPath, param, safeBusinessRedirect, safeTimezone } from "./paths.ts";
+import { accountPath, isBusinessLogin, isBusinessPath, isUuid, loginPath, param, parsePage, safeBusinessRedirect, safeTimezone } from "./paths.ts";
 
 const ID = "0b6f7a0e-1c2d-4e3f-8a9b-0c1d2e3f4a5b";
 
@@ -43,4 +43,9 @@ test("an unknown timezone becomes UTC", () => {
   assert.equal(safeTimezone("Mars/Base"), "UTC");
   assert.equal(safeTimezone("../x"), "UTC");
   assert.equal(safeTimezone(undefined), "UTC");
+});
+
+test("page numbers from the address", () => {
+  assert.equal(parsePage("3"), 3);
+  for (const odd of ["", "-1", "1.5", "99999", "x"]) assert.equal(parsePage(odd), 0);
 });

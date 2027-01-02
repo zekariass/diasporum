@@ -8,7 +8,7 @@ import { ApiError, isApiError } from "@/lib/api/types";
 import { hasSession } from "@/lib/auth/session";
 import { problemText } from "./messages";
 import { BUSINESS_PREFIX, PERSONAL_ACCOUNT, TIMEZONE_COOKIE, isUuid, loginPath, safeTimezone } from "./paths";
-import type { BusinessAccount, Capability, SellerOnboarding, SellerShop } from "./types";
+import type { BusinessAccount, Capability, EventDetail, SellerOnboarding, SellerShop } from "./types";
 
 /** One entry of the account switcher: the signed-in person, or a business they work for. */
 export interface Account {
@@ -82,6 +82,16 @@ export function can(shop: SellerShop | null, capability: Capability): boolean {
   return shop !== null && shop.capabilities.includes(capability);
 }
 
+/** Same roles as the backend's EventAuthorization, which checks every call. */
+export function managesEvents({ role }: Account): boolean {
+  return role === null || ["OWNER", "ADMINISTRATOR", "EDITOR"].includes(role);
+}
+
+/** Roles that may decide about an event's money, such as refunds. */
+export function managesEventMoney({ role }: Account): boolean {
+  return role === null || ["OWNER", "ADMINISTRATOR"].includes(role);
+}
+
 export async function viewerTimezone(): Promise<string> {
   return safeTimezone((await cookies()).get(TIMEZONE_COOKIE)?.value);
 }
@@ -122,6 +132,13 @@ export async function orNotFound<T>(call: () => Promise<T>): Promise<T> {
   });
   if (missing) notFound();
   return result as T;
+}
+
+/** An event of this account; the 404 page for anyone else's. */
+export async function requireEvent(account: Account, eventId: string): Promise<EventDetail> {
+  const event = await orNotFound(() => apiFetch<EventDetail>(`/events/${seg(eventId)}`));
+  if (!event.canManage || event.event.businessAccountId !== account.businessAccountId) notFound();
+  return event;
 }
 
 export type Outcome<T> = { ok: true; data: T } | { ok: false; error: string };

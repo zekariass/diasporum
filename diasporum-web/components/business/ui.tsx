@@ -14,6 +14,9 @@ export const SECONDARY = `${BUTTON} border-[#d3cfc8] bg-white text-ink hover:bg-
 export const INPUT =
   "block min-h-11 w-full rounded-[10px] border border-[#d3cfc8] bg-white px-3.5 text-sm text-ink outline-none transition placeholder:text-muted focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 disabled:bg-background disabled:text-muted";
 
+/** Date and time fields: Safari only centres their text as a flex box. */
+export const DATE = INPUT.replace("block", "flex items-center");
+
 /** Safari ignores the height of its own select boxes, so the arrow is drawn here. */
 export const SELECT = `${INPUT} appearance-none bg-[url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%236b6873'%20stroke-width='1.8'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M7%2010l5%205%205-5'/%3E%3C/svg%3E")] bg-[length:20px] bg-[position:right_10px_center] bg-no-repeat pr-9`;
 
@@ -166,6 +169,102 @@ export function SearchForm({ action, label, q, keep }: {
         Search
       </button>
     </form>
+  );
+}
+
+/** A form field with its name above it. */
+export function Field({ label, wide = false, children }: { label: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <label className={`flex min-w-0 flex-col justify-end gap-1.5 text-sm font-medium text-ink-soft ${wide ? "sm:col-span-2" : ""}`}>
+      {label}
+      {children}
+    </label>
+  );
+}
+
+/** One choice out of a few, each with a line that explains it. */
+export function Choices({ legend, name, options, value, wide = false, disabled = false, onChange }: {
+  legend: string;
+  name: string;
+  options: readonly { value: string; label: string; detail: string }[];
+  value: string;
+  /** Two next to each other when there is room. */
+  wide?: boolean;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const id = `${name}-label`;
+  // Not a <fieldset>: Safari leaves an empty strip under one that holds a grid.
+  return (
+    <div role="radiogroup" aria-labelledby={id} className="min-w-0">
+      <p id={id} className="mb-1.5 text-sm font-medium text-ink-soft">{legend}</p>
+      <div className={`grid gap-2 ${wide ? "sm:grid-cols-2" : ""}`}>
+        {options.map((o) => (
+          <label key={o.value} className={`flex gap-3 rounded-[10px] border px-3.5 py-3 ${value === o.value ? "border-brand-500 bg-brand-50" : "border-[#d3cfc8] bg-white"} ${disabled ? "opacity-60" : "cursor-pointer"}`}>
+            <input type="radio" name={name} value={o.value} checked={value === o.value} disabled={disabled} onChange={() => onChange(o.value)} className="mt-0.5 size-4 shrink-0 accent-brand-600" />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-sm font-semibold text-ink">{o.label}</span>
+              <span className="text-[13px] leading-[18px] text-ink-soft">{o.detail}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** A yes or no with its explanation. */
+export function Tick({ label, detail, checked, disabled = false, onChange }: {
+  label: string;
+  detail?: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className={`flex min-h-11 gap-3 py-2.5 ${disabled ? "opacity-60" : "cursor-pointer"}`}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-brand-600" />
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-sm font-semibold text-ink">{label}</span>
+        {detail && <span className="text-[13px] leading-[18px] text-ink-soft">{detail}</span>}
+      </span>
+    </label>
+  );
+}
+
+/** Numbered pages, counted from 0. Nothing when everything fits on one. */
+export function Pager({ label, page, size, total, href }: { label: string; page: number; size: number; total: number; href: (page: number) => string }) {
+  if (total <= size && page === 0) return null;
+  const last = (page + 1) * size;
+  return (
+    <nav aria-label={label} className="flex flex-wrap items-center gap-2">
+      {page > 0 && <Link href={href(page - 1)} className={SECONDARY}>Back</Link>}
+      {last < total && <Link href={href(page + 1)} className={SECONDARY}>More</Link>}
+      {page * size < total && (
+        <span className="px-1 text-[13px] text-muted">{page * size + 1} to {Math.min(last, total)} of {total}</span>
+      )}
+    </nav>
+  );
+}
+
+/** How far something is: tickets sold, guests checked in. The numbers are always next to it. */
+export function ShareBar({ part, whole }: { part: number; whole: number }) {
+  const share = whole > 0 ? Math.min(100, Math.round((part / whole) * 100)) : 0;
+  return (
+    <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-brand-100">
+      <div className="h-2 rounded-full bg-brand-600" style={{ width: `${share}%` }} />
+    </div>
+  );
+}
+
+/** Day and month of an event, on its own clock. */
+export function DateTile({ startsAt, timezone, plain = false }: { startsAt: string; timezone: string; plain?: boolean }) {
+  const part = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { timeZone: timezone, ...options }).format(new Date(startsAt));
+  return (
+    <div className={`shrink-0 text-center text-brand-800 ${plain ? "w-11" : "w-[52px] rounded-xl bg-brand-50 py-2"}`}>
+      <p className="text-xs font-semibold leading-[14px]">{part({ month: "short" })}</p>
+      <p className={`font-bold ${plain ? "text-xl leading-6 text-ink" : "text-[22px] leading-[26px]"}`}>{part({ day: "numeric" })}</p>
+    </div>
   );
 }
 

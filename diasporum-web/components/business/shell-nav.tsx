@@ -19,6 +19,7 @@ const PAGES = [
   { page: "", segment: null, label: "Overview", icon: "M4 13h6V4H4v9Zm0 7h6v-5H4v5Zm10 0h6v-9h-6v9Zm0-16v5h6V4h-6Z" },
   { page: "orders", segment: "orders", label: "Orders", icon: "M4 7l8-4 8 4v10l-8 4-8-4V7Zm0 0 8 4 8-4M12 11v10" },
   { page: "products", segment: "products", label: "Products", icon: "M5 8h14l-1 12H6L5 8Zm4 0V6a3 3 0 0 1 6 0v2" },
+  { page: "events", segment: "events", label: "Events", icon: "M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4V8Z" },
 ] as const;
 
 function Icon({ d, className = "size-[18px]" }: { d: string; className?: string }) {
@@ -47,7 +48,7 @@ export function Pages({ account, variant }: { account: string; variant: "sidebar
               aria-current={active === p.segment ? "page" : undefined}
               className={`text-sm font-medium transition ${look.link} ${active === p.segment ? look.on : look.off}`}
             >
-              <Icon d={p.icon} />
+              <Icon d={p.icon} className={`size-[18px] ${variant === "tabs" ? "max-sm:hidden" : ""}`} />
               {p.label}
             </Link>
           </li>

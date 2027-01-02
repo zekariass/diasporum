@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { useState, useTransition } from "react";
 import { loadAttributes, saveProduct, type SaveTarget } from "@/app/business/[account]/products/actions";
 import { CONDITIONS, isPlain } from "@/lib/business/labels";
 import { MAX_PHOTOS, MAX_VARIANTS, blankVariant, needsNewReview, type ProductDraft, type VariantDraft } from "@/lib/business/product-input";
 import type { AttributeDefinition, SellerProduct } from "@/lib/business/types";
 import { PhotoField } from "./photo-field";
-import { Card, INPUT, Notice, PRIMARY, SECONDARY, SELECT } from "./ui";
+import { Card, Field, INPUT, Notice, PRIMARY, SECONDARY, SELECT } from "./ui";
 
 interface Option extends VariantDraft {
   /** Stays the same while options are added and removed. */
@@ -79,6 +79,8 @@ export function ProductForm({ target, stored, start, urls, categories, startDefi
         <PhotoField
           photos={draft.photos}
           urls={urls}
+          max={MAX_PHOTOS}
+          purpose="product"
           disabled={saving}
           onChange={(change) => setDraft((d) => ({ ...d, photos: change(d.photos) }))}
           onBusy={setPhotosBusy}
@@ -212,15 +214,6 @@ export function ProductForm({ target, stored, start, urls, categories, startDefi
         </button>
       </div>
     </form>
-  );
-}
-
-function Field({ label, wide = false, children }: { label: string; wide?: boolean; children: ReactNode }) {
-  return (
-    <label className={`flex min-w-0 flex-col justify-end gap-1.5 text-sm font-medium text-ink-soft ${wide ? "sm:col-span-2" : ""}`}>
-      {label}
-      {children}
-    </label>
   );
 }
 
