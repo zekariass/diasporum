@@ -304,6 +304,9 @@ diasporum:
     # Stripe Connect onboarding return/refresh pages (blank = onboarding link refused).
     connect-return-url: ${DIASPORUM_SHOP_CONNECT_RETURN_URL:}
     connect-refresh-url: ${DIASPORUM_SHOP_CONNECT_REFRESH_URL:}
+    # Where onboarding started on the website comes back to: https://<site>/business/payouts.
+    # Blank = sellers can only start it in the app.
+    connect-web-url: ${DIASPORUM_SHOP_CONNECT_WEB_URL:}
     stripe:
       secret-key: ${DIASPORUM_SHOP_STRIPE_SECRET_KEY:}
       webhook-secret: ${DIASPORUM_SHOP_STRIPE_WEBHOOK_SECRET:}

@@ -33,15 +33,15 @@ export const payoutTitle = (p: Pick<ShopPayout, "sellerOrderNumber" | "kind">) =
   p.sellerOrderNumber ? `Order ${p.sellerOrderNumber}` : p.kind === "BALANCE_PAYOUT" ? "Rest of your balance" : "Payout";
 
 const REASONS: Record<string, string> = {
-  PAYEE_HAS_NO_VERIFIED_PAYOUT_ACCOUNT: "Add a payout account in the app to get this money.",
-  NO_ELIGIBLE_PAYOUT_ROUTE: "Your payout account can't receive this currency. Add another one in the app.",
+  PAYEE_HAS_NO_VERIFIED_PAYOUT_ACCOUNT: "Add a payout account to get this money.",
+  NO_ELIGIBLE_PAYOUT_ROUTE: "Your payout account can't receive this currency. Add another one.",
   NO_SETTLEMENT_FUNDING_ROUTE: "This payout isn't possible yet. Our team knows about it.",
   PAYMENT_HAS_NO_COLLECTION_ROUTE: "Our team has to look at this payout first.",
   ACCOUNT_PENDING_VERIFICATION: "Your payout account is still being checked.",
-  ACCOUNT_RESTRICTED: "The payment company needs more details from you. Open your payout account in the app.",
+  ACCOUNT_RESTRICTED: "The payment company needs more details from you. Finish them under Payout accounts.",
   ACCOUNT_SUSPENDED: "Your payout account is suspended. Contact support.",
-  ACCOUNT_EXPIRED: "Your payout account has to be connected again in the app.",
-  ACCOUNT_REJECTED: "The payment company turned your payout account down. Add another one in the app.",
+  ACCOUNT_EXPIRED: "Your payout account is out of date. Add it again.",
+  ACCOUNT_REJECTED: "This payout account was turned down. Add another one.",
   PROVIDER_UNAVAILABLE: "The payment company can't be reached right now.",
   SELLER_NOT_ACTIVE: "Payouts wait while your seller account is being checked.",
 };
@@ -52,11 +52,11 @@ export const payoutReason = (code: string | null): string | null => REASONS[code
 /** What a payout's status means for the seller, or null when the status says it all. */
 export function payoutDetail(p: ShopPayout): string | null {
   switch (p.status) {
-    case "BLOCKED": return payoutReason(p.reason) ?? "This money can't be paid out yet. Check your payout account in the app.";
+    case "BLOCKED": return payoutReason(p.reason) ?? "This money can't be paid out yet. Check your payout accounts.";
     case "AWAITING_MANUAL_PAYMENT": return "Our team sends this one by hand. You hear from us when it is paid.";
     case "PARTIALLY_REVERSED": return `${money(p.reversed)} of it was taken back for a refund or a disputed payment.`;
     case "REVERSED": return "It was taken back for a refund or a disputed payment.";
-    case "FAILED": return "The money is safe in your balance and will be paid again. Check your payout account in the app.";
+    case "FAILED": return "The money is safe in your balance and will be paid again. Check your payout accounts.";
     case "CANCELLED": return "Anything still owed to you comes with a later payout.";
     default: return null;
   }
@@ -83,6 +83,7 @@ export function breakdownLines({ breakdown, amount }: ShopPayout): Line[] {
 
 /** "Bank of Example, ••1234": how the person tells their accounts apart. The backend masks the numbers. */
 export function accountLabel(a: EventPayoutAccount): string {
-  const parts = [a.bankName ?? a.mobileMoneyProvider, a.iban ?? a.accountNumber ?? a.mobileMoneyPhone].filter(Boolean);
+  const number = a.iban ?? a.accountNumber ?? a.mobileMoneyPhone;
+  const parts = [a.bankName ?? a.mobileMoneyProvider ?? (number && a.payoutMethod === "BANK_ACCOUNT" ? "Bank account" : null), number].filter(Boolean);
   return parts.length > 0 ? parts.join(", ") : a.accountHolderName ?? "Payout account";
 }

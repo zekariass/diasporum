@@ -1,5 +1,6 @@
 package com.diasporum.backend.shopmarketplace.internal.api.rest;
 
+import com.diasporum.backend.platform.ClientPlatform;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import com.diasporum.backend.shopmarketplace.internal.application.DiscountService;
 import com.diasporum.backend.shopmarketplace.internal.application.EarningsService;
@@ -67,6 +68,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -250,9 +252,9 @@ public class ShopSellerController {
     }
 
     @PostMapping("/shops/{shopId}/payment-account/onboarding-link")
-    public OnboardingLink onboardingLink(@AuthenticationPrincipal DiasporumUserPrincipal p,
-            @PathVariable UUID shopId) {
-        return sellers.onboardingLink(p.userId(), shopId);
+    public OnboardingLink onboardingLink(@AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID shopId,
+            @RequestHeader(name = ClientPlatform.HEADER, required = false) String platform) {
+        return sellers.onboardingLink(p.userId(), shopId, "WEB".equalsIgnoreCase(platform));
     }
 
     // ------------------------------------------------------------------ inventory locations

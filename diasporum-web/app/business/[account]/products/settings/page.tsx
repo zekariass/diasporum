@@ -24,6 +24,7 @@ export default function ShopSettingsPage(props: PageProps<"/business/[account]/p
           api.shopDetail(shop.id), api.shippingConfig(shop.id), api.shopCommunities(shop.id), api.market(shop.primaryMarketCountryId), viewerTimezone(),
         ]));
         const move = shopMove(detail.shop);
+        const payoutAccounts = accountPath(account.id, "money/accounts", { shop: account.shops.length > 1 ? shop.id : null });
         const now = new Date();
         return (
           <>
@@ -41,7 +42,7 @@ export default function ShopSettingsPage(props: PageProps<"/business/[account]/p
             <PageBody>
               <Saved saved={param((await props.searchParams).saved)} status={detail.shop.status} />
               <Situation shop={detail.shop} />
-              <Missing detail={detail} zones={zones} href={href} />
+              <Missing detail={detail} zones={zones} href={href} payoutAccounts={payoutAccounts} />
               <div className="grid gap-5 xl:grid-cols-2">
                 <About detail={detail} href={href("details")} />
                 <Dispatch profile={detail.shippingProfile} showTown={detail.shop.showOriginTown} href={href("dispatch")} />
@@ -75,7 +76,9 @@ export default function ShopSettingsPage(props: PageProps<"/business/[account]/p
                   })}
                 </ul>
               </Card>
-              <p className="text-sm text-muted">Your payout details are in the Dyaspor app.</p>
+              <p className="text-sm text-muted">
+                Where your money goes is under <Link href={payoutAccounts} className="font-semibold text-brand-700 hover:underline">Payout accounts</Link>.
+              </p>
             </PageBody>
           </>
         );
@@ -106,7 +109,7 @@ function Situation({ shop }: { shop: SellerShopDetail["shop"] }) {
   return text[shop.status] ? <Notice tone={["REJECTED", "SUSPENDED"].includes(shop.status) ? "red" : "amber"}>{text[shop.status]}</Notice> : null;
 }
 
-function Missing({ detail, zones, href }: { detail: SellerShopDetail; zones: ShippingZone[]; href: (page: string) => string }) {
+function Missing({ detail, zones, href, payoutAccounts }: { detail: SellerShopDetail; zones: ShippingZone[]; href: (page: string) => string; payoutAccounts: string }) {
   const steps = missingSteps(detail);
   if (steps.length === 0) return null;
   return (
@@ -119,6 +122,7 @@ function Missing({ detail, zones, href }: { detail: SellerShopDetail; zones: Shi
           return (
             <li key={s.key} className="py-0.5">
               {s.text}{" "}
+              {s.key === "PAYMENT_ACCOUNT" && <Link href={payoutAccounts} className="font-semibold underline">{s.link}</Link>}
               {s.page && <Link href={href(toArea ? `delivery/${zones[0].id}/new` : s.page)} className="font-semibold underline">{toArea ? "Add delivery" : s.link}</Link>}
             </li>
           );

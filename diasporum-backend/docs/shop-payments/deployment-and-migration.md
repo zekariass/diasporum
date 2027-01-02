@@ -147,6 +147,9 @@ How the jobs behave with several instances and on failure:
   - That page hands the buyer back to the app through `DIASPORUM_SHOP_APP_ORDER_URL` (default
     `diasporummobile://shop/orders/{ORDER_ID}`).
   - If either URL is blank, placing an order fails with `PAYMENT_RETURN_URL_NOT_CONFIGURED`.
+- **Seller set-up on the website:** `DIASPORUM_SHOP_CONNECT_WEB_URL=https://<site>/business/payouts`. Stripe sends
+  sellers who started on the website back there. If it is blank, the website answers with
+  `PAYMENT_ONBOARDING_RETURN_URL_NOT_CONFIGURED`, and sellers set up Stripe in the app.
 - **Reference seeder:** `DIASPORUM_SHOP_SEED_REFERENCE_ENABLED=true` (`diasporum.shop.seed-reference-enabled`)
   outside the `local` profile seeds categories and the global commission rule.
   - Since this change, the launch markets are created **DISABLED** with every capability off, and

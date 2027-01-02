@@ -56,6 +56,7 @@ test("a payout says where it stands and what was taken off", () => {
 test("payout accounts can be told apart", () => {
   const none = { bankName: null, mobileMoneyProvider: null, iban: null, accountNumber: null, mobileMoneyPhone: null, accountHolderName: null } as EventPayoutAccount;
   assert.equal(accountLabel({ ...none, bankName: "City Bank", iban: "••3000" }), "City Bank, ••3000");
+  assert.equal(accountLabel({ ...none, payoutMethod: "BANK_ACCOUNT", accountNumber: "••5678" }), "Bank account, ••5678");
   assert.equal(accountLabel({ ...none, accountHolderName: "Gala Org" }), "Gala Org");
   assert.equal(accountLabel(none), "Payout account");
 });

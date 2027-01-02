@@ -608,7 +608,7 @@ public class SellerService {
     }
 
     @Transactional
-    public OnboardingLink onboardingLink(UUID actor, UUID shopId) {
+    public OnboardingLink onboardingLink(UUID actor, UUID shopId, boolean web) {
         Access access = policy.requireShop(actor, shopId, PAYMENTS);
         if (providers.available().isEmpty()) {
             throw unavailable("PAYMENT_PROVIDER_UNAVAILABLE");
@@ -646,10 +646,12 @@ public class SellerService {
                 UUID.class, seller.id(), payments.key());
         paymentsApi.upsertConnectedAccount(new PaymentsApi.PayeeRef(PaymentsApi.PAYEE_MARKETPLACE_SELLER, seller.id(),
                 seller.legalCountryId()), payments.key(), spaId, accountId, seller.legalCountryId(), actor);
-        if (properties.connectReturnUrl() == null || properties.connectRefreshUrl() == null) {
+        String back = web ? properties.connectWebUrlFor(shopId, false) : properties.connectReturnUrl();
+        String again = web ? properties.connectWebUrlFor(shopId, true) : properties.connectRefreshUrl();
+        if (back == null || again == null) {
             throw unavailable("PAYMENT_ONBOARDING_RETURN_URL_NOT_CONFIGURED");
         }
-        var link = payments.accountLink(accountId, properties.connectReturnUrl(), properties.connectRefreshUrl());
+        var link = payments.accountLink(accountId, back, again);
         return new OnboardingLink(link.url(), link.expiresAt());
     }
 

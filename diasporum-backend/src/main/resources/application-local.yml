@@ -66,6 +66,8 @@ diasporum:
     # then opens the app via diasporummobile://shop/orders/{id}.
     payment-return-url: ${DIASPORUM_SHOP_PAYMENT_RETURN_URL:http://localhost:8080/api/v1/shop/checkout/return?result=success&orderId={ORDER_ID}}
     payment-cancel-url: ${DIASPORUM_SHOP_PAYMENT_CANCEL_URL:http://localhost:8080/api/v1/shop/checkout/return?result=cancelled&orderId={ORDER_ID}}
+    # Connected-account onboarding started on the local website comes back to it.
+    connect-web-url: ${DIASPORUM_SHOP_CONNECT_WEB_URL:http://localhost:3000/business/payouts}
   ads:
     # Local dev: campaigns approve and activate on submit (no review queue),
     # and funding is posted automatically — free campaigns until the admin

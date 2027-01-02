@@ -2122,7 +2122,7 @@ class ShopPaymentLifecycleIntegrationTest {
     @Test
     void placementFailsClosedWithoutHostedCheckoutReturnUrls() {
         CheckoutQuote quote = quote(1);
-        ShopProperties unset = new ShopProperties("AUTO_APPROVE", false, null, null, null, null, null, null, null,
+        ShopProperties unset = new ShopProperties("AUTO_APPROVE", false, null, null, null, null, null, null, null, null,
                 "TEST", null, null, null);
         assertEquals(null, unset.paymentReturnUrlFor(quote.checkoutSessionId()));
         assertEquals("diasporummobile://shop/orders/" + quote.checkoutSessionId() + "?payment=cancelled",
@@ -2815,10 +2815,10 @@ class ShopPaymentLifecycleIntegrationTest {
         assertTrue(held.plusMillis(1).isAfter(expires.plus(ShopProperties.RESERVATION_GRACE)), () -> "held " + held);
 
         ShopProperties longer = new ShopProperties(null, false, java.time.Duration.ofMinutes(60), null, null, null,
-                null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null);
         assertEquals(java.time.Duration.ofMinutes(60), longer.hostedCheckoutTtl());
         ShopProperties shorter = new ShopProperties(null, false, java.time.Duration.ofMinutes(10), null, null, null,
-                null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null);
         assertEquals(java.time.Duration.ofMinutes(31), shorter.hostedCheckoutTtl());
         assertEquals(java.time.Duration.ofMinutes(36), shorter.reservationHold());
     }

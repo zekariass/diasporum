@@ -7,7 +7,7 @@ import type { SHOP_RULES } from "./shop-settings";
 import type {
   AdCheckout, AdDailyReport, AdDeposit, AdFunding, AdMetricRow, AdPricing, AttributeDefinition, BusinessLocation, BuyerProblem, BuyerReview, Category,
   ChatMessage, Conversation, ConversationReport, ConversationThread, DirectoryDailyReport, DirectoryProfile, DiscountCode, EventCategory, EventDailyReport,
-  EventDetail, EventMoney, EventMoneyReport, EventPayoutAccount, GuestPage, InventoryRow, ManagedEventPage, Market, MyCommunity, OwnPost, Page,
+  EventDetail, EventMoney, EventMoneyReport, EventPayoutAccount, GuestPage, InventoryRow, ManagedEventPage, Market, MyCommunity, OwnPost, Page, PayoutFields,
   ParticipantPage, Place, ProductCounts, ProfileDetail, PromoCode, PromoCodeReport, RatingSummary, RefundRequest, ReturnCounts, Review, SellerOrderDetail, SellerOrderSummary,
   SellerProduct, SellerProductRow, SellerReturn, SellerShopDetail, Shipment, ShippingConfig, ShippingMethod, ShippingProfile, ShippingZone, ShopCodeReport, ShopCommunity, ShopDailyReport, ShopDashboard, ShopEarnings, ShopMoneyReport, ShopPayoutSettings,
   ShopProductReport, ShopReturnReport, ShopReviewReport, SingleEventReport, TeamMember, TicketOrderPage, TicketRefundReport, TicketSales, TicketSettings,
@@ -394,11 +394,26 @@ export const makeOwner = (businessAccountId: string, newOwnerUserId: string) =>
 export const shopMoneyReport = (shopId: string, q: ReportQuery) => report<ShopMoneyReport>(`${shopPath(shopId)}/reports/money`, { ...q });
 export const shopEarnings = (shopId: string) => apiFetch<ShopEarnings>(`${shopPath(shopId)}/earnings`);
 export const shopPayoutSettings = (shopId: string) => apiFetch<ShopPayoutSettings>(`${shopPath(shopId)}/payout-settings`);
+/** Asks the payment company how the seller's account stands, which also brings `shopPayoutSettings` up to date. */
+export const shopPaymentAccount = (shopId: string) => apiFetch<{ requirementsDue: string[] | null }>(`${shopPath(shopId)}/payment-account`);
+/** The payment company's page where the seller is set up. It works once, for a few minutes. */
+export const shopPaymentSetup = (shopId: string) =>
+  apiFetch<{ url: string }>(`${shopPath(shopId)}/payment-account/onboarding-link`, { method: "POST", headers: WEB });
+export const addShopPayoutAccount = (shopId: string, body: unknown) =>
+  apiFetch<ShopPayoutSettings>(`${shopPath(shopId)}/payout-accounts`, { method: "POST", body });
+export const preferShopPayoutAccount = (shopId: string, accountId: string) =>
+  apiFetch<ShopPayoutSettings>(`${shopPath(shopId)}/payout-accounts/${seg(accountId)}/default`, { method: "POST" });
+export const removeShopPayoutAccount = (shopId: string, accountId: string) =>
+  apiFetch<ShopPayoutSettings>(`${shopPath(shopId)}/payout-accounts/${seg(accountId)}`, { method: "DELETE" });
 export const eventMoney = (businessAccountId: string | null, query: { page: number; size: number }) =>
   apiFetch<{ items: EventMoney[]; total: number }>("/me/events/money", { query: { ...query, businessAccountId } });
 export const eventMoneyReport = (businessAccountId: string | null, q: ReportQuery) =>
   report<EventMoneyReport>("/me/events/reports/money", { ...q, businessAccountId });
 export const eventPayoutAccounts = (businessAccountId: string | null) =>
   apiFetch<{ items: EventPayoutAccount[] }>("/me/payout-accounts", { query: { businessAccountId } }).then((r) => r.items);
+export const payoutFields = (countryId: string) =>
+  apiFetch<{ items: PayoutFields[] }>("/payout-account-requirements", { query: { countryId } }).then((r) => r.items);
+export const addEventPayoutAccount = (body: unknown) => apiFetch<EventPayoutAccount>("/me/payout-accounts", { method: "POST", body });
+export const removeEventPayoutAccount = (accountId: string) => apiFetch<void>(`/me/payout-accounts/${seg(accountId)}`, { method: "DELETE" });
 export const requestEventPayout = (body: { eventId: string; payoutAccountId: string; idempotencyKey: string }) =>
   apiFetch<unknown>("/organiser-payouts", { method: "POST", body: { ...body, eventId: seg(body.eventId), payoutAccountId: seg(body.payoutAccountId) } });

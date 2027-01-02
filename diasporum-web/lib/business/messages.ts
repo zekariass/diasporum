@@ -86,9 +86,27 @@ const MESSAGES: Readonly<Record<string, string>> = {
   TICKET_NOT_REFUNDABLE: "One of these tickets was scanned or refunded already. The page now shows how it stands.",
   ORDER_NOT_REFUNDABLE: "This order can't be refunded.",
   TICKET_NOT_FOUND: "One of these tickets no longer exists. Reload the page.",
-  PAYOUT_ACCOUNT_REJECTED: "This payout account was turned down. Choose another, or add one in the app.",
+  PAYOUT_ACCOUNT_REJECTED: "This payout account was turned down. Choose another, or add one under Payout accounts.",
   PAYOUT_ACCOUNT_NOT_OWNED: "This payout account belongs to someone else. Choose another.",
   PAYOUT_ACCOUNT_NOT_FOUND: "This payout account no longer exists. Choose another.",
+  PROVIDER_UNREACHABLE: "The payment company can't be reached right now. Try again in a few minutes.",
+  PAYOUT_METHOD_NOT_AVAILABLE: "This way to be paid isn't available in your country right now.",
+  PAYOUT_ACCOUNT_LIMIT_REACHED: "You have 5 accounts already. Remove one to add another.",
+  PAYOUT_ACCOUNT_HAS_PAYOUT_IN_FLIGHT: "Money is on its way to this account. Remove it once that has arrived.",
+  PAYOUT_ACCOUNT_NOT_ELIGIBLE: "This account can't receive payouts yet. Reload the page to see why.",
+  PAYOUT_ACCOUNT_IN_USE: "A payout was asked for to this account, so it stays in the list.",
+  PAYOUT_ACCOUNT_FIELDS_INVALID: "Some of the account details weren't accepted. Check them and try again.",
+  PAYOUT_METHOD_NOT_SUPPORTED_IN_COUNTRY: "This isn't possible in that country. Choose another way to be paid.",
+  PAYOUT_ENCRYPTION_UNAVAILABLE: "Payout accounts can't be saved right now. Try again later.",
+  PAYEE_PAYOUT_COUNTRY_UNKNOWN: "Your shop has no country for payouts yet. Contact Dyaspor.",
+  ACCOUNT_HOLDER_NAME_REQUIRED: "Write the name on the account.",
+  ACCOUNT_HOLDER_REQUIRED: "Write the name on the account.",
+  BANK_NAME_REQUIRED: "Write the name of the bank.",
+  ACCOUNT_NUMBER_INVALID: "Check the account number and try again.",
+  MOBILE_MONEY_NUMBER_INVALID: "Check the mobile money number and try again.",
+  PAYMENT_ONBOARDING_RETURN_URL_NOT_CONFIGURED: "This can't be set up on the website yet. Use the Dyaspor app, under Sell.",
+  SELLER_NOT_ALLOWED: "Dyaspor stopped this seller account. Contact support.",
+  BUSINESS_FINANCE_ROLE_REQUIRED: "Only an owner or administrator can change where the event money goes.",
   PAYOUT_NOT_YET_ELIGIBLE: "It is too early to ask for this payout.",
   PAYOUT_BELOW_MINIMUM: "There isn't enough left to pay out. The page now shows how it stands.",
   PAYOUT_BLOCKED_OPEN_DISPUTE: "A buyer disputes a payment. Payouts go on once Dyaspor has settled it.",
@@ -197,5 +215,6 @@ const MESSAGES: Readonly<Record<string, string>> = {
 
 /** Words for an API error. The backend's own message is often just the code, so that is never shown alone. */
 export function problemText({ code }: { code: string }): string {
-  return MESSAGES[code] ?? `That didn't work. Try again, and contact Dyaspor if it keeps happening (${code}).`;
+  // Some codes carry a detail after a colon.
+  return MESSAGES[code] ?? MESSAGES[code.split(":", 1)[0]] ?? `That didn't work. Try again, and contact Dyaspor if it keeps happening (${code}).`;
 }
