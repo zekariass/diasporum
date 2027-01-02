@@ -7,13 +7,15 @@ import type { ChartData } from "@/lib/business/series";
  * One figure over time as columns, with the same numbers as a table one tap away. A single series
  * in brand violet, so it needs no legend: the heading names it.
  */
-export function Chart({ heading, total, compare, data }: {
+export function Chart({ heading, total, compare, data, note }: {
   heading: string;
   /** The whole period as read out, e.g. "£1,240.00". */
   total: string;
   /** The period before it, e.g. "£980.00 in the 30 days before". */
   compare: string;
   data: ChartData;
+  /** What the figure leaves out. */
+  note?: string;
 }) {
   const [asTable, setAsTable] = useState(false);
   const [at, setAt] = useState(-1);
@@ -110,6 +112,7 @@ export function Chart({ heading, total, compare, data }: {
           </div>
         </div>
       )}
+      {note && <p className="mt-3 text-[13px] leading-[18px] text-muted">{note}</p>}
     </section>
   );
 }

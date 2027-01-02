@@ -227,6 +227,13 @@ public class ShopSellerController {
         return reports.returns(p.userId(), shopId, days, timezone);
     }
 
+    @GetMapping("/shops/{shopId}/reports/discounts")
+    public SellerReportService.ShopCodeReport discountReport(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId, @RequestParam(defaultValue = "30") int days,
+            @RequestParam(required = false) String timezone) {
+        return reports.codes(p.userId(), shopId, days, timezone);
+    }
+
     // ------------------------------------------------------------------ payment account
 
     @GetMapping("/shops/{shopId}/payment-account")

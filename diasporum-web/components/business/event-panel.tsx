@@ -58,6 +58,7 @@ export async function EventPanel({ account, stored, days, href, now }: {
             {!event.cancelledAt && <Link href={page("")} className={SECONDARY}>Edit event</Link>}
             {(!event.cancelledAt || withTickets) && <Link href={page("/tickets")} className={SECONDARY}>Ticket types</Link>}
             {withTickets && sold + requests.length > 0 && <Link href={page("/refunds")} className={SECONDARY}>Orders and refunds</Link>}
+            {withTickets && <Link href={page("/codes")} className={SECONDARY}>Promo codes</Link>}
             <Link href={page("/guests")} className={SECONDARY}>Guest list</Link>
           </div>
         </div>

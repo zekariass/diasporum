@@ -63,6 +63,18 @@ public class EventReportService {
             DailySeries tickets, DailySeries going) {
     }
 
+    /** {@code orders}: in the period. {@code sold} (after the discount, before the booking fee) and {@code moneyOff}: since the code was made. */
+    public record PromoCodeUse(UUID id, String code, long orders, long sold, long moneyOff) {
+    }
+
+    /**
+     * Amounts are in minor units; the currency is null before tickets were set up. {@code codes}: those
+     * with at least one paid order so far, most used in the period first.
+     */
+    public record PromoCodeReport(int days, LocalDate from, LocalDate to, String timezone, String currencyCode,
+            int exponent, DailySeries tickets, DailySeries moneyOff, List<PromoCodeUse> codes) {
+    }
+
     private void requireEventRole(UUID actor, UUID businessAccountId) {
         if (businessAccountId != null && !businesses.membership(actor, businessAccountId)
                 .filter(m -> "ACTIVE".equals(m.status()))
@@ -113,6 +125,35 @@ public class EventReportService {
                         + " AND o.paid_at>=? AND o.paid_at<? GROUP BY 1", period, eventId),
                 perDay("SELECT (r.created_at AT TIME ZONE ?)::date,count(*) FROM event_rsvps r WHERE r.event_id=?"
                         + " AND r.status='GOING' AND r.created_at>=? AND r.created_at<? GROUP BY 1", period, eventId));
+    }
+
+    /** How one event's promo codes are used. Days are the ones tickets were paid on, as in {@link #event}. */
+    @Transactional(readOnly = true)
+    public PromoCodeReport promoCodes(UUID actor, UUID eventId, Integer days, String timezone) {
+        String currency = access.requireManager(actor, eventId).currencyCode();
+        ReportPeriod period = ReportPeriod.of(days, timezone);
+        Map<LocalDate, Long> moneyOff = new HashMap<>();
+        List<PromoCodeUse> codes = List.of();
+        if (currency != null) {
+            // The currency can't change once there are tickets, so one series says it all.
+            jdbc.query("SELECT (o.paid_at AT TIME ZONE ?)::date,sum(o.discount_amount) FROM ticket_orders o WHERE o.event_id=?"
+                    + " AND o.promo_code_id IS NOT NULL AND o.paid_at>=? AND o.paid_at<? GROUP BY 1", rs -> {
+                        moneyOff.put(rs.getObject(1, LocalDate.class), TicketMoney.toMinor(rs.getBigDecimal(2), currency));
+                    }, period.zone().getId(), eventId, period.previousStart(), period.end());
+            codes = jdbc.query("SELECT c.id,c.code,count(*) FILTER (WHERE o.paid_at>=? AND o.paid_at<?),"
+                    + "sum(o.subtotal_amount-o.discount_amount),sum(o.discount_amount) FROM event_ticket_promo_codes c"
+                    + " JOIN ticket_orders o ON o.promo_code_id=c.id WHERE c.event_id=? AND o.paid_at IS NOT NULL"
+                    + " GROUP BY c.id,c.code ORDER BY 3 DESC,c.code",
+                    (rs, i) -> new PromoCodeUse(rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3),
+                            TicketMoney.toMinor(rs.getBigDecimal(4), currency), TicketMoney.toMinor(rs.getBigDecimal(5), currency)),
+                    period.start(), period.end(), eventId);
+        }
+        return new PromoCodeReport(period.days(), period.from(), period.to(), period.zone().getId(), currency,
+                currency == null ? 2 : TicketMoney.digits(currency),
+                perDay("SELECT (o.paid_at AT TIME ZONE ?)::date,sum(i.quantity) FROM ticket_orders o"
+                        + " JOIN ticket_order_items i ON i.order_id=o.id WHERE o.event_id=? AND o.promo_code_id IS NOT NULL"
+                        + " AND o.paid_at>=? AND o.paid_at<? GROUP BY 1", period, eventId),
+                period.series(moneyOff), codes);
     }
 
     /** {@code sql} takes the timezone, the owner or event, and the start and end of the time it covers. */

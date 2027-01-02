@@ -88,7 +88,7 @@ async function Tickets({ params }: Props) {
             editable={editable && settings.ticketed}
           />
         )}
-        <p className="text-[13px] text-muted">Promo codes and scanning tickets at the door are in the Dyaspor app.</p>
+        <p className="text-[13px] text-muted">Scan tickets at the door with the Dyaspor app.</p>
       </PageBody>
     </>
   );

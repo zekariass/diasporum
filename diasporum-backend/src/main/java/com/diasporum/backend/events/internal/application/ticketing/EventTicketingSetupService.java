@@ -354,9 +354,22 @@ public class EventTicketingSetupService {
         }
     }
 
+    /** Changes what {@code cmd} holds and keeps the rest. The code and the kind of discount never change. */
     @Transactional
     public PromoCodeView updatePromoCode(UUID actor, UUID eventId, UUID promoId,
             PromoCodeCommand cmd) {
+        return changePromoCode(actor, eventId, promoId, cmd, false);
+    }
+
+    /** Also takes away the limits, end date and ticket list that {@code cmd} leaves out. */
+    @Transactional
+    public PromoCodeView replacePromoCode(UUID actor, UUID eventId, UUID promoId,
+            PromoCodeCommand cmd) {
+        return changePromoCode(actor, eventId, promoId, cmd, true);
+    }
+
+    private PromoCodeView changePromoCode(UUID actor, UUID eventId, UUID promoId,
+            PromoCodeCommand cmd, boolean replace) {
         TicketedEvent e = access.requireManager(actor, eventId);
         PromoCodeView current = jdbc.query("SELECT " + PROMO_COLS + " FROM event_ticket_promo_codes"
                 + " WHERE id=? AND event_id=? FOR UPDATE", rs -> rs.next() ? mapPromo(rs) : null,
@@ -366,18 +379,19 @@ public class EventTicketingSetupService {
         }
         BigDecimal value = cmd.discountValue() == null ? current.discountValue() : cmd.discountValue();
         validateDiscount(current.discountType(), value, e.currencyCode());
-        Integer maxUses = cmd.maxUses() == null ? current.maxUses() : cmd.maxUses();
-        Integer perUser = cmd.maxUsesPerUser() == null ? current.maxUsesPerUser() : cmd.maxUsesPerUser();
+        Integer maxUses = cmd.maxUses() == null && !replace ? current.maxUses() : cmd.maxUses();
+        Integer perUser = cmd.maxUsesPerUser() == null && !replace ? current.maxUsesPerUser()
+                : cmd.maxUsesPerUser();
         validateLimits(maxUses, perUser);
         if (maxUses != null && maxUses < current.usedCount()) {
             throw conflict("PROMO_MAX_USES_BELOW_USED");
         }
         Instant from = cmd.validFrom() == null ? current.validFrom() : cmd.validFrom();
-        Instant until = cmd.validUntil() == null ? current.validUntil() : cmd.validUntil();
+        Instant until = cmd.validUntil() == null && !replace ? current.validUntil() : cmd.validUntil();
         if (until != null && !until.isAfter(from)) {
             throw bad("PROMO_WINDOW_INVALID");
         }
-        List<UUID> types = cmd.applicableTicketTypeIds() == null
+        List<UUID> types = cmd.applicableTicketTypeIds() == null && !replace
                 ? current.applicableTicketTypeIds() : cmd.applicableTicketTypeIds();
         try {
             jdbc.update("UPDATE event_ticket_promo_codes SET discount_value=?,max_uses=?,"

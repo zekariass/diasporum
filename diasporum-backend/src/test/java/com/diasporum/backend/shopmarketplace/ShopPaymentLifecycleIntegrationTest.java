@@ -41,12 +41,14 @@ import com.diasporum.backend.shopmarketplace.internal.application.PaymentProvide
 import com.diasporum.backend.shopmarketplace.internal.application.PaymentService;
 import com.diasporum.backend.shopmarketplace.internal.application.ProductService;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerOrderService;
+import com.diasporum.backend.shopmarketplace.internal.application.DiscountService;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerReportService;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerReturnService;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerService;
 import com.diasporum.backend.shopmarketplace.internal.application.ShippingConfigService;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.AddressInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.CheckoutQuote;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.DiscountCodeInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PriceInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ProductInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.QuoteRequest;
@@ -219,6 +221,7 @@ class ShopPaymentLifecycleIntegrationTest {
     @Autowired SellerOrderService sellerOrders;
     @Autowired SellerReturnService sellerReturns;
     @Autowired SellerReportService sellerReports;
+    @Autowired DiscountService discounts;
     @Autowired OrderLifecycleService lifecycle;
     @Autowired PaymentService payments;
     @Autowired CommissionService commission;
@@ -2380,6 +2383,71 @@ class ShopPaymentLifecycleIntegrationTest {
         UUID otherShop = sellers.createShop(sellerUser, sellerId, "Second Shop", "Another", marketCountryId).shop().id();
         assertEquals("RETURN_NOT_FOUND", assertThrows(ResponseStatusException.class,
                 () -> sellerReturns.get(sellerUser, otherShop, request.id())).getReason());
+    }
+
+    private UUID placeOrderWithCode(String code) {
+        carts.add(buyerUser, variantId, 1, marketCountryId, "USD");
+        var address = carts.createAddress(buyerUser, new AddressInput(marketCountryId, "9 Buyer Rd", null, "Town", null,
+                "10001"));
+        CheckoutQuote quote = checkout.quote(buyerUser, new QuoteRequest(marketCountryId, "USD", address.id(), "Buyer", null,
+                Map.of(shopId, "METHOD:" + methodId), List.of(code)));
+        return checkout.place(buyerUser, quote.checkoutSessionId(), quote.paymentMethods().getFirst().optionKey()).orderId();
+    }
+
+    @Test
+    void sellersSeeHowTheirDiscountCodesAreUsed() {
+        jdbc.update("UPDATE inventory_items SET quantity_on_hand=50 WHERE variant_id=?", variantId);
+        Instant start = Instant.now().minusSeconds(60);
+        Instant end = Instant.now().plusSeconds(86400);
+        for (DiscountCodeInput code : List.of(
+                new DiscountCodeInput("TEN", "PERCENTAGE", new BigDecimal("10"), null, null, null, null, start, end),
+                new DiscountCodeInput("FREEDEL", "FREE_SHIPPING", null, null, null, null, null, start, end),
+                new DiscountCodeInput("UNUSED", "PERCENTAGE", new BigDecimal("5"), null, null, null, null, start, end))) {
+            discounts.create(sellerUser, shopId, code);
+        }
+        pay(placeOrderWithCode("TEN"));
+        UUID older = placeOrderWithCode("TEN");
+        pay(older);
+        jdbc.update("UPDATE seller_orders SET created_at=now()-interval '10 days' WHERE order_id=?", older);
+        pay(placeOrderWithCode("FREEDEL"));
+        pay(placeOrder(1)); // without a code
+        UUID cancelled = placeOrderWithCode("TEN");
+        pay(cancelled);
+        jdbc.update("UPDATE seller_orders SET status='CANCELLED' WHERE order_id=?", cancelled);
+        placeOrderWithCode("TEN"); // never paid
+
+        var report = sellerReports.codes(sellerUser, shopId, 7, "Europe/London");
+        assertEquals(2, report.orders().total());
+        assertEquals(1, report.orders().previousTotal());
+        assertEquals(400, report.moneyOff().getFirst().sales().total());
+        assertEquals(400, report.moneyOff().getFirst().sales().previousTotal());
+        // Codes nobody used are left out; what was sold counts from the day a code was made.
+        assertEquals(List.of("FREEDEL", "TEN"), report.codes().stream().map(c -> c.code()).toList());
+        var free = report.codes().get(0);
+        assertEquals(1, free.orders());
+        assertEquals(4000, free.totals().getFirst().sold().amountMinor()); // delivery was free
+        assertEquals(0, free.totals().getFirst().moneyOff().amountMinor());
+        var ten = report.codes().get(1);
+        assertEquals(1, ten.orders());
+        assertEquals(8200, ten.totals().getFirst().sold().amountMinor()); // twice 40.00 less 4.00, and 5.00 delivery
+        assertEquals(800, ten.totals().getFirst().moneyOff().amountMinor());
+
+        // Someone who handles orders but not the money sees how often, not how much.
+        UUID helper = user("pay-codes-helper");
+        UUID business = businessWith(sellerUser, helper, "LISTING_MANAGER");
+        UUID editor = user("pay-codes-editor");
+        jdbc.update("INSERT INTO business_account_members(business_account_id,user_id,role_key,invited_by_user_id,"
+                + "updated_by_user_id,accepted_at) VALUES(?,?,'EDITOR',?,?,now())", business, editor, sellerUser, sellerUser);
+        jdbc.update("UPDATE marketplace_sellers SET seller_type='BUSINESS',owner_user_id=NULL,business_account_id=? "
+                + "WHERE id=?", business, sellerId);
+        var limited = sellerReports.codes(helper, shopId, 7, null);
+        assertEquals(2, limited.orders().total());
+        assertTrue(limited.moneyOff().isEmpty());
+        assertTrue(limited.codes().stream().allMatch(c -> c.totals().isEmpty()));
+        assertEquals("SELLER_PERMISSION_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> sellerReports.codes(editor, shopId, 7, null)).getReason());
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> sellerReports.codes(buyerUser, shopId, 7, null)).getStatusCode().value());
     }
 
     @Test
