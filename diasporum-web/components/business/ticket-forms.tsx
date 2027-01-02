@@ -1,28 +1,11 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { removeTicket, saveTicket, saveTicketSettings } from "@/app/business/[account]/events/actions";
-import type { ActionState } from "./action-form";
 import type { StatusLook } from "@/lib/business/labels";
 import { FEE_MODELS, REFUND_POLICIES, type SettingsDraft, type TicketDraft } from "@/lib/business/tickets";
 import { Card, Choices, DATE, Empty, Field, INPUT, Notice, PRIMARY, SECONDARY, SELECT, Status, Tick } from "./ui";
-
-/** Runs one change at a time; what was typed stays when it doesn't work. */
-function useChange() {
-  const [error, setError] = useState<string | null>(null);
-  const [busy, start] = useTransition();
-  const run = (change: () => Promise<ActionState>, done?: () => void) => {
-    setError(null);
-    start(async () => {
-      const result = await change();
-      start(() => {
-        if (result.error) setError(result.error);
-        else done?.();
-      });
-    });
-  };
-  return { error, busy, run };
-}
+import { useChange } from "./use-change";
 
 /** Whether tickets are sold, in which currency, who pays the booking fee and the refund rule. */
 export function TicketSettingsForm({ eventId, start, currencies, currencyFixed, refundsFixed }: {

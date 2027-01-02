@@ -11,7 +11,7 @@ business dashboard for sellers, and a hidden platform-admin console wired to the
 - `/p/[id]`, `/invite` — landing pages for links shared from the app (`components/share/`, `lib/share/`). Fixed copy only: no post content (posts are members-only) and nothing from the URL is rendered; "Open in the app" uses `diasporummobile://posts/<id>` / `community/<c>` (valid UUID `?c=`) / home. Both noindex; robots disallows `/p/`
 - `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json` — app-link verification for `/p/*`, `/events/*`, `/invite`, built per request from `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` (unset → 404); excluded from the proxy matcher
 - Admin console — mounted at `/{ADMIN_CONSOLE_SLUG}/...` (see below); ad review, moderation, billing (read-only) and shop finance (manual payouts, payee accounts, failures, reconciliation, markets, provider accounts), ticketing (organiser payouts, payout accounts, refunds, fee rules), community access (module flags, community activation, country-change waivers) and taxonomy (country categories) are wired end to end
-- Business dashboard — `/business/...` (see below): sign-in, account switcher, Overview, Orders, Products, Events, Ads (with card payment) and Directory with graphs. Team, verifying or deleting a directory profile, changing ads with own pictures or other pricing, manual transfers, returns, shipping labels, buyer messages, ticket refunds, promo codes, check-in and cancelling an event are in the app only
+- Business dashboard — `/business/...` (see below): sign-in, account switcher, Overview, Orders, Products, Events, Ads (with card payment) and Directory with graphs, and Team. Accepting a team invitation, the business inbox and plan, verifying or deleting a directory profile, changing ads with own pictures or other pricing, manual transfers, returns, shipping labels, buyer messages, ticket refunds, promo codes, check-in and cancelling an event are in the app only
 - `robots.ts` / `sitemap.ts` list public pages only (event URLs come from the public API)
 - Unit tests: `npm test` (Node's built-in runner on `lib/**/*.test.ts`; keep tested modules import-free or use `.ts` extensions)
 
@@ -83,6 +83,8 @@ lib/
   whose role includes it, `planIsFull()` whether the plan has room for another profile or location.
 - Saving a profile sends only what changed (`buildProfileInput`); saving a location sends all of it. Photos are saved as one set with
   `PUT /businesses/{id}/media`; the form's `seen` list keeps photos a colleague added or removed while it was open the way they left them.
+- Team: `lib/business/team.ts` holds the ranks, the table of what each role can manage and the plan limits. Keep it in step with the backend's
+  `BusinessAccountAuthorization` and `SellerAccessPolicy`. Only an owner or billing manager can read the plan (`businessPlan()` is null for others).
 - Ticket amounts are in major units in the API (`priceAmount: 12.5`), shop amounts in minor units: use `ticketMoney` / `ticketPrice` for tickets.
 
 ## Conventions

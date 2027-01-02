@@ -1,5 +1,7 @@
 /** Backend shapes used by the business dashboard (shop seller API and the daily reports). */
 
+import type { PlanLimit } from "./team.ts";
+
 export interface Money {
   amountMinor: number;
   currencyCode: string;
@@ -26,6 +28,26 @@ export interface BusinessAccount {
   accountName: string;
   status: string;
   role: string;
+}
+
+/** Someone on a business team, or invited to it. */
+export interface TeamMember {
+  userId: string;
+  username: string | null;
+  displayName: string | null;
+  role: string;
+  membershipStatus: "PENDING" | "ACTIVE";
+  invitationExpired: boolean;
+  invitedByName: string | null;
+  invitedAt: string;
+  invitationExpiresAt: string | null;
+  acceptedAt: string | null;
+}
+
+export interface BusinessPlan {
+  /** The newest one, whatever its state; null on the free plan. */
+  subscription: { displayName: string; status: string } | null;
+  limits: PlanLimit[];
 }
 
 export interface SellerShop {

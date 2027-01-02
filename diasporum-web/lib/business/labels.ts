@@ -91,6 +91,12 @@ export function roleLabel(role: string): string {
   return ROLES[role] ?? role.toLowerCase().replace(/_/g, " ");
 }
 
+/** "Listing manager" */
+export function roleName(role: string): string {
+  const label = roleLabel(role);
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
 /** Order list tabs: the backend filter and the word shown. */
 export const ORDER_TABS = [
   { filter: "ALL", label: "All" },

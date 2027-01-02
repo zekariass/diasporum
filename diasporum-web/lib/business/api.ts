@@ -8,7 +8,7 @@ import type {
   DirectoryProfile, EventCategory, EventDailyReport, EventDetail, GuestPage, InventoryRow, ManagedEventPage, Market,
   MyCommunity, OwnPost, Page, ParticipantPage, Place, ProductCounts, ProfileDetail, RatingSummary, Review, SellerOrderDetail,
   SellerOrderSummary, SellerProduct, SellerProductRow, Shipment, ShopDailyReport, ShopDashboard, ShopProductReport,
-  SingleEventReport, TicketSales, TicketSettings, TicketSummary, TicketType,
+  SingleEventReport, TicketSales, TeamMember, TicketSettings, TicketSummary, TicketType,
 } from "./types";
 
 const shopPath = (shopId: string) => `/shop/seller/shops/${seg(shopId)}`;
@@ -224,3 +224,25 @@ export const findCommunities = (search: string) =>
 export const community = (communityId: string) => apiFetch<Place>(`/taxonomy/communities/${seg(communityId)}`);
 export const countries = () => apiFetch<{ items: Place[] }>("/taxonomy/countries", { query: { active: true, size: 200 } }).then((c) => c.items);
 export const country = (countryId: string) => apiFetch<Place>(`/taxonomy/countries/${seg(countryId)}`);
+
+// ---------------------------------------------------------------- team
+
+const teamPath = (businessAccountId: string) => `/business-accounts/${seg(businessAccountId)}`;
+
+/** The signed-in person; null while they have no profile. */
+export const myId = () => apiFetch<{ id: string }>("/me").then((me) => me.id, (e: unknown) => {
+  if (isApiError(e) && e.status === 404) return null;
+  throw e;
+});
+export const team = (businessAccountId: string) =>
+  apiFetch<{ items: TeamMember[] }>(`${teamPath(businessAccountId)}/members`).then((r) => r.items);
+export const invite = (businessAccountId: string, body: { username: string; role: string }) =>
+  apiFetch<TeamMember>(`${teamPath(businessAccountId)}/invitations`, { method: "POST", body });
+export const withdrawInvitation = (businessAccountId: string, userId: string) =>
+  apiFetch<void>(`${teamPath(businessAccountId)}/invitations/${seg(userId)}`, { method: "DELETE" });
+export const changeRole = (businessAccountId: string, userId: string, role: string) =>
+  apiFetch<TeamMember>(`${teamPath(businessAccountId)}/members/${seg(userId)}`, { method: "PATCH", body: { role } });
+export const removeMember = (businessAccountId: string, userId: string) =>
+  apiFetch<void>(`${teamPath(businessAccountId)}/members/${seg(userId)}`, { method: "DELETE" });
+export const makeOwner = (businessAccountId: string, newOwnerUserId: string) =>
+  apiFetch<void>(`${teamPath(businessAccountId)}/transfer-ownership`, { method: "POST", body: { newOwnerUserId } });

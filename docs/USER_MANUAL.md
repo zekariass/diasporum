@@ -380,7 +380,7 @@ Your seller dashboard has:
 
 Open `/business` on the Diasporum website and sign in with the email and password you use in the app. If you sign in with Google or Apple, choose **Forgot password** on the app’s sign-in screen first to set a password.
 
-If you run a business as well as your own shop, switch between them at the top. There are six pages:
+If you run a business as well as your own shop, switch between them at the top. A business has seven pages; your own account has all of them except Team:
 
 | Page | What you can do |
 | --- | --- |
@@ -390,10 +390,11 @@ If you run a business as well as your own shop, switch between them at the top. 
 | Events | See how tickets sell or who is going, and what you will be paid. **Create event**, change it, save it as a draft and **Publish** it. Set up **Ticket types** and search the **Guest list** |
 | Ads | See how often your ads are viewed and clicked, and what they cost. **Create campaign**, **Add funds** by card, **Pause** and **Resume** |
 | Directory | See how many people message you and save your business. **Create profile**, change its details and photos, add locations with opening hours, **Publish** or **Unpublish** it, and reply to reviews |
+| Team | For owners and administrators. **Send invitation** by username, **Change role**, **Remove** someone or **Withdraw** an invitation, and see what each role can manage. The owner can hand the business over, and sees how much of the plan is used |
 
 Graphs cover 7 days, 30 days or 12 weeks. **Table** shows the same numbers as a list.
 
-What you see depends on your role in the business: for example, only owners and administrators can change prices. Shipping labels, returns, messages to buyers, payouts and shop settings are in the app, and so is your team. To have your business verified or to delete a directory profile, use the app too. For events, use the app to scan tickets, give refunds, make promo codes, ask for a payout, and cancel or delete an event.
+What you see depends on your role in the business: for example, only owners and administrators can change prices. Shipping labels, returns, messages to buyers, payouts and shop settings are in the app. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. For events, use the app to scan tickets, give refunds, make promo codes, ask for a payout, and cancel or delete an event.
 
 The shop opens country by country. A country’s checkout or seller sign-up can be off until the platform switches it on.
 
