@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,8 +29,11 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class SellerReportService {
-    private static final String COUNTED = " so.shop_id=? AND so.status NOT IN ('PAYMENT_PENDING','CANCELLED')"
-            + " AND so.created_at>=? AND so.created_at<?";
+    private static final String SOLD = " so.shop_id=? AND so.status NOT IN ('PAYMENT_PENDING','CANCELLED')";
+    private static final String COUNTED = SOLD + " AND so.created_at>=? AND so.created_at<?";
+    /** The shop's own orders a discount code was used for; an order has at most one code per shop. */
+    private static final String WITH_CODE = " FROM discount_codes d JOIN discount_redemptions r ON r.discount_code_id=d.id"
+            + " JOIN seller_orders so ON so.order_id=r.order_id AND so.shop_id=d.shop_id WHERE";
     private static final int TOP = 5;
 
     private final JdbcTemplate jdbc;
@@ -62,6 +66,19 @@ public class SellerReportService {
     /** {@code refunded} has one entry per currency, largest first; empty when not {@code financeVisible}. */
     public record ShopReturnReport(int days, LocalDate from, LocalDate to, String timezone, boolean financeVisible,
             DailySeries requested, DailySeries problems, List<CurrencySales> refunded, List<ReasonCount> reasons) {
+    }
+
+    /** What the orders with a code came to, and what the code took off them. */
+    public record CodeTotal(Money sold, Money moneyOff) {
+    }
+
+    /** {@code orders}: in the period. {@code totals}: since the code was made, per currency; empty when not {@code financeVisible}. */
+    public record CodeUse(UUID id, String code, long orders, List<CodeTotal> totals) {
+    }
+
+    /** {@code codes}: those with at least one order so far, most used in the period first. Free delivery takes 0 off. */
+    public record ShopCodeReport(int days, LocalDate from, LocalDate to, String timezone, boolean financeVisible,
+            DailySeries orders, List<CurrencySales> moneyOff, List<CodeUse> codes) {
     }
 
     /**
@@ -187,6 +204,35 @@ public class SellerReportService {
                 period.start(), period.end());
         return new ShopReturnReport(period.days(), period.from(), period.to(), zone, finance, period.series(requested),
                 period.series(problems), refunded, reasons);
+    }
+
+    /** How the shop's discount codes are used, by the day of the orders. */
+    @Transactional(readOnly = true)
+    public ShopCodeReport codes(UUID actor, UUID shopId, Integer days, String timezone) {
+        boolean finance = require(actor, shopId);
+        ReportPeriod period = ReportPeriod.of(days, timezone);
+        String zone = period.zone().getId();
+        Map<LocalDate, Long> orders = new HashMap<>();
+        jdbc.query("SELECT (so.created_at AT TIME ZONE ?)::date,count(*)" + WITH_CODE + COUNTED + " GROUP BY 1", rs -> {
+            orders.put(rs.getObject(1, LocalDate.class), rs.getLong(2));
+        }, zone, shopId, period.previousStart(), period.end());
+        List<CurrencySales> moneyOff = !finance ? List.of()
+                : byCurrency(period, "SELECT (so.created_at AT TIME ZONE ?)::date,so.currency_code,sum(r.amount_minor)"
+                        + WITH_CODE + COUNTED + " GROUP BY 1,2 ORDER BY 2", zone, shopId, period.previousStart(), period.end());
+        Map<UUID, CodeUse> codes = new LinkedHashMap<>();
+        jdbc.query("SELECT d.id,d.code,so.currency_code,count(*) FILTER (WHERE so.created_at>=? AND so.created_at<?),"
+                + "sum(so.subtotal_amount_minor-so.discount_amount_minor+so.shipping_amount_minor),sum(r.amount_minor)"
+                + WITH_CODE + SOLD + " GROUP BY 1,2,3 ORDER BY 5 DESC,3", rs -> {
+                    String currency = rs.getString(3).trim();
+                    CodeTotal total = new CodeTotal(Money.of(rs.getLong(5), currency), Money.of(rs.getLong(6), currency));
+                    codes.merge(rs.getObject(1, UUID.class),
+                            new CodeUse(rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(4), finance ? List.of(total) : List.of()),
+                            (a, b) -> new CodeUse(a.id(), a.code(), a.orders() + b.orders(),
+                                    Stream.concat(a.totals().stream(), b.totals().stream()).toList()));
+                }, period.start(), period.end(), shopId);
+        return new ShopCodeReport(period.days(), period.from(), period.to(), zone, finance, period.series(orders), moneyOff,
+                codes.values().stream().sorted(Comparator.comparingLong(CodeUse::orders).reversed()
+                        .thenComparing(CodeUse::code)).toList());
     }
 
     private List<SoldRow> sold(String id, String alsoBy, String name, String joins, UUID shopId, ReportPeriod period,

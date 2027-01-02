@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -731,6 +732,58 @@ class TicketingIntegrationTest {
         assertEquals("PROMO_CODE_EXHAUSTED", code(() -> buy(third, vip, 1, "VIP50")));
         assertEquals(2, jdbc.queryForObject("SELECT used_count FROM event_ticket_promo_codes"
                 + " WHERE code='VIP50'", Integer.class));
+    }
+
+    @Test
+    void aPromoCodeCanLoseItsLimitsAndItsUseIsReportedPerDay() throws Exception {
+        UUID vip = ticketType("40.00", 20);
+        UUID general = ticketType("10.00", 20);
+        Instant until = Instant.now().plusSeconds(7200);
+        var half = setup.createPromoCode(organizer, eventId, new PromoCodeCommand("HALF", "PERCENTAGE",
+                new BigDecimal("50"), 5, 1, List.of(vip), null, until, null));
+        setup.createPromoCode(organizer, eventId, new PromoCodeCommand("UNUSED", "FIXED_AMOUNT",
+                new BigDecimal("5"), null, null, null, null, null, null));
+        payViaWebhook(buy(buyer, vip, 2, "HALF"));
+        payViaWebhook(buy(buyer2, general, 1, null));
+        buy(buyer2, vip, 1, "HALF"); // never paid
+
+        var report = eventReports.promoCodes(organizer, eventId, 7, "Europe/London");
+        assertEquals("EUR", report.currencyCode());
+        assertEquals(2, report.exponent());
+        assertEquals(2, report.tickets().total());
+        assertEquals(4000, report.moneyOff().total());
+        assertEquals(List.of(new com.diasporum.backend.events.internal.application.ticketing.EventReportService
+                .PromoCodeUse(half.id(), "HALF", 1, 4000, 4000)), report.codes());
+        jdbc.update("UPDATE ticket_orders SET paid_at=now()-interval '10 days' WHERE paid_at IS NOT NULL");
+        var later = eventReports.promoCodes(organizer, eventId, 7, "UTC");
+        assertEquals(0, later.tickets().total());
+        assertEquals(2, later.tickets().previousTotal());
+        assertEquals(0, later.codes().get(0).orders());
+        assertEquals(4000, later.codes().get(0).sold());
+        assertEquals("NOT_EVENT_ORGANIZER", code(() -> eventReports.promoCodes(buyer, eventId, 7, "UTC")));
+
+        // What PATCH leaves out stays; what PUT leaves out goes, but never the code's start or whether it is on.
+        var nothing = new PromoCodeCommand(null, null, null, null, null, null, null, null, null);
+        setup.updatePromoCode(organizer, eventId, half.id(), new PromoCodeCommand(null, null, null, null, null, null,
+                null, null, false));
+        var kept = setup.updatePromoCode(organizer, eventId, half.id(), nothing);
+        assertEquals(5, kept.maxUses());
+        assertEquals(1, kept.maxUsesPerUser());
+        assertEquals(List.of(vip), kept.applicableTicketTypeIds());
+        assertNotNull(kept.validUntil());
+        assertEquals("PROMO_MAX_USES_BELOW_USED", code(() -> setup.replacePromoCode(organizer, eventId, half.id(),
+                new PromoCodeCommand(null, null, null, 1, null, null, null, null, null))));
+        mvc.perform(put("/api/v1/events/{eventId}/ticketing/promo-codes/{promoId}", eventId, half.id()).with(as(organizer))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"discountValue\":25}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.discountValue").value(25))
+                .andExpect(jsonPath("$.maxUses").doesNotExist())
+                .andExpect(jsonPath("$.maxUsesPerUser").doesNotExist())
+                .andExpect(jsonPath("$.applicableTicketTypeIds").doesNotExist())
+                .andExpect(jsonPath("$.validUntil").doesNotExist())
+                .andExpect(jsonPath("$.validFrom").exists())
+                .andExpect(jsonPath("$.active").value(false));
+        mvc.perform(get("/api/v1/events/{eventId}/reports/promo-codes", eventId).with(as(organizer)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.codes[0].code").value("HALF"));
     }
 
     // =================== refunds ===================

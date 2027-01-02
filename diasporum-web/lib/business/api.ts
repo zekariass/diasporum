@@ -5,10 +5,10 @@ import type { CampaignView } from "@/lib/ads/types";
 import { seg } from "./access";
 import type {
   AdCheckout, AdDailyReport, AdDeposit, AdFunding, AdMetricRow, AdPricing, AttributeDefinition, BusinessLocation, BuyerProblem, Category,
-  ChatMessage, Conversation, ConversationReport, ConversationThread, DirectoryDailyReport, DirectoryProfile, EventCategory, EventDailyReport,
+  ChatMessage, Conversation, ConversationReport, ConversationThread, DirectoryDailyReport, DirectoryProfile, DiscountCode, EventCategory, EventDailyReport,
   EventDetail, EventMoney, EventMoneyReport, EventPayoutAccount, GuestPage, InventoryRow, ManagedEventPage, Market, MyCommunity, OwnPost, Page,
-  ParticipantPage, Place, ProductCounts, ProfileDetail, RatingSummary, RefundRequest, ReturnCounts, Review, SellerOrderDetail, SellerOrderSummary,
-  SellerProduct, SellerProductRow, SellerReturn, Shipment, ShopDailyReport, ShopDashboard, ShopEarnings, ShopMoneyReport, ShopPayoutSettings,
+  ParticipantPage, Place, ProductCounts, ProfileDetail, PromoCode, PromoCodeReport, RatingSummary, RefundRequest, ReturnCounts, Review, SellerOrderDetail, SellerOrderSummary,
+  SellerProduct, SellerProductRow, SellerReturn, Shipment, ShopCodeReport, ShopDailyReport, ShopDashboard, ShopEarnings, ShopMoneyReport, ShopPayoutSettings,
   ShopProductReport, ShopReturnReport, SingleEventReport, TeamMember, TicketOrderPage, TicketRefundReport, TicketSales, TicketSettings,
   TicketSummary, TicketType,
 } from "./types";
@@ -149,6 +149,18 @@ export const categoryAttributes = (categoryId: string) =>
   apiFetch<AttributeDefinition[]>(`/shop/categories/${seg(categoryId)}/attributes`);
 export const market = (countryId: string) => apiFetch<Market>(`/shop/markets/${seg(countryId)}`);
 
+// ---------------------------------------------------------------- discount codes
+
+/** Newest first, at most 200. */
+export const discountCodes = (shopId: string) => apiFetch<DiscountCode[]>(`${shopPath(shopId)}/discounts`);
+export const discountReport = (shopId: string, q: ReportQuery) =>
+  report<ShopCodeReport>(`${shopPath(shopId)}/reports/discounts`, { ...q });
+export const createDiscount = (shopId: string, body: unknown) =>
+  apiFetch<DiscountCode>(`${shopPath(shopId)}/discounts`, { method: "POST", body });
+/** CANCELLED is for good to the dashboard, like in the app. */
+export const changeDiscount = (shopId: string, codeId: string, status: "ACTIVE" | "PAUSED" | "CANCELLED") =>
+  apiFetch<DiscountCode>(`${shopPath(shopId)}/discounts/${seg(codeId)}/status`, { method: "POST", body: { status } });
+
 // ---------------------------------------------------------------- stock
 
 export const inventory = (shopId: string, q: string) =>
@@ -202,6 +214,22 @@ export const updateTicketType = (eventId: string, typeId: string, body: unknown)
 /** A ticket that was ever bought or reserved is switched off instead. */
 export const removeTicketType = (eventId: string, typeId: string) =>
   apiFetch<unknown>(`${ticketingPath(eventId)}/ticket-types/${seg(typeId)}`, { method: "DELETE" });
+const promoPath = (eventId: string, codeId: string) => `${ticketingPath(eventId)}/promo-codes/${seg(codeId)}`;
+/** Oldest first. */
+export const promoCodes = (eventId: string) =>
+  apiFetch<{ items: PromoCode[] }>(`${ticketingPath(eventId)}/promo-codes`).then((p) => p.items);
+export const promoCodeReport = (eventId: string, q: ReportQuery) =>
+  report<PromoCodeReport>(`${eventPath(eventId)}/reports/promo-codes`, { ...q });
+export const createPromoCode = (eventId: string, body: unknown) =>
+  apiFetch<PromoCode>(`${ticketingPath(eventId)}/promo-codes`, { method: "POST", body });
+/** Replaces the rules: a limit, end date or ticket list that is left out goes away. */
+export const replacePromoCode = (eventId: string, codeId: string, body: unknown) =>
+  apiFetch<PromoCode>(promoPath(eventId, codeId), { method: "PUT", body });
+export const switchPromoCode = (eventId: string, codeId: string, active: boolean) =>
+  apiFetch<PromoCode>(promoPath(eventId, codeId), { method: "PATCH", body: { active } });
+/** A code that was ever used is paused instead; `deleted` is false then. */
+export const deletePromoCode = (eventId: string, codeId: string) =>
+  apiFetch<{ deleted: boolean }>(promoPath(eventId, codeId), { method: "DELETE" });
 export const ticketOrders = (eventId: string, query: { q?: string; page: number; size: number }) =>
   apiFetch<TicketOrderPage>(`${ticketingPath(eventId)}/order-desk`, { query });
 export const refundRequests = (eventId: string) =>

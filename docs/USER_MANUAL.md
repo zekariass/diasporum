@@ -388,8 +388,8 @@ If you run a business as well as your own shop, switch between them at the top. 
 | Orders | See graphs of sales and orders, find an order, **Accept order**, **Start getting it ready**, **Mark as sent** with the delivery company and tracking number, or cancel a new order and refund the buyer |
 | Returns | See how often things come back and why. **Approve** or decline a return, say when the parcel arrived and refund it, and answer problems buyers report before the deadline |
 | Messages | Read and answer people who wrote about your shop, events or directory profiles, with photos and files. **Archive** a conversation you are done with. **Message buyer** on an order starts one |
-| Products | See what sells best, add or change products with photos, sizes and prices, set the stock, **Pause** a product or **Put on sale** |
-| Events | See how tickets sell or who is going, and what you will be paid. **Create event**, change it, save it as a draft and **Publish** it. Set up **Ticket types** and search the **Guest list**. Under **Orders and refunds**, answer buyers who want their money back or refund tickets yourself. On **Edit event** you can cancel the event, or delete it while nobody is going |
+| Products | See what sells best, add or change products with photos, sizes and prices, set the stock, **Pause** a product or **Put on sale**. Under **Discount codes**, make codes for your shop and see what they sell |
+| Events | See how tickets sell or who is going, and what you will be paid. **Create event**, change it, save it as a draft and **Publish** it. Set up **Ticket types** and **Promo codes**, and search the **Guest list**. Under **Orders and refunds**, answer buyers who want their money back or refund tickets yourself. On **Edit event** you can cancel the event, or delete it while nobody is going |
 | Ads | See how often your ads are viewed and clicked, and what they cost. **Create campaign**, **Add funds** by card, **Pause** and **Resume** |
 | Directory | See how many people message you and save your business. **Create profile**, change its details and photos, add locations with opening hours, **Publish** or **Unpublish** it, and reply to reviews |
 | Money | See what you earned and what was paid out, what is on hold and why, and ask for the payout of an event |
@@ -397,9 +397,21 @@ If you run a business as well as your own shop, switch between them at the top. 
 
 Graphs cover 7 days, 30 days or 12 weeks. **Table** shows the same numbers as a list.
 
-What you see depends on your role in the business: for example, only owners and administrators can change prices or give ticket buyers their money back. Shipping labels, payout accounts and shop settings are in the app. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. For events, use the app to scan tickets and make promo codes.
+What you see depends on your role in the business: for example, only owners and administrators can change prices or give ticket buyers their money back. Shipping labels, payout accounts and shop settings are in the app. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. To scan tickets at the door, use the app too.
 
 The shop opens country by country. A country’s checkout or seller sign-up can be off until the platform switches it on.
+
+### Discount and promo codes
+
+Shop codes are under **Products → Discount codes**. Codes for tickets are on the event, under **Promo codes**.
+
+1. Choose **New code** and type the code buyers will enter.
+2. Choose what it gives: a percentage, an amount off, or free delivery (shop codes only).
+3. If you like, limit it: how many times it can be used, how many times per buyer, and the day it ends. A shop code can need a smallest order. A promo code can work for some tickets only. The example beside the form shows what the buyer pays.
+
+**Pause** stops a code until you choose **Turn back on**. A shop code can’t be changed once it is made: choose **End code** and make a new one. A promo code can be changed, and deleted while nobody has used it. Orders already placed keep their price.
+
+The graphs show what was sold with a code and how much money it took off. In a business, owners and administrators make shop codes, and editors can make promo codes as well. Listing managers and billing managers can see how shop codes are doing.
 
 ## Businesses and directory
 
