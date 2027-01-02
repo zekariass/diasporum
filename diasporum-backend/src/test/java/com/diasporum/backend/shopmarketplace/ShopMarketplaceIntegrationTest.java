@@ -305,6 +305,69 @@ class ShopMarketplaceIntegrationTest {
     }
 
     @Test
+    void buyersSeeTheDeliveryDaysOfFreeDeliveryToo() {
+        UUID zoneId = shipping.config(sellerUser, shopId).zones().getFirst().id();
+        shipping.saveMethod(sellerUser, shopId, zoneId, null, new ShippingMethodInput("Free", "FREE", null,
+                new ShippingRules(0L, null, null, null, 4, 6)));
+        // One order of 40.00 is above the first amount and below the second.
+        shipping.saveMethod(sellerUser, shopId, zoneId, null, new ShippingMethodInput("Reached", "FREE_ABOVE_THRESHOLD",
+                "USD", new ShippingRules(300L, null, 1000L, null, 2, 3)));
+        shipping.saveMethod(sellerUser, shopId, zoneId, null, new ShippingMethodInput("Below", "FREE_ABOVE_THRESHOLD",
+                "USD", new ShippingRules(300L, null, 9000L, null, 5, 7)));
+        carts.add(buyerUser, publishedProduct(media(sellerUser)).variants().getFirst().id(), 1, marketCountryId, "USD");
+        var address = carts.createAddress(buyerUser,
+                new AddressInput(marketCountryId, "9 Buyer Rd", null, "Town", null, "10001"));
+        CheckoutQuote quote = checkout.quote(buyerUser, new QuoteRequest(marketCountryId, "USD", address.id(),
+                "Buyer Name", null, Map.of(), List.of()));
+        assertEquals(List.of("Below 300 5-7", "Free 0 4-6", "Reached 0 2-3"), quote.groups().getFirst().shippingOptions()
+                .stream().filter(o -> !"FLAT_RATE".equals(o.methodType()))
+                .map(o -> o.name() + " " + o.amount().amountMinor() + " " + o.estimatedMinDays() + "-" + o.estimatedMaxDays())
+                .sorted().toList());
+    }
+
+    @Test
+    void aDeliveryMethodCanBeChangedWithoutNamingItsZone() throws Exception {
+        ShippingZoneView zone = shipping.config(sellerUser, shopId).zones().getFirst();
+        ShippingMethodView method = zone.methods().getFirst();
+        String path = "/api/v1/shop/seller/shops/" + shopId + "/shipping/methods/";
+        String body = """
+                {"name":"Express","methodType":"FREE","currencyCode":null,
+                 "rules":{"baseRateMinor":0,"transitMinDays":1,"transitMaxDays":2}}""";
+        mvc.perform(put(path + method.id()).with(asUser(sellerUser)).contentType("application/json").content(body))
+                .andExpect(status().isOk());
+        List<ShippingMethodView> now = shipping.config(sellerUser, shopId).zones().getFirst().methods();
+        assertEquals(List.of(method.id()), now.stream().map(ShippingMethodView::id).toList());
+        assertEquals("Express", now.getFirst().name());
+        // Free delivery keeps its days next to a rate of 0.
+        assertEquals(new ShippingRules(0L, null, null, null, 1, 2), now.getFirst().rules());
+
+        // A deleted one stays deleted.
+        shipping.deleteMethod(sellerUser, shopId, method.id());
+        for (UUID gone : List.of(method.id(), UUID.randomUUID())) {
+            mvc.perform(put(path + gone).with(asUser(sellerUser)).contentType("application/json").content(body))
+                    .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("METHOD_NOT_FOUND"));
+        }
+    }
+
+    @Test
+    void namesOfDeletedDeliveryAreasAndMethodsCanBeUsedAgain() {
+        ShippingMethodInput post = new ShippingMethodInput("Post", "FREE", null, null);
+        UUID zoneId = shipping.saveZone(sellerUser, shopId, null, "Europe", List.of(marketCountryId)).id();
+        UUID methodId = shipping.saveMethod(sellerUser, shopId, zoneId, null, post).id();
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> shipping.saveMethod(sellerUser, shopId, zoneId, null, post)).getStatusCode().value());
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> shipping.saveZone(sellerUser, shopId, null, "Europe", List.of(marketCountryId))).getStatusCode().value());
+
+        shipping.deleteMethod(sellerUser, shopId, methodId);
+        assertEquals("Post", shipping.saveMethod(sellerUser, shopId, zoneId, null, post).name());
+        shipping.deleteZone(sellerUser, shopId, zoneId);
+        ShippingZoneView again = shipping.saveZone(sellerUser, shopId, null, "Europe", List.of(marketCountryId));
+        assertEquals("Europe", again.name());
+        assertTrue(again.methods().isEmpty());
+    }
+
+    @Test
     void discountCodeAppliesAndDeactivates() {
         DiscountCode code = discounts.create(sellerUser, shopId, new DiscountCodeInput("SAVE10",
                 "PERCENTAGE", new BigDecimal("10"), "USD", null, null, null,
