@@ -29,7 +29,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Stripe Checkout (hosted page, card) for prepaid Premium terms, on the platform Stripe account.
+ * Stripe Checkout (hosted page, card) for prepaid Premium terms and one-time purchases such as ad
+ * budgets, on the platform Stripe account.
  * One Checkout Session in {@code mode=payment} per attempt; the app opens its URL in the same
  * in-app page as ArifPay and asks the API to confirm when it comes back.
  *
@@ -105,8 +106,10 @@ public class StripeBillingPaymentProvider implements PaymentProvider {
         // Minute precision: a retried request within the same minute sends identical parameters
         // under the same idempotency key, so Stripe returns the same session instead of a second one.
         Instant expiresAt = clock.instant().plus(sessionTtl).truncatedTo(ChronoUnit.MINUTES);
-        String back = returnUrl + (returnUrl.contains("?") ? "&" : "?") + "paymentId=" + command.paymentId();
-        String name = command.price() == null || command.price().planDisplayName() == null
+        String page = command.returnUrl() == null ? returnUrl : command.returnUrl();
+        String back = page + (page.contains("?") ? "&" : "?") + "paymentId=" + command.paymentId();
+        String name = command.description() != null ? command.description()
+                : command.price() == null || command.price().planDisplayName() == null
                 ? "Diasporum subscription" : "Diasporum " + command.price().planDisplayName();
 
         List<String[]> form = new ArrayList<>();
@@ -152,7 +155,7 @@ public class StripeBillingPaymentProvider implements PaymentProvider {
         details.put(HOSTED_CHECKOUT_URL, url);
         details.put(PROVIDER_PAYMENT_ID, sessionId);
         details.put(HOSTED_CHECKOUT_EXPIRES_AT, sessionExpiry.toString());
-        details.put(RETURN_URL_PREFIX, returnUrl);
+        details.put(RETURN_URL_PREFIX, page);
         return new PaymentInitiation(PROVIDER_KEY, "REQUIRES_ACTION",
                 "Complete the payment on Stripe's secure checkout page.", details);
     }

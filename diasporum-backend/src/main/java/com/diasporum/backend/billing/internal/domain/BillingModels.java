@@ -123,13 +123,15 @@ public final class BillingModels {
      * Everything a provider needs to start collecting one payment. The order
      * and payment rows already exist in PENDING when this is handed over.
      * {@code price} is null for a one-time purchase (V106), which carries a
-     * {@code description} for the provider's checkout page instead.
+     * {@code description} for the provider's checkout page instead. {@code returnUrl} is
+     * where a hosted checkout sends the customer back to; null is the provider's own page,
+     * which leads back to the app.
      */
     public record CheckoutCommand(UUID userId, UUID countryId, String countryIso2,
             PriceOption price, String providerKey, String method, UUID orderId,
             UUID paymentId, BigDecimal amount, String currencyCode,
             Map<String, Object> providerConfig, String payerEmail, String payerPhone,
-            String description) {
+            String description, String returnUrl) {
 
         /** A subscription term: the provider describes it from {@code price}. */
         public CheckoutCommand(UUID userId, UUID countryId, String countryIso2,
@@ -137,7 +139,7 @@ public final class BillingModels {
                 UUID paymentId, BigDecimal amount, String currencyCode,
                 Map<String, Object> providerConfig, String payerEmail, String payerPhone) {
             this(userId, countryId, countryIso2, price, providerKey, method, orderId, paymentId,
-                    amount, currencyCode, providerConfig, payerEmail, payerPhone, null);
+                    amount, currencyCode, providerConfig, payerEmail, payerPhone, null, null);
         }
     }
 

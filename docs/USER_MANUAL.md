@@ -380,7 +380,7 @@ Your seller dashboard has:
 
 Open `/business` on the Diasporum website and sign in with the email and password you use in the app. If you sign in with Google or Apple, choose **Forgot password** on the app’s sign-in screen first to set a password.
 
-If you run a business as well as your own shop, switch between them at the top. There are four pages:
+If you run a business as well as your own shop, switch between them at the top. There are five pages:
 
 | Page | What you can do |
 | --- | --- |
@@ -388,10 +388,11 @@ If you run a business as well as your own shop, switch between them at the top. 
 | Orders | See graphs of sales and orders, find an order, **Accept order**, **Start getting it ready**, **Mark as sent** with the delivery company and tracking number, or cancel a new order and refund the buyer |
 | Products | See what sells best, add or change products with photos, sizes and prices, set the stock, **Pause** a product or **Put on sale** |
 | Events | See how tickets sell or who is going, and what you will be paid. **Create event**, change it, save it as a draft and **Publish** it. Set up **Ticket types** and search the **Guest list** |
+| Ads | See how often your ads are viewed and clicked, and what they cost. **Create campaign**, **Add funds** by card, **Pause** and **Resume** |
 
 Graphs cover 7 days, 30 days or 12 weeks. **Table** shows the same numbers as a list.
 
-What you see depends on your role in the business: for example, only owners and administrators can change prices. Shipping labels, returns, messages to buyers, payouts and shop settings are in the app, and so are ads, the directory and your team. For events, use the app to scan tickets, give refunds, make promo codes, ask for a payout, and cancel or delete an event.
+What you see depends on your role in the business: for example, only owners and administrators can change prices. Shipping labels, returns, messages to buyers, payouts and shop settings are in the app, and so are the directory and your team. For events, use the app to scan tickets, give refunds, make promo codes, ask for a payout, and cancel or delete an event.
 
 The shop opens country by country. A country’s checkout or seller sign-up can be off until the platform switches it on.
 
@@ -542,9 +543,23 @@ Targeting options:
 
 On a campaign you can **Pause**, **Resume**, **Edit**, **Add ad**, **Withdraw from review** or **Cancel**. The analytics show impressions, clicks, click-through rate and spend.
 
+### Advertise from the website
+
+Open **Ads** on the business dashboard (see Run your shop on the website). Owners, administrators and editors can use it.
+
+1. Tap **Create campaign** and choose a product, an event or your business. Your personal account can also advertise a post.
+2. Write the headline, choose the button, and choose who sees it: everyone in a country, everyone from a country, or communities you pick.
+3. Choose a budget. Each amount shows about how many views it buys. Then choose when the ad runs.
+4. Tap **Send for review**, or **Save as draft**.
+5. When the ad is approved, tap **Add funds** and pay by card. The ad starts at once, or on the day you chose.
+
+You can add funds again at any time, also after the money has run out. An ad is only shown to people who can open what it advertises, so an event or a business must be published for everyone in its country.
+
+Ads made on the website are paid per 1,000 views. Ads made in the app show up too, and you can pay for them, pause them and stop them on the website. An ad with its own pictures, a price per click, a fixed daily price or other targeting can only be changed in the app.
+
 ### Paying for ads
 
-The **Billing** page shows your deposits and spend. Once a campaign is approved, tap **Add funds** on it. In most countries you buy a pack of views through the App Store or Google Play. In Ethiopia you choose an amount and pay with ArifPay or a manual transfer (see Ways to pay). Campaigns spend from that balance. Campaigns with a fixed daily price or a price per click can’t be paid through the app stores; the Diasporum team helps with those. On a business plan with included ad views, those pay first.
+The **Billing** page shows your deposits and spend. Once a campaign is approved, tap **Add funds** on it. In most countries you buy a pack of views through the App Store or Google Play. In Ethiopia you choose an amount and pay with ArifPay or a manual transfer (see Ways to pay). Campaigns spend from that balance. Campaigns with a fixed daily price or a price per click can’t be paid through the app stores; pay for those by card on the website. On a business plan with included ad views, those pay first.
 
 ### What members see
 
@@ -701,7 +716,7 @@ Open **Plans and billing**. Changes apply right away, without a new app version,
 - **Prices**: add a monthly and a yearly price per country, or one for all other countries. For phones, enter the store product ID and set the same amount in App Store Connect and Google Play, because the store charges its own price. A warning shows when yearly is no cheaper than twelve months. To change a price, add the new one and retire the old one; people already paying keep the old price.
 - **Businesses → Who has what**: search a business, choose its plan and, if you like, its last day. Use this once a business has paid you.
 
-Members can pay for boosts and ads with their own money only when **Create ad campaign** (under **Reach**) is included in their plan. Switch it on for the **Free** plan too if everyone should be able to pay for boosts.
+Members can pay for boosts and ads with their own money only when **Create ad campaign** (under **Reach**) is included in their plan. Switch it on for the **Free** plan too if everyone should be able to pay for boosts, and for **Business Free** if every business should be able to advertise. It is off for Business Free until you do, and a business then sees “Your plan doesn’t include ads” when it sends one.
 
 **Payment methods** (button at the top of **Plans and billing**) sets how members pay for Premium, ads and boosts:
 
@@ -771,6 +786,8 @@ Secrets are marked. Durations use ISO format, for example `PT15M` (15 minutes) o
 | `DIASPORUM_TRANSLATION_PROVIDER`, `OPENAI_API_KEY` or `GOOGLE_TRANSLATE_API_KEY` | Keys | `openai` | Post translation: `openai`, `google`, or empty to turn it off |
 | `DIASPORUM_MATCHMAKING_HANDLE_SECRET` | Yes | required | Protects dating profile handles; make it with `openssl rand -base64 32` |
 | `STRIPE_SECRET_KEY`, `STRIPE_TICKETS_WEBHOOK_SECRET` | Yes | none | Paid event tickets. Without them only free tickets work. |
+| `STRIPE_BILLING_WEBHOOK_SECRET`, `DIASPORUM_BILLING_STRIPE_RETURN_URL` | The first | none | Card payment for ads on the website, together with `STRIPE_SECRET_KEY`. The second must be an https address. |
+| `DIASPORUM_BILLING_WEB_RETURN_URL` |  | none (local: `http://localhost:3000/business/paid`) | Where a payment started on the website comes back to: `https://<site>/business/paid`. Without it the website can’t take payments for ads. |
 | `PAYOUT_DATA_ENCRYPTION_KEY` | Yes | none | Encrypts organisers’ and sellers’ payout details; required for payouts |
 | `DIASPORUM_TICKET_ALLOWED_CURRENCIES` |  | GBP, USD, CAD, EUR, AUD | Ticket currencies |
 | `DIASPORUM_SHOP_STRIPE_*`, `DIASPORUM_SHOP_SHIPPO_*` | Yes | none | Shop payments and shipping labels |
@@ -827,7 +844,8 @@ Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clip
    4. Set `ADMOB_PUBLISHER_ID` on the website.
    5. Turn the switch on in the admin console.
 5. **Payments.** Tickets: Stripe keys on the server and the publishable key in the app. Shop: Stripe or ArifPay, plus payment routes in the admin console (checkout offers nothing until a route exists). The step-by-step guide is `diasporum-backend/docs/shop-payments/deployment-and-migration.md`. Premium and boosts: RevenueCat on both sides, with a product in each store for every Premium price and boost pack, and the RevenueCat webhook pointing at the server. Ethiopia: the ArifPay key, a veritas.et key, and the receiving accounts under **Plans and billing → Payment methods**.
-6. **Email, storage, live chat and translation.** Set the mail provider, R2 and the translation provider, and run Centrifugo for live chat: TLS in front of it, the same API key and token secret as the server, and its API kept off the internet (see `centrifugo/README.md`).
+6. **Card payment for ads on the website.** Set `STRIPE_SECRET_KEY`, `STRIPE_BILLING_WEBHOOK_SECRET`, `DIASPORUM_BILLING_STRIPE_RETURN_URL` and `DIASPORUM_BILLING_WEB_RETURN_URL` on the server. In Stripe, send checkout session events to `/api/v1/billing/webhooks/stripe`. Then make the provider active with `PUT /api/v1/admin/payments/providers/STRIPE`. Each country also needs a price per 1,000 views on the **Ad pricing** page. A refund made in the Stripe dashboard is not taken out of the ad’s budget by itself: record an adjustment through the admin API.
+7. **Email, storage, live chat and translation.** Set the mail provider, R2 and the translation provider, and run Centrifugo for live chat: TLS in front of it, the same API key and token secret as the server, and its API kept off the internet (see `centrifugo/README.md`).
 
 ### Release the mobile app
 
@@ -865,6 +883,7 @@ Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clip
 | Paid tickets don’t appear | Stripe is not configured on the server. |
 | Shop checkout shows no payment method | No payment routes are set for that country. |
 | Members can’t pay for Premium or boosts | Open **Plans and billing → Payment methods**: it says what is missing. Outside Ethiopia it is RevenueCat, the store products or, for boosts, a boost pack. |
+| “You can’t add funds here” on the website | Set the Stripe and return address settings for ads (see Turn on each service) and make the STRIPE provider active. The country’s Stripe capability must be enabled too. |
 | Ads never go live | In MANUAL funding mode the campaign needs funds: the advertiser pays with **Add funds**, or an admin verifies the transfer under **Plans and billing → Payment proofs** or records a deposit through the admin API. |
 | Google ads don’t show | The switch is off, the viewer is a subscriber, the AdMob unit id is missing, or Google had no ad to fill. |
 | Links open the website, not the app | Set APPLE\_TEAM\_ID and the Android signing fingerprints on the web server, then make a new app build. |

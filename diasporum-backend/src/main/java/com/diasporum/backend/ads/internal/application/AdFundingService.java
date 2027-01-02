@@ -74,7 +74,8 @@ public class AdFundingService {
         CampaignRow row = access.requireOwnCampaign(actor, campaignId, false);
         long funded = repository.credits(campaignId);
         long due = amountDue(row, funded);
-        String reason = notFundableReason(row, due);
+        boolean topUp = canTopUp(row, platform);
+        String reason = notFundableReason(row, due, topUp);
         List<FundingMethodView> methods = List.of();
         List<BoostPackView> packs = List.of();
         String payWith = null;
@@ -91,15 +92,40 @@ public class AdFundingService {
                     .toList();
             if (methods.isEmpty()) reason = "AD_NO_PAYMENT_METHOD";
         }
-        long min = "FLAT".equals(row.chargeModel()) ? due : Math.min(due, 1);
+        long min = topUp ? minTopUp(row) : "FLAT".equals(row.chargeModel()) ? due : Math.min(due, 1);
+        long max = topUp ? maxTopUp(row, due) : due;
         return new FundingView(campaignId, row.status(), row.chargeModel(), row.currencyCode(), funded, due, min,
-                due, reason == null, reason, methods, payWith, packs);
+                max, reason == null, reason, methods, payWith, packs);
     }
 
     /** Packs are views at the campaign's CPM, and never more than its budget still needs. */
     private static boolean fits(CampaignRow row, BoostPackView pack, long due) {
         return "CPM".equals(row.chargeModel()) && row.bidAmountMinor() != null
                 && AdBoostPackService.worthMinor(pack, row.bidAmountMinor()) <= due;
+    }
+
+    /**
+     * On the website the advertiser chooses the amount when paying, so it may go above the planned
+     * budget, which then grows with the payment (see {@link #onPaid}). Not for a fixed fee,
+     * nor for boosts paid by a plan or a store pack: what those buy was agreed beforehand.
+     */
+    private static boolean canTopUp(CampaignRow row, String platform) {
+        return platform != null && "WEB".equalsIgnoreCase(platform.trim()) && hasGrowingBudget(row);
+    }
+
+    private static boolean hasGrowingBudget(CampaignRow row) {
+        return !"FLAT".equals(row.chargeModel()) && row.bidAmountMinor() != null && !row.freeBoost()
+                && row.boostPackId() == null;
+    }
+
+    /** 1,000 views or 10 clicks: card providers refuse payments of a few pence. */
+    private static long minTopUp(CampaignRow row) {
+        return row.bidAmountMinor() * ("CPC".equals(row.chargeModel()) ? 10 : 1);
+    }
+
+    /** 10 million views or 100,000 clicks, against a slip of the hand. */
+    private static long maxTopUp(CampaignRow row, long due) {
+        return Math.max(due, row.bidAmountMinor() * ("CPC".equals(row.chargeModel()) ? 100_000 : 10_000));
     }
 
     /** Starts a deposit: creates the billing order and hands back what the app must do next. */
@@ -114,10 +140,11 @@ public class AdFundingService {
         String key = request.idempotencyKey() == null ? null : request.idempotencyKey().trim();
         if (key == null || key.isEmpty() || key.length() > 120) throw bad("IDEMPOTENCY_KEY_REQUIRED");
         // No row lock: the provider call below may be a slow HTTP request, and delivery locks the
-        // campaign row. Two concurrent deposits can at worst overfund; the extra stays on the ledger.
+        // campaign row. Two concurrent deposits can at worst overfund; the budget then grows.
         CampaignRow row = access.requireOwnCampaign(actor, campaignId, false);
         long due = amountDue(row, repository.credits(campaignId));
-        String reason = notFundableReason(row, due);
+        boolean topUp = canTopUp(row, platform);
+        String reason = notFundableReason(row, due, topUp);
         if (reason != null) throw conflict(reason);
         BoostPackView agreed = boostPacks.agreed(row, due).filter(p -> p.id().equals(request.packId())).orElse(null);
         BoostPackView pack = agreed != null || request.packId() == null ? agreed
@@ -126,7 +153,10 @@ public class AdFundingService {
         long amount = agreed != null ? due : pack != null ? AdBoostPackService.worthMinor(pack, row.bidAmountMinor())
                 : request.amountMinor() == null ? 0 : request.amountMinor();
         boolean flat = "FLAT".equals(row.chargeModel());
-        if (amount <= 0 || amount > due || (flat && amount != due)) throw bad("AD_DEPOSIT_AMOUNT_INVALID");
+        if (amount < (topUp ? minTopUp(row) : 1) || amount > (topUp ? maxTopUp(row, due) : due)
+                || (flat && amount != due)) {
+            throw bad("AD_DEPOSIT_AMOUNT_INVALID");
+        }
         BigDecimal major = toMajor(amount, row.currencyCode());
         var checkout = purchases.startOneTimePurchase(new BillingPurchasesApi.PurchaseCommand(actor,
                 BillingPurchasesApi.PURPOSE_AD_DEPOSIT, campaignId, major, row.currencyCode(), DESCRIPTION,
@@ -181,6 +211,7 @@ public class AdFundingService {
         }
         access.audit(event.userId(), "AD_CAMPAIGN_DEPOSIT_PAID", row.id(), Map.of("amountMinor", amount,
                 "currency", row.currencyCode(), "billingOrderId", event.orderId()));
+        if (hasGrowingBudget(row)) repository.raiseBudgetToCredits(row.id());
         // A slow payment must not eat the days of a boost that has not started.
         repository.restartUnseenBoost(row.id());
         CampaignRow fresh = repository.campaign(row.id(), false).orElseThrow();
@@ -221,10 +252,10 @@ public class AdFundingService {
         return Math.max(0, target - funded);
     }
 
-    private static String notFundableReason(CampaignRow row, long due) {
+    private static String notFundableReason(CampaignRow row, long due, boolean topUp) {
         if (!FUNDABLE.contains(row.status())) return "AD_CAMPAIGN_NOT_FUNDABLE";
         if (!row.endsAt().isAfter(Instant.now())) return "AD_SCHEDULE_ENDED";
-        if (due <= 0) return "AD_CAMPAIGN_FULLY_FUNDED";
+        if (due <= 0 && !topUp) return "AD_CAMPAIGN_FULLY_FUNDED";
         if (fractionDigits(row.currencyCode()) < 0) return "AD_CURRENCY_NOT_PAYABLE";
         return null;
     }

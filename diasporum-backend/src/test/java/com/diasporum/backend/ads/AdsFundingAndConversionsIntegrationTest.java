@@ -59,6 +59,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -90,6 +92,7 @@ class AdsFundingAndConversionsIntegrationTest {
     static final AtomicInteger SESSIONS = new AtomicInteger();
     static volatile String sessionStatus = "PENDING";
     static volatile String sessionTotal = "50.00";
+    static volatile String sessionRequest = "";
 
     static {
         try {
@@ -104,7 +107,7 @@ class AdsFundingAndConversionsIntegrationTest {
     private static void handle(HttpExchange exchange) throws IOException {
         String body;
         if ("POST".equals(exchange.getRequestMethod())) {
-            exchange.getRequestBody().readAllBytes();
+            sessionRequest = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             String id = "AD-S-" + SESSIONS.incrementAndGet();
             body = "{\"error\":false,\"msg\":\"\",\"data\":{\"sessionId\":\"" + id
                     + "\",\"paymentUrl\":\"https://checkout.arifpay.test/" + id + "\",\"totalAmount\":50}}";
@@ -133,6 +136,7 @@ class AdsFundingAndConversionsIntegrationTest {
         registry.add("diasporum.billing.arifpay.api-key", () -> "test-merchant-key");
         registry.add("diasporum.billing.arifpay.return-url",
                 () -> "https://api.diasporum.test/api/v1/billing/checkout/return");
+        registry.add("diasporum.billing.web-return-url", () -> "https://diasporum.test/business/paid");
         registry.add("diasporum.billing.arifpay.notify-url",
                 () -> "https://api.diasporum.test/api/v1/billing/webhooks/arifpay");
     }
@@ -393,6 +397,82 @@ class AdsFundingAndConversionsIntegrationTest {
         confirmations.reconcilePending();
         assertEquals(5_000, deposits(id));
         assertEquals("AD_CAMPAIGN_FULLY_FUNDED", funding.funding(advertiser, id).reason());
+    }
+
+    @Test
+    void onTheWebsiteTheAdvertiserChoosesTheAmountAndTheBudgetGrowsWithIt() throws Exception {
+        UUID id = approved("CPC", 50_000);
+        // Ten clicks at least; the app keeps to the planned budget.
+        var offer = funding.funding(advertiser, id, "WEB");
+        assertEquals(50_000, offer.amountDueMinor());
+        assertEquals(5_000, offer.minAmountMinor());
+        assertEquals(50_000_000, offer.maxAmountMinor());
+        assertEquals(50_000, funding.funding(advertiser, id).maxAmountMinor());
+        for (long amount : new long[] {4_999, 50_000_001}) {
+            assertEquals("AD_DEPOSIT_AMOUNT_INVALID", code(() -> funding.startDeposit(advertiser, id,
+                    new DepositRequest(amount, "ARIFPAY", null, null, "w-" + amount), "WEB")));
+        }
+
+        // Half of the plan starts it, and the rest stays due.
+        payOnTheWebsite(id, 25_000);
+        assertEquals("ACTIVE", statusOf(id));
+        assertEquals(25_000, funding.funding(advertiser, id, "WEB").amountDueMinor());
+        assertEquals(50_000, ads.get(advertiser, id).budgetLimitMinor());
+
+        // More than the plan: all of it can be spent.
+        payOnTheWebsite(id, 100_000);
+        assertEquals(125_000, ads.get(advertiser, id).budgetLimitMinor());
+        assertEquals(125_000, ads.get(advertiser, id).availableMinor());
+
+        // Used up, and paid on: it runs again. In the app there is nothing left to pay.
+        jdbc.update("UPDATE ad_campaigns SET total_spend_minor=125000,status='BUDGET_EXHAUSTED' WHERE id=?", id);
+        assertEquals("AD_CAMPAIGN_FULLY_FUNDED", funding.funding(advertiser, id, "android").reason());
+        assertEquals("AD_CAMPAIGN_FULLY_FUNDED", code(() -> funding.startDeposit(advertiser, id,
+                new DepositRequest(5_000L, "ARIFPAY", null, null, "w-app"))));
+        assertTrue(funding.funding(advertiser, id, "WEB").fundable());
+        payOnTheWebsite(id, 5_000);
+        assertEquals("ACTIVE", statusOf(id));
+        assertEquals(5_000, ads.get(advertiser, id).availableMinor());
+
+        // A fixed fee stays what it is.
+        UUID flat = approved("FLAT", 0);
+        assertEquals(5_000, funding.funding(advertiser, flat, "WEB").minAmountMinor());
+        assertEquals(5_000, funding.funding(advertiser, flat, "WEB").maxAmountMinor());
+        assertEquals("AD_DEPOSIT_AMOUNT_INVALID", code(() -> funding.startDeposit(advertiser, flat,
+                new DepositRequest(6_000L, "ARIFPAY", null, null, "w-flat"), "WEB")));
+    }
+
+    @Test
+    void withoutAPageToComeBackToTheWebsiteOffersNoHostedCheckout() {
+        UUID id = approved("CPC", 50_000);
+        Object target = AopTestUtils.getUltimateTargetObject(ctx.getBean(BillingPurchasesApi.class));
+        Object page = ReflectionTestUtils.getField(target, "webReturnUrl");
+        ReflectionTestUtils.setField(target, "webReturnUrl", null);
+        try {
+            assertEquals(List.of("BANK_TRANSFER"), funding.funding(advertiser, id, "WEB").methods().stream()
+                    .map(m -> m.providerKey()).toList());
+            assertEquals("PAYMENT_PROVIDER_NOT_AVAILABLE", code(() -> funding.startDeposit(advertiser, id,
+                    new DepositRequest(5_000L, "ARIFPAY", null, null, "w-none"), "WEB")));
+            assertEquals(2, funding.funding(advertiser, id).methods().size());
+        } finally {
+            ReflectionTestUtils.setField(target, "webReturnUrl", page);
+        }
+    }
+
+    /** Pays on the provider's page and comes back to the website. */
+    private void payOnTheWebsite(UUID campaignId, long amountMinor) throws Exception {
+        sessionStatus = "PENDING";
+        String body = mvc.perform(post("/api/v1/ads/campaigns/" + campaignId + "/deposits").with(asUser(advertiser))
+                        .header("X-Client-Platform", "WEB").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amountMinor\":" + amountMinor + ",\"providerKey\":\"ARIFPAY\","
+                                + "\"idempotencyKey\":\"" + UUID.randomUUID() + "\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String paymentId = new tools.jackson.databind.ObjectMapper().readTree(body).get("paymentId").asString();
+        assertTrue(sessionRequest.contains("https://diasporum.test/business/paid?paymentId=" + paymentId
+                + "&result=success"), sessionRequest);
+        sessionStatus = "SUCCESS";
+        sessionTotal = new BigDecimal(amountMinor).movePointLeft(2).toPlainString();
+        assertEquals("SUCCEEDED", confirmations.confirmForUser(advertiser, UUID.fromString(paymentId)).status());
     }
 
     @Test

@@ -52,7 +52,8 @@ export function todayItems(data: {
   if (ads && ads.waitingForFunds > 0) {
     items.push({
       key: "ads", title: `${plural(ads.waitingForFunds, "approved ad is", "approved ads are")} waiting to start`,
-      detail: "They start once you add funds in the app",
+      detail: ads.waitingForFunds === 1 ? "It starts once you add funds" : "They start once you add funds",
+      action: { label: "See ads", page: "ads", query: {} },
     });
   }
   if (directory && directory.unansweredReviews > 0) {

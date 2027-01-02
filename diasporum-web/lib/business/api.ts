@@ -1,10 +1,12 @@
 import "server-only";
 import { apiFetch, type ApiRequest } from "@/lib/api/server";
 import { isApiError } from "@/lib/api/types";
+import type { CampaignView } from "@/lib/ads/types";
 import { seg } from "./access";
 import type {
-  AdDailyReport, AttributeDefinition, Category, DirectoryDailyReport, EventCategory, EventDailyReport, EventDetail, GuestPage,
-  InventoryRow, ManagedEventPage, Market, MyCommunity, Page, ParticipantPage, ProductCounts, SellerOrderDetail,
+  AdCheckout, AdDailyReport, AdDeposit, AdFunding, AdMetricRow, AdPricing, AttributeDefinition, Category, DirectoryDailyReport,
+  DirectoryProfile, EventCategory, EventDailyReport, EventDetail, GuestPage, InventoryRow, ManagedEventPage, Market,
+  MyCommunity, OwnPost, Page, ParticipantPage, Place, ProductCounts, SellerOrderDetail,
   SellerOrderSummary, SellerProduct, SellerProductRow, Shipment, ShopDailyReport, ShopDashboard, ShopProductReport,
   SingleEventReport, TicketSales, TicketSettings, TicketSummary, TicketType,
 } from "./types";
@@ -142,3 +144,48 @@ export const ticketSummary = (eventId: string) => apiFetch<TicketSummary>(`${tic
 export const ticketSales = (eventId: string) => apiFetch<TicketSales>(`${ticketingPath(eventId)}/sales-breakdown`);
 export const ticketGuests = (eventId: string, query: { q?: string; page: number; size: number }) =>
   apiFetch<GuestPage>(`${ticketingPath(eventId)}/guests`, { query });
+
+// ---------------------------------------------------------------- ads
+
+const campaignPath = (campaignId: string) => `/ads/campaigns/${seg(campaignId)}`;
+/** Tells the backend to offer what can be paid on a website, and to bring the payer back to it. */
+const WEB = { "X-Client-Platform": "WEB" };
+
+/** The newest campaigns (at most 200) the signed-in person may manage, of every account. */
+export const campaigns = () => apiFetch<{ items: CampaignView[] }>("/ads/campaigns").then((c) => c.items);
+export const createCampaign = (body: unknown) => apiFetch<CampaignView>("/ads/campaigns", { method: "POST", body });
+export const updateCampaign = (campaignId: string, body: unknown) =>
+  apiFetch<CampaignView>(campaignPath(campaignId), { method: "PUT", body });
+export const deleteCampaign = (campaignId: string) => apiFetch<unknown>(campaignPath(campaignId), { method: "DELETE" });
+export const changeCampaign = (campaignId: string, change: "submit" | "withdraw" | "pause" | "resume" | "cancel") =>
+  apiFetch<CampaignView>(`${campaignPath(campaignId)}/${change}`, { method: "POST" });
+export const addCreative = (campaignId: string, body: unknown) =>
+  apiFetch<unknown>(`${campaignPath(campaignId)}/creatives`, { method: "POST", body });
+export const updateCreative = (creativeId: string, body: unknown) =>
+  apiFetch<unknown>(`/ads/creatives/${seg(creativeId)}`, { method: "PUT", body });
+export const campaignMetrics = (campaignId: string, query: { from: string; to: string }) =>
+  apiFetch<{ items: AdMetricRow[] }>(`${campaignPath(campaignId)}/metrics`, { query }).then((m) => m.items);
+export const adPricing = () => apiFetch<AdPricing>("/ads/pricing");
+export const adPlacements = () => apiFetch<{ items: { code: string }[] }>("/ads/placements").then((p) => p.items.map((i) => i.code));
+export const adButtons = () => apiFetch<{ items: { code: string; label: string }[] }>("/ads/call-to-actions").then((c) => c.items);
+
+export const adFunding = (campaignId: string) => apiFetch<AdFunding>(`${campaignPath(campaignId)}/funding`, { headers: WEB });
+export const startAdPayment = (campaignId: string, body: { amountMinor: number; providerKey: string; idempotencyKey: string }) =>
+  apiFetch<AdCheckout>(`${campaignPath(campaignId)}/deposits`, { method: "POST", headers: WEB, body });
+/** The signed-in person's latest 50 payments for ads. */
+export const adDeposits = () => apiFetch<{ items: AdDeposit[] }>("/ads/deposits").then((d) => d.items);
+/** Has the backend ask the payment provider whether it was paid. */
+export const confirmPayment = (paymentId: string) =>
+  apiFetch<{ status: string }>(`/me/billing/payments/${seg(paymentId)}/confirm`, { method: "POST" });
+
+// ---------------------------------------------------------------- what an ad can show, and to whom
+
+export const directoryProfiles = (businessAccountId: string | null) =>
+  apiFetch<Page<DirectoryProfile>>("/me/businesses", { query: { businessAccountId, size: 50 } })
+    .then((b) => b.items.filter((p) => p.businessAccountId === businessAccountId));
+export const ownPosts = () => apiFetch<Page<OwnPost>>("/feed/mine", { query: { size: 50 } }).then((p) => p.items);
+export const findCommunities = (search: string) =>
+  apiFetch<{ items: Place[] }>("/taxonomy/communities", { query: { active: true, search, size: 20 } }).then((c) => c.items);
+export const community = (communityId: string) => apiFetch<Place>(`/taxonomy/communities/${seg(communityId)}`);
+export const countries = () => apiFetch<{ items: Place[] }>("/taxonomy/countries", { query: { active: true, size: 200 } }).then((c) => c.items);
+export const country = (countryId: string) => apiFetch<Place>(`/taxonomy/countries/${seg(countryId)}`);

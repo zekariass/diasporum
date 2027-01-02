@@ -15,12 +15,16 @@ public enum CheckoutRoute {
 
     public static final List<String> PLATFORMS = List.of("IOS", "ANDROID");
 
+    public static boolean isWeb(String platform) {
+        return platform != null && "WEB".equalsIgnoreCase(platform.trim());
+    }
+
     public static CheckoutRoute of(String platform, CountryBillingSettings settings) {
         String key = platform == null ? "" : platform.trim().toUpperCase(Locale.ROOT);
         if (PLATFORMS.contains(key)) {
             return settings != null && settings.localPaymentPlatforms().contains(key) ? LOCAL : STORE;
         }
-        return "WEB".equals(key) ? LOCAL : ANY;
+        return isWeb(platform) ? LOCAL : ANY;
     }
 
     public boolean offers(ProviderCapability capability) {

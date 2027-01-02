@@ -438,3 +438,76 @@ export interface ParticipantPage {
   items: { profile: { id: string; username: string | null; displayName: string | null }; rsvpStatus: string }[];
   counts: EventCounts;
 }
+
+// ---------------------------------------------------------------- ads (campaigns: lib/ads/types.ts)
+
+/** `GET /ads/pricing`: what ads cost in the signed-in person's country. */
+export interface AdPricing {
+  rates: { chargeModel: string; rateMinor: number; currencyCode: string }[];
+}
+
+/** `GET /ads/campaigns/{id}/metrics`: one row per day, ad, place and community. */
+export interface AdMetricRow {
+  /** Day in the campaign's own timezone. */
+  date: string;
+  impressions: number;
+  clicks: number;
+}
+
+/** `GET /ads/campaigns/{id}/funding` */
+export interface AdFunding {
+  currencyCode: string;
+  amountDueMinor: number;
+  minAmountMinor: number;
+  maxAmountMinor: number;
+  fundable: boolean;
+  reason: string | null;
+  methods: AdPaymentMethod[];
+}
+
+export interface AdPaymentMethod {
+  providerKey: string;
+  displayName: string;
+  methods: string[];
+  /** A transfer the person makes themselves; done in the app. */
+  requiresManualVerification: boolean;
+}
+
+/** `POST /ads/campaigns/{id}/deposits` */
+export interface AdCheckout {
+  paymentId: string;
+  status: string;
+  details: { paymentUrl?: string } | null;
+}
+
+/** `GET /ads/deposits` */
+export interface AdDeposit {
+  paymentId: string;
+  campaignId: string;
+  status: string;
+}
+
+/** A community or country to show ads in. */
+export interface Place {
+  id: string;
+  name: string;
+}
+
+/** `GET /me/businesses` (the parts used here). */
+export interface DirectoryProfile {
+  id: string;
+  name: string;
+  status: string;
+  countryId: string;
+  visibilityScope: string;
+  businessAccountId: string | null;
+}
+
+/** `GET /feed/mine` (the parts used here). */
+export interface OwnPost {
+  sourceId: string;
+  communityId: string | null;
+  title: string | null;
+  body: string | null;
+  publishedAt: string;
+}
