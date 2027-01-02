@@ -46,6 +46,7 @@ export function FieldError({ text }: { text?: string | null }) {
 export function TicketTypeEditor({
   visible,
   eventId,
+  eventStartsAt,
   currencyCode,
   feeModel,
   existing,
@@ -54,6 +55,7 @@ export function TicketTypeEditor({
 }: {
   visible: boolean;
   eventId: string;
+  eventStartsAt?: string;
   currencyCode: string;
   /** The event's effective fee model, for the fee preview. */
   feeModel: FeePaidBy;
@@ -76,7 +78,7 @@ export function TicketTypeEditor({
   const priceChanged = !!initialPrice && (draft.free !== initialPrice.free || draft.price !== initialPrice.price);
 
   const save = async () => {
-    const req = ticketTypeRequest(draft, existing, currencyCode);
+    const req = ticketTypeRequest(draft, existing, currencyCode, eventStartsAt);
     if (!req.ok) {
       setErrors(req.errors);
       setError(req.error);
@@ -182,9 +184,7 @@ export function TicketTypeEditor({
         optional
       />
       <ThemedText type="small" themeColor="textSecondary" style={styles.note}>
-        {existing
-          ? "Sales close at the end of this day. Leaving it empty keeps the current end."
-          : "Sales close at the end of this day. Leave empty to keep selling until the event starts."}
+        Sales close at the end of this day. Leave empty to keep selling until the event starts.
       </ThemedText>
       <FieldError text={errors.salesEnd} />
       {existing ? (

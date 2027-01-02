@@ -44,6 +44,8 @@ export function RevenueCatProvider({
     if (!apiKey) return;
 
     RNPurchases.configure({ apiKey, appUserID: userId ?? null });
+    // Children wait for this: the SDK throws when it is used before configure().
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setConfigured(true);
   }, [userId]);
 

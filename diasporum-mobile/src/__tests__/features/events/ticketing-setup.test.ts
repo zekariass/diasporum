@@ -23,6 +23,7 @@ import {
   parseMoney,
   promoDiscountLabel,
   draftFromPromo,
+  draftFromTicketType,
   promoRequest,
   setupErrorMessage,
   ticketTypeRequest,
@@ -144,6 +145,34 @@ describe("ticketTypeRequest", () => {
       ok: true,
       body: { quantityTotal: 10, active: false },
     });
+  });
+});
+
+describe("ticketTypeRequest on fields that were emptied", () => {
+  const startsAt = "2099-06-01T18:00:00Z";
+
+  it("clears the description instead of keeping the old one", () => {
+    const stored = type({ description: "Includes dinner" });
+    const d = draftFromTicketType(stored);
+    expect(ticketTypeRequest(d, stored, "GBP", startsAt)).toMatchObject({ body: { description: "Includes dinner" } });
+    expect(ticketTypeRequest({ ...d, description: " " }, stored, "GBP", startsAt)).toMatchObject({ body: { description: "" } });
+  });
+
+  it("sells from now until the event starts, and leaves untouched dates alone", () => {
+    const stored = type({ salesStartAt: "2099-02-01T00:00:00Z", salesEndAt: "2099-03-01T00:00:00Z" });
+    const d = draftFromTicketType(stored);
+    const same = ticketTypeRequest(d, stored, "GBP", startsAt);
+    expect(same.ok && ("salesStartAt" in same.body || "salesEndAt" in same.body)).toBe(false);
+    const emptied = ticketTypeRequest({ ...d, salesStartDate: "", salesEndDate: "" }, stored, "GBP", startsAt);
+    expect(emptied).toMatchObject({ ok: true, body: { salesEndAt: startsAt } });
+    const start = emptied.ok ? new Date(emptied.body.salesStartAt ?? 0).getTime() : 0;
+    expect(Math.abs(start - Date.now())).toBeLessThan(5000);
+  });
+
+  it("has no new start to send when it is on sale already", () => {
+    const stored = type();
+    const res = ticketTypeRequest({ ...draftFromTicketType(stored), salesStartDate: "" }, stored, "GBP", startsAt);
+    expect(res.ok && "salesStartAt" in res.body).toBe(false);
   });
 });
 

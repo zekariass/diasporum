@@ -240,11 +240,15 @@ export function ticketTypeErrors(d: TicketTypeDraft, existing?: TicketType, curr
   return errors;
 }
 
-/** Validated request body, or the first problem as user copy (plus every field problem). */
+/**
+ * Validated request body, or the first problem as user copy (plus every field problem).
+ * `eventStartsAt` is when sales close once the end date of an existing type is emptied.
+ */
 export function ticketTypeRequest(
   d: TicketTypeDraft,
   existing?: TicketType,
   currency?: string | null,
+  eventStartsAt?: string | null,
 ): { ok: true; body: TicketTypeInput } | { ok: false; error: string; errors: TicketTypeErrors } {
   const errors = ticketTypeErrors(d, existing, currency);
   const first = Object.values(errors)[0];
@@ -252,17 +256,23 @@ export function ticketTypeRequest(
   const price = d.free ? 0 : (parseMoney(d.price, currencyDigits(currency)) as number);
   const body: TicketTypeInput = {
     name: d.name.trim(),
-    description: d.description.trim() || null,
+    // An empty text clears it; null would keep the old one.
+    description: d.description.trim() || (existing ? "" : null),
     priceAmount: price,
     quantityTotal: parseCount(d.quantity) as number,
     maxPerOrder: parseCount(d.maxPerOrder) as number,
   };
-  // Dates are only sent when they were set or changed: the server keeps the
-  // current window otherwise (and can't clear one).
+  // Dates are only sent when they changed: the server keeps the current window
+  // otherwise. It always has one, so an emptied date becomes what a new type
+  // gets: on sale now, until the event starts.
   const start = startOfLocalDay(d.salesStartDate);
   if (start && (!existing || d.salesStartDate !== localDate(existing.salesStartAt))) body.salesStartAt = start;
+  else if (existing?.salesStartAt && !start && new Date(existing.salesStartAt).getTime() > Date.now()) {
+    body.salesStartAt = new Date().toISOString();
+  }
   const end = endOfLocalDay(d.salesEndDate);
   if (end && (!existing || d.salesEndDate !== localDate(existing.salesEndAt))) body.salesEndAt = end;
+  else if (existing && !end && eventStartsAt && eventStartsAt !== existing.salesEndAt) body.salesEndAt = eventStartsAt;
   if (existing) body.active = d.active;
   return { ok: true, body };
 }
