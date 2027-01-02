@@ -77,19 +77,23 @@ public class ShippingQuoteService {
             UUID methodId = (UUID) method[0];
             String type = (String) method[2];
             String methodCurrency = method[3] == null ? null : ((String) method[3]).trim();
+            Integer[] transit = transit(methodId);
             switch (type) {
-                case "FREE" -> options.add(option(ctx, shopId, methodId, (String) method[1], type, null, 0, null, null, null));
+                case "FREE" -> options.add(option(ctx, shopId, methodId, (String) method[1], type, null, 0,
+                        transit[0], transit[1], null));
                 case "FREE_ABOVE_THRESHOLD" -> {
                     Long threshold = ruleNumber(methodId, "FREE_ABOVE_AMOUNT", "minimum_order_amount_minor");
                     if (threshold == null) {
                         break;
                     }
                     if (eligibleSubtotalMinor >= threshold) {
-                        options.add(option(ctx, shopId, methodId, (String) method[1], type, null, 0, null, null, null));
+                        options.add(option(ctx, shopId, methodId, (String) method[1], type, null, 0,
+                                transit[0], transit[1], null));
                     } else {
                         Long base = ruleNumber(methodId, "BASE_RATE", "rate_amount_minor");
                         if (base != null && currencyOk(methodCurrency, ctx.currency())) {
-                            options.add(option(ctx, shopId, methodId, (String) method[1], type, null, base, null, null, null));
+                            options.add(option(ctx, shopId, methodId, (String) method[1], type, null, base,
+                                    transit[0], transit[1], null));
                         }
                     }
                 }
@@ -101,7 +105,6 @@ public class ShippingQuoteService {
                         break;
                     }
                     if (currencyOk(methodCurrency, ctx.currency())) {
-                        Integer[] transit = transit(methodId);
                         options.add(option(ctx, shopId, methodId, (String) method[1], type, null, base,
                                 transit[0], transit[1], null));
                     }
@@ -115,7 +118,6 @@ public class ShippingQuoteService {
                         break;
                     }
                     long price = base + (long) Math.ceil(totalWeightGrams / 1000.0) * perKg;
-                    Integer[] transit = transit(methodId);
                     options.add(option(ctx, shopId, methodId, (String) method[1], type, null, price, transit[0], transit[1], null));
                 }
                 case "SHIPPO_CALCULATED" -> {

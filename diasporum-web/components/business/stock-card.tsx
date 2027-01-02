@@ -40,7 +40,7 @@ export function StockCard({ shopId, product, inventory, location }: {
     <Card title="Stock" flush>
       {rows.length === 0 ? (
         <div className="p-5">
-          <Notice tone="amber">Your shop has no stock location yet. Add one in the Dyaspor app first.</Notice>
+          <Notice tone="amber">Your shop has no stock location yet. Save the address you send orders from under Products, Shop settings.</Notice>
         </div>
       ) : (
         <ul className="divide-y divide-line">

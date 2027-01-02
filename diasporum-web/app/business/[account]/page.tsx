@@ -85,7 +85,12 @@ async function Overview({ params, searchParams }: Props) {
       </PageHeader>
       <PageBody>
         {shop && shop.status !== "ACTIVE" && (
-          <Notice tone="amber">{shop.name} isn&apos;t open to buyers right now. Open your shop in the Dyaspor app to see why.</Notice>
+          <Notice tone="amber">
+            {shop.name} isn&apos;t open to buyers right now.{" "}
+            {can(shop, "SHOP_ADMIN") ? (
+              <Link href={accountPath(account.id, "products/settings", { shop: keep.shop })} className="font-semibold underline">See why</Link>
+            ) : "Ask an owner or administrator of this business why."}
+          </Notice>
         )}
         {graphs.length === 0 && !shop ? (
           <Card flush>

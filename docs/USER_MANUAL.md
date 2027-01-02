@@ -388,7 +388,7 @@ If you run a business as well as your own shop, switch between them at the top. 
 | Orders | See graphs of sales and orders, find an order, **Accept order**, **Start getting it ready**, **Mark as sent** with the delivery company and tracking number, or cancel a new order and refund the buyer |
 | Returns | See how often things come back and why. **Approve** or decline a return, say when the parcel arrived and refund it, and answer problems buyers report before the deadline |
 | Messages | Read and answer people who wrote about your shop, events or directory profiles, with photos and files. **Archive** a conversation you are done with. **Message buyer** on an order starts one |
-| Products | See what sells best, add or change products with photos, sizes and prices, set the stock, **Pause** a product or **Put on sale**. Under **Discount codes**, make codes for your shop and see what they sell |
+| Products | See what sells best, add or change products with photos, sizes and prices, set the stock, **Pause** a product or **Put on sale**. Under **Discount codes**, make codes for your shop and see what they sell. Under **Shop settings**, run the shop itself |
 | Events | See how tickets sell or who is going, and what you will be paid. **Create event**, change it, save it as a draft and **Publish** it. Set up **Ticket types** and **Promo codes**, and search the **Guest list**. Under **Orders and refunds**, answer buyers who want their money back or refund tickets yourself. On **Edit event** you can cancel the event, or delete it while nobody is going |
 | Ads | See how often your ads are viewed and clicked, and what they cost. **Create campaign**, **Add funds** by card, **Pause** and **Resume** |
 | Directory | See how many people message you and save your business. **Create profile**, change its details and photos, add locations with opening hours, **Publish** or **Unpublish** it, and reply to reviews |
@@ -397,9 +397,20 @@ If you run a business as well as your own shop, switch between them at the top. 
 
 Graphs cover 7 days, 30 days or 12 weeks. **Table** shows the same numbers as a list.
 
-What you see depends on your role in the business: for example, only owners and administrators can change prices or give ticket buyers their money back. Shipping labels, payout accounts and shop settings are in the app. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. To scan tickets at the door, use the app too.
+What you see depends on your role in the business: for example, only owners and administrators can change prices or give ticket buyers their money back. Shipping labels, payout accounts and the communities of your shop are in the app. People you invite to your team accept in the app, under **Settings → Business workspace**. To have your business verified or to delete a directory profile, use the app too. To scan tickets at the door, use the app too.
 
 The shop opens country by country. A country’s checkout or seller sign-up can be off until the platform switches it on.
+
+### Shop settings on the website
+
+Owners and administrators find these under **Products → Shop settings**. At the top you see whether the shop is open, and what is still missing before buyers can order.
+
+- **Your shop**: name, description, logo, cover and up to 8 photos. Dyaspor checks these. If you change them while the shop is open, buyers can’t see it until the change is approved.
+- **Sending orders**: the address parcels leave from, how many days you need, and your usual parcel. You choose whether product pages show your town.
+- **Delivery**: first add an area, which is a group of countries. Then add ways to deliver to it: one price, by weight, free from an amount, free, or your own courier.
+- **Rules buyers can read**: returns (needed), delivery, cancelling, refunds, terms of sale and privacy. Orders already placed keep the rules they were placed under.
+
+**Pause shop** hides the shop until you choose **Open shop again**. A new shop, or one that wasn’t approved, has **Send for review** instead.
 
 ### Discount and promo codes
 

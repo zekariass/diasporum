@@ -119,6 +119,9 @@ public class ShippingConfigService {
             }
         }
         final UUID id = zoneId == null ? UUID.randomUUID() : zoneId;
+        // A deleted zone keeps its row; its name must not block a new one.
+        jdbc.update("UPDATE shipping_zones SET zone_name=id::text WHERE shop_id=? AND zone_name=? AND status='INACTIVE' "
+                + "AND id<>?", shopId, zoneName, id);
         try {
             if (zoneId == null) {
                 jdbc.update("INSERT INTO shipping_zones(id,shop_id,zone_name) VALUES(?,?,?)", id, shopId, zoneName);
@@ -149,9 +152,14 @@ public class ShippingConfigService {
         }
     }
 
+    /** Adds a method to a zone ({@code methodId} null) or changes one; without a zone it stays in the one it is in. */
     @Transactional
-    public ShippingMethodView saveMethod(UUID actor, UUID shopId, UUID zoneId, UUID methodId, ShippingMethodInput in) {
+    public ShippingMethodView saveMethod(UUID actor, UUID shopId, UUID toZoneId, UUID methodId, ShippingMethodInput in) {
         policy.requireShop(actor, shopId, SHOP_ADMIN);
+        final UUID zoneId = toZoneId != null || methodId == null ? toZoneId
+                : jdbc.queryForList("SELECT shipping_zone_id FROM shipping_methods WHERE id=? AND shop_id=? "
+                        + "AND status='ACTIVE'", UUID.class, methodId, shopId).stream().findFirst()
+                        .orElseThrow(() -> notFound("METHOD_NOT_FOUND"));
         if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM shipping_zones WHERE id=? AND shop_id=? "
                 + "AND status='ACTIVE')", Boolean.class, zoneId, shopId))) {
             throw notFound("ZONE_NOT_FOUND");
@@ -213,6 +221,9 @@ public class ShippingConfigService {
             }
         }
         final UUID id = methodId == null ? UUID.randomUUID() : methodId;
+        // Like a zone: a deleted method must not block a new one with its name.
+        jdbc.update("UPDATE shipping_methods SET method_name=id::text WHERE shop_id=? AND shipping_zone_id=? "
+                + "AND method_name=? AND status='INACTIVE' AND id<>?", shopId, zoneId, in.name().trim(), id);
         try {
             if (methodId == null) {
                 jdbc.update("INSERT INTO shipping_methods(id,shop_id,shipping_zone_id,method_name,method_type,"

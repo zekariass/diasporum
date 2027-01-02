@@ -4,8 +4,9 @@ import { Suspense } from "react";
 import { changeCode } from "./actions";
 import { Bars } from "@/components/business/bars";
 import { CodeBoard, type CodeExtras } from "@/components/business/code-board";
-import { CodeButtons, RemoveCode } from "@/components/business/code-buttons";
+import { CodeButtons } from "@/components/business/code-buttons";
 import { NoShop, NotYourRole } from "@/components/business/no-shop";
+import { RemoveButton } from "@/components/business/remove-button";
 import { CountChart, MoneyChart } from "@/components/business/series-charts";
 import { Card, Empty, PRIMARY, PageBody, PageHeader, PageSkeleton, RangeHeading, ShopPicker } from "@/components/business/ui";
 import { can, pickShop, requireAccount, signedIn, viewerTimezone } from "@/lib/business/access";
@@ -73,7 +74,7 @@ async function DiscountCodes({ params, searchParams }: Props) {
       moneyOff: sum("moneyOff"),
       scope: { label: "Smallest order", text: source.minimumOrderAmountMinor ? money(amount(source.minimumOrderAmountMinor)) : "None" },
       remove: manages && tab !== "ENDED" ? (
-        <RemoveCode
+        <RemoveButton
           label="End code"
           busyLabel="Ending…"
           question={`End ${c.code}?`}

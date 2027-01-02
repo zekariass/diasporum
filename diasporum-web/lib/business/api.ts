@@ -3,12 +3,13 @@ import { apiFetch, type ApiRequest } from "@/lib/api/server";
 import { isApiError } from "@/lib/api/types";
 import type { CampaignView } from "@/lib/ads/types";
 import { seg } from "./access";
+import type { SHOP_RULES } from "./shop-settings";
 import type {
   AdCheckout, AdDailyReport, AdDeposit, AdFunding, AdMetricRow, AdPricing, AttributeDefinition, BusinessLocation, BuyerProblem, Category,
   ChatMessage, Conversation, ConversationReport, ConversationThread, DirectoryDailyReport, DirectoryProfile, DiscountCode, EventCategory, EventDailyReport,
   EventDetail, EventMoney, EventMoneyReport, EventPayoutAccount, GuestPage, InventoryRow, ManagedEventPage, Market, MyCommunity, OwnPost, Page,
   ParticipantPage, Place, ProductCounts, ProfileDetail, PromoCode, PromoCodeReport, RatingSummary, RefundRequest, ReturnCounts, Review, SellerOrderDetail, SellerOrderSummary,
-  SellerProduct, SellerProductRow, SellerReturn, Shipment, ShopCodeReport, ShopDailyReport, ShopDashboard, ShopEarnings, ShopMoneyReport, ShopPayoutSettings,
+  SellerProduct, SellerProductRow, SellerReturn, SellerShopDetail, Shipment, ShippingConfig, ShippingMethod, ShippingProfile, ShippingZone, ShopCodeReport, ShopDailyReport, ShopDashboard, ShopEarnings, ShopMoneyReport, ShopPayoutSettings,
   ShopProductReport, ShopReturnReport, SingleEventReport, TeamMember, TicketOrderPage, TicketRefundReport, TicketSales, TicketSettings,
   TicketSummary, TicketType,
 } from "./types";
@@ -160,6 +161,34 @@ export const createDiscount = (shopId: string, body: unknown) =>
 /** CANCELLED is for good to the dashboard, like in the app. */
 export const changeDiscount = (shopId: string, codeId: string, status: "ACTIVE" | "PAUSED" | "CANCELLED") =>
   apiFetch<DiscountCode>(`${shopPath(shopId)}/discounts/${seg(codeId)}/status`, { method: "POST", body: { status } });
+
+// ---------------------------------------------------------------- shop settings
+
+const send = <T>(path: string, method: "POST" | "PUT", body?: unknown) => apiFetch<T>(path, { method, body });
+
+export const shopDetail = (shopId: string) => apiFetch<SellerShopDetail>(shopPath(shopId));
+/** Replaces the name and description; `showOriginTown` stays as it is when left out. */
+export const updateShop = (shopId: string, body: { name: string; description: string | null; showOriginTown?: boolean }) =>
+  send<SellerShopDetail>(shopPath(shopId), "PUT", body);
+/** Replaces the logo, cover and photos. */
+export const updateShopMedia = (shopId: string, body: unknown) => send<SellerShopDetail>(`${shopPath(shopId)}/media`, "PUT", body);
+/** `submit` also opens a paused shop again. */
+export const moveShop = (shopId: string, to: "pause" | "submit") => send<SellerShopDetail>(`${shopPath(shopId)}/${to}`, "POST");
+export const updateShopPolicy = (shopId: string, policyType: (typeof SHOP_RULES)[number]["type"], text: string) =>
+  send<SellerShopDetail>(`${shopPath(shopId)}/policies/${policyType}`, "PUT", { text });
+export const shippingConfig = (shopId: string) => apiFetch<ShippingConfig>(`${shopPath(shopId)}/shipping`);
+export const updateDispatch = (shopId: string, body: unknown) => send<ShippingProfile>(`${shopPath(shopId)}/shipping/profile`, "PUT", body);
+/** Adds a delivery area (`zoneId` null) or changes one. */
+export const saveZone = (shopId: string, zoneId: string | null, body: unknown) => (zoneId === null
+  ? send<ShippingZone>(`${shopPath(shopId)}/shipping/zones`, "POST", body)
+  : send<ShippingZone>(`${shopPath(shopId)}/shipping/zones/${seg(zoneId)}`, "PUT", body));
+/** With its ways to deliver. */
+export const deleteZone = (shopId: string, zoneId: string) => apiFetch<void>(`${shopPath(shopId)}/shipping/zones/${seg(zoneId)}`, { method: "DELETE" });
+/** Adds a way to deliver to an area (`methodId` null) or changes one. */
+export const saveMethod = (shopId: string, zoneId: string, methodId: string | null, body: unknown) => (methodId === null
+  ? send<ShippingMethod>(`${shopPath(shopId)}/shipping/zones/${seg(zoneId)}/methods`, "POST", body)
+  : send<ShippingMethod>(`${shopPath(shopId)}/shipping/methods/${seg(methodId)}`, "PUT", body));
+export const deleteMethod = (shopId: string, methodId: string) => apiFetch<void>(`${shopPath(shopId)}/shipping/methods/${seg(methodId)}`, { method: "DELETE" });
 
 // ---------------------------------------------------------------- stock
 

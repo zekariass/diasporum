@@ -442,6 +442,79 @@ export interface AttributeDefinition {
   options: { id: string; optionKey: string; displayValue: string }[];
 }
 
+// ---------------------------------------------------------------- shop settings
+
+export interface ShippingProfile {
+  origin: {
+    countryId: string;
+    countryName: string;
+    line1: string;
+    line2: string | null;
+    city: string;
+    region: string | null;
+    postalCode: string | null;
+  };
+  /** Days between the order and sending it. */
+  handlingMinDays: number;
+  handlingMaxDays: number;
+  /** Used for products without their own parcel size. */
+  defaultWeightGrams: number | null;
+  defaultLengthMm: number | null;
+  defaultWidthMm: number | null;
+  defaultHeightMm: number | null;
+}
+
+/** `GET /shop/seller/shops/{id}` (the parts used here). */
+export interface SellerShopDetail {
+  shop: {
+    id: string;
+    primaryMarketCountryId: string;
+    name: string;
+    description: string | null;
+    status: string;
+    /** Null until the shop is approved, and again once a paused shop changed. */
+    publishedAt: string | null;
+    showOriginTown: boolean;
+  };
+  logoMediaId: string | null;
+  logoUrl: string | null;
+  coverMediaId: string | null;
+  coverUrl: string | null;
+  gallery: { mediaId: string; url: string | null }[];
+  policies: { policyType: string; text: string; effectiveFrom: string }[];
+  shippingProfile: ShippingProfile | null;
+  readiness: { key: string; ok: boolean }[];
+}
+
+export interface ShippingMethod {
+  id: string;
+  name: string;
+  methodType: string;
+  currencyCode: string | null;
+  rules: {
+    baseRateMinor: number | null;
+    perKgRateMinor: number | null;
+    freeAboveMinor: number | null;
+    maxWeightGrams: number | null;
+    transitMinDays: number | null;
+    transitMaxDays: number | null;
+  };
+}
+
+export interface ShippingZone {
+  id: string;
+  name: string;
+  countries: Place[];
+  methods: ShippingMethod[];
+}
+
+/** `GET /shop/seller/shops/{id}/shipping` (the parts used here). */
+export interface ShippingConfig {
+  zones: ShippingZone[];
+  /** Whether delivery companies can give live prices here. */
+  shippoAvailable: boolean;
+}
+
 // ---------------------------------------------------------------- events
 
 /** `GET /me/events/managed` item. */

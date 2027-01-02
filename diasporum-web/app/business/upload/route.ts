@@ -6,11 +6,11 @@ import { FILE_TYPES } from "@/lib/business/chats";
 import { problemText } from "@/lib/business/messages";
 
 /**
- * Photos for products, events, directory profiles and messages (`?for=`), and files for messages. The browser sends the file (pictures already shrunk) here and gets its media id back;
+ * Photos for products, shops, events, directory profiles and messages (`?for=`), and files for messages. The browser sends the file (pictures already shrunk) here and gets its media id back;
  * the access token and the storage address stay on the server.
  */
 
-const PURPOSES = new Map([["product", "PRODUCT"], ["event", "EVENT"], ["business", "BUSINESS"]]);
+const PURPOSES = new Map([["product", "PRODUCT"], ["event", "EVENT"], ["business", "BUSINESS"], ["shop", "SHOP"]]);
 const TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 /** What the backend files this under, or null when it isn't accepted here. */
