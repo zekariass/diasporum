@@ -2861,6 +2861,34 @@ class ShopPaymentLifecycleIntegrationTest {
                 List.of(), null, null, null, Map.of(), false, null, null), null, null).items().size());
     }
 
+    @Test
+    void aCommunityThatIsSwitchedOffStaysWithTheShopWhenTheSellerSaves() {
+        UUID home = community("shop-off-home", otherCountryId, marketCountryId);
+        UUID other = community("shop-off-other", marketCountryId, otherCountryId);
+        jdbc.update("INSERT INTO community_memberships(community_id,user_id) VALUES(?,?),(?,?)", home, sellerUser, other,
+                sellerUser);
+        grantPremium(sellerUser);
+        shopCommunities.replace(sellerUser, shopId, List.of(other), home);
+
+        jdbc.update("UPDATE communities SET is_active=false WHERE id=?", home);
+        // The seller sees and saves only the other one, and nothing is chosen as home.
+        assertEquals(List.of(other), shopCommunities.replace(sellerUser, shopId, List.of(other), null).stream()
+                .map(c -> c.communityId()).toList());
+        jdbc.update("UPDATE communities SET is_active=true WHERE id=?", home);
+        var back = shopCommunities.communities(shopId);
+        assertEquals(List.of(home, other), back.stream().map(c -> c.communityId()).toList());
+        assertTrue(back.getFirst().home());
+
+        // A home chosen in the meantime wins.
+        jdbc.update("UPDATE communities SET is_active=false WHERE id=?", home);
+        shopCommunities.replace(sellerUser, shopId, List.of(other), other);
+        jdbc.update("UPDATE communities SET is_active=true WHERE id=?", home);
+        assertEquals(List.of(other, home), shopCommunities.communities(shopId).stream().map(c -> c.communityId()).toList());
+        // While it is on, leaving it out takes it away.
+        assertEquals(1, shopCommunities.replace(sellerUser, shopId, List.of(other), other).size());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM shop_communities WHERE shop_id=?", Integer.class, shopId));
+    }
+
     // ------------------------------------------------------------------ order lifecycle fixes
 
     private UUID itemOf(UUID sellerOrderId) {

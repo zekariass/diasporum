@@ -69,7 +69,8 @@ public class ShopCommunityService {
      * acting for it). Targeting a community other than the actor's default one is a premium right,
      * exactly like publishing a post there ({@code FeedService.requirePostingRight}): it needs an
      * active paid subscription. Links that already exist are kept as they are (removing one never
-     * needs a membership), so a colleague's earlier links never block an edit.
+     * needs a membership), so a colleague's earlier links never block an edit. Links to communities
+     * that are switched off stay too: the seller doesn't see them, so leaving one out isn't a choice.
      */
     @Transactional
     public List<ShopCommunityView> replace(UUID actor, UUID shopId, List<UUID> communityIds, UUID homeCommunityId) {
@@ -114,10 +115,19 @@ public class ShopCommunityService {
         if (extended && !billing.hasActivePremium(actor)) {
             throw forbidden("PREMIUM_REQUIRED");
         }
+        UUID newHome = homeCommunityId;
+        for (UUID id : linked) {
+            if (!ids.contains(id) && !taxonomy.isCommunityActive(id)) {
+                ids.add(id);
+                if (homeCommunityId == null && id.equals(currentHome)) {
+                    newHome = id;
+                }
+            }
+        }
         jdbc.update("DELETE FROM shop_communities WHERE shop_id=?", shopId);
         for (UUID id : ids) {
             jdbc.update("INSERT INTO shop_communities(shop_id,community_id,is_home) VALUES(?,?,?)", shopId, id,
-                    id.equals(homeCommunityId));
+                    id.equals(newHome));
         }
         return communities(shopId);
     }
