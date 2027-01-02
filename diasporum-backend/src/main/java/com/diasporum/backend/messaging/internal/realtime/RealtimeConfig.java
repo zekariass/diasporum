@@ -1,5 +1,6 @@
 package com.diasporum.backend.messaging.internal.realtime;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -10,7 +11,13 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * scheduler.
  */
 @Configuration
-@EnableScheduling
 @EnableConfigurationProperties({RealtimeProperties.class, OutboxProperties.class})
 class RealtimeConfig {
+
+    /** Off in tests, like the shop's (see {@code ShopSchedulingConfig}). */
+    @Configuration(proxyBeanMethods = false)
+    @EnableScheduling
+    @ConditionalOnProperty(name = "diasporum.scheduling.enabled", matchIfMissing = true)
+    static class Scheduling {
+    }
 }

@@ -104,6 +104,7 @@ current list.
 
 - `@SpringBootTest` integration tests use Testcontainers PostgreSQL
 - Tests live in `src/test/java/com/diasporum/backend/{module}/`
+- `@Scheduled` jobs don't run in tests (`diasporum.scheduling.enabled=false` in `pom.xml`): call the job's method yourself
 - `ModuleBoundaryTest` enforces `internal.*` encapsulation + no cyclic deps
 - `@Testcontainers` + `@Container` for database-backed tests
 - Test profile: `application-test.yml` or `@ActiveProfiles("test")`

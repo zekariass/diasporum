@@ -179,6 +179,8 @@
 						<!-- Many tests sign in repeatedly from one address; RateLimitIntegrationTest
 						     turns limiting back on for itself. -->
 						<diasporum.rate-limit.enabled>false</diasporum.rate-limit.enabled>
+						<!-- Timed jobs would read tables while a test clears them; tests call the jobs themselves. -->
+						<diasporum.scheduling.enabled>false</diasporum.scheduling.enabled>
 					</systemPropertyVariables>
 				</configuration>
 			</plugin>
