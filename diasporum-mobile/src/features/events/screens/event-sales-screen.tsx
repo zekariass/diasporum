@@ -297,7 +297,7 @@ export default function EventSalesScreen() {
     if (!summary || !account) return;
     appAlert(
       "Request payout?",
-      `${money(summary.payout.availableBalance, currency)} will be sent to ${payoutAccountLabel(account)} once Diasporum approves it.`,
+      `${money(summary.payout.availableBalance, currency)} will be sent to ${payoutAccountLabel(account)} once Dyaspor approves it.`,
       [
         { text: "Cancel", style: "cancel" },
         {

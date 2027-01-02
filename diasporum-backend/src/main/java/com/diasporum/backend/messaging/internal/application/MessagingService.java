@@ -1397,7 +1397,7 @@ public class MessagingService {
         var p = profiles.get(e.userId());
         String name = p != null
                 ? (p.displayName() != null ? p.displayName() : p.username())
-                : "Diasporum member";
+                : "Dyaspor member";
         UUID mediaId = p == null ? null : p.avatarMediaId();
         return new ParticipantView(side, e.userId(), null, name, false,
                 mediaId, mediaId == null ? null : mediaUrls.get(mediaId),
@@ -1421,7 +1421,7 @@ public class MessagingService {
     }
 
     private static String datingName(MatchIdentityProvider.MatchIdentity member) {
-        return member == null ? "Diasporum member" : member.displayName();
+        return member == null ? "Dyaspor member" : member.displayName();
     }
 
     /** The viewer keeps their own id; the other member is only ever a handle. */
@@ -2277,7 +2277,7 @@ public class MessagingService {
             String name = surface != null ? surface.displayName()
                     : p != null
                     ? (p.displayName() != null ? p.displayName() : p.username())
-                    : "Diasporum member";
+                    : "Dyaspor member";
             return new MessageView(r.id(), c.id(), r.sequenceNo(), r.senderId(),
                     null, name, null, null, null, r.body(), r.messageType(),
                     r.replyToMessageId(), r.createdAt(), r.editedAt(),
@@ -2650,7 +2650,7 @@ public class MessagingService {
     }
 
     private static String name(IdentityApi.ProfileSummary p) {
-        return p == null ? "Diasporum member"
+        return p == null ? "Dyaspor member"
                 : (p.displayName() != null ? p.displayName() : p.username());
     }
 

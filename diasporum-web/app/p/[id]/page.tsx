@@ -9,8 +9,8 @@ import { OpenInAppButton, ShareLanding } from "@/components/share/share-landing"
  * fetches or shows the post: it only hands the visitor to the app (which checks membership).
  * The metadata is fixed — the same for every post — and the page is kept out of search.
  */
-const TITLE = "A post shared from Diasporum";
-const DESCRIPTION = "Open it in the Diasporum app — the home for diaspora communities.";
+const TITLE = "A post shared from Dyaspor";
+const DESCRIPTION = "Open it in the Dyaspor app — the home for diaspora communities.";
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -29,13 +29,13 @@ async function OpenPost({ params }: Pick<PageProps<"/p/[id]">, "params">) {
 export default function SharedPostPage({ params }: PageProps<"/p/[id]">) {
   return (
     <ShareLanding
-      eyebrow="Shared from Diasporum"
+      eyebrow="Shared from Dyaspor"
       title={TITLE}
       body={
         <>
           <p>Posts live inside the community they were shared in. Open the app to see this one.</p>
           <p>
-            Diasporum places you in your diaspora community automatically — by where you&apos;re from and where
+            Dyaspor places you in your diaspora community automatically — by where you&apos;re from and where
             you live now.
           </p>
         </>

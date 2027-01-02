@@ -95,7 +95,7 @@ export function AdForm({ account, campaignId, source, start, buttons, countries,
       <Card title="Budget">
         <AmountField label="Budget" choices={amounts} price={price} value={draft.budget} disabled={saving} onChange={(budget) => set({ budget })} />
         <p className="mt-4 text-sm leading-[22px] text-ink-soft">
-          The ad is charged per 1,000 views, and it stops when the money runs out. You pay after Diasporum has approved it, and you can still change the amount then.
+          The ad is charged per 1,000 views, and it stops when the money runs out. You pay after Dyaspor has approved it, and you can still change the amount then.
         </p>
       </Card>
 

@@ -1,4 +1,4 @@
-# Diasporum — Reusable Community Selection
+# Dyaspor — Reusable Community Selection
 
 Developer documentation and technical report for the shared community-selection
 module and its first integration (Event creation / editing).

@@ -1,7 +1,7 @@
 /**
  * Shop marketplace Profile tab — the buyer/seller account hub inside the
  * marketplace: identity header plus links to favourites, orders, cart and
- * seller tools. The main Diasporum profile stays reachable at the bottom.
+ * seller tools. The main Dyaspor profile stays reachable at the bottom.
  */
 
 import React, { useCallback, useMemo, useState } from "react";
@@ -99,7 +99,7 @@ export default function ShopProfileScreen() {
     { icon: "storefront-outline", label: "Your shops", route: "/(app)/shop/sell" },
   ];
   const account: MenuItem[] = [
-    { icon: "person-outline", label: "Diasporum profile", route: "/(app)/(tabs)/profile" },
+    { icon: "person-outline", label: "Dyaspor profile", route: "/(app)/(tabs)/profile" },
   ];
 
   return (

@@ -105,7 +105,7 @@ public class ArifPayShopPaymentProvider implements PaymentProvider {
         String nonce = (orderId == null ? request.idempotencyKey() : orderId) + "."
                 + UUID.randomUUID().toString().substring(0, 8);
         List<Item> items = request.lines().stream().map(l -> new Item(l.name(), l.quantity(),
-                major(l.unitAmountMinor()), "Diasporum marketplace order")).toList();
+                major(l.unitAmountMinor()), "Dyaspor marketplace order")).toList();
         Session session = client.createSession(new SessionRequest(nonce, request.successUrl(), request.cancelUrl(),
                 errorUrl(request.cancelUrl()), notifyUrl, ArifPayClient.normalizePhone(request.payerPhone()), null,
                 request.expiresAt().truncatedTo(ChronoUnit.SECONDS), items));

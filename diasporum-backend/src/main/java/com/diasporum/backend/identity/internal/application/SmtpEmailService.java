@@ -46,8 +46,8 @@ class SmtpEmailService implements EmailService {
     @Override
     public void sendVerification(String to, String token) {
         String link = appBaseUrl + "/verify-email?token=" + token;
-        send(to, "Verify your Diasporum email",
-            "Welcome to Diasporum.\n\n"
+        send(to, "Verify your Dyaspor email",
+            "Welcome to Dyaspor.\n\n"
             + "Confirm this email address to activate your account:\n\n"
             + link + "\n\n"
             + "This link expires. If you did not create an account, ignore this"
@@ -58,8 +58,8 @@ class SmtpEmailService implements EmailService {
     @Override
     public void sendPasswordReset(String to, String token) {
         String link = appBaseUrl + "/reset-password?token=" + token;
-        send(to, "Reset your Diasporum password",
-            "A password reset was requested for your Diasporum account.\n\n"
+        send(to, "Reset your Dyaspor password",
+            "A password reset was requested for your Dyaspor account.\n\n"
             + "Set a new password here:\n\n"
             + link + "\n\n"
             + "This link expires. If you did not request a reset, ignore this"

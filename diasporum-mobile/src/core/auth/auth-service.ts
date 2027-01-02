@@ -1,6 +1,6 @@
 /**
  * Authentication service — non-React, pure business logic over the
- * first-party Diasporum /api/v1/auth endpoints.
+ * first-party Dyaspor /api/v1/auth endpoints.
  *
  *  - Token refresh via POST /auth/refresh (opaque rotating refresh tokens)
  *  - Single-flight refresh: concurrent callers share one in-flight request

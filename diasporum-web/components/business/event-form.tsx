@@ -160,7 +160,7 @@ export function EventForm({ account, eventId, start, coverUrl, communities, cate
           )}
           {draft.audience === "COUNTRY" && (
             <Tick
-              label="Also show it on the Diasporum website"
+              label="Also show it on the Dyaspor website"
               detail="Anyone can see it there, without an account."
               checked={draft.onWebsite}
               disabled={fixed}

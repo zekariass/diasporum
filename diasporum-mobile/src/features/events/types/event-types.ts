@@ -49,7 +49,7 @@ export interface EventRow {
   createdAt: string;
   updatedAt: string;
   coverMediaId: string | null;
-  /** Future Diasporum voice-room reference for ONLINE_VOICE events (null
+  /** Future Dyaspor voice-room reference for ONLINE_VOICE events (null
    * while the Voice Rooms milestone is pending). Provider credentials are
    * never stored on the event. */
   voiceRoomId: string | null;

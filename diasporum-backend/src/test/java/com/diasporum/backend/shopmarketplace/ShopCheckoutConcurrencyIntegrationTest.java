@@ -74,7 +74,7 @@ import org.testcontainers.utility.DockerImageName;
  * code usage) before any of them may commit. That is how two buyers placing at the same moment
  * interleave in production, without depending on thread timing.
  *
- * <p>State-machine tests of Diasporum's own code with the recording provider double; no real
+ * <p>State-machine tests of Dyaspor's own code with the recording provider double; no real
  * payment provider is called.
  */
 @SpringBootTest(properties = {"diasporum.shop.moderation-mode=AUTO_APPROVE",

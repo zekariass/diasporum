@@ -220,9 +220,9 @@ function Payment({ order }: { order: SellerOrderDetail }) {
       <Line label="Delivery" value={money(shipping)} />
       {tax.amountMinor > 0 && <Line label="Tax" value={money(tax)} />}
       <Line label="Order total" value={money(total(order))} strong />
-      {order.financeVisible && commission && <Line label="Diasporum fee" value={less(commission)} />}
+      {order.financeVisible && commission && <Line label="Dyaspor fee" value={less(commission)} />}
       {order.financeVisible && order.platformTaxMinor > 0 && (
-        <Line label="Tax paid by Diasporum" value={less({ ...tax, amountMinor: order.platformTaxMinor })} />
+        <Line label="Tax paid by Dyaspor" value={less({ ...tax, amountMinor: order.platformTaxMinor })} />
       )}
       {order.financeVisible && sellerNet && <Line label="You receive" value={money(sellerNet)} strong />}
       {order.refundStatus === "REFUNDED" && <p className="text-[13px] text-muted">The buyer was refunded in full.</p>}

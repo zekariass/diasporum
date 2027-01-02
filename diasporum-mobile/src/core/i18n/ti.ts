@@ -241,7 +241,7 @@ export const ti: PartialCatalogue = {
     advertising: "መወዓውዒ",
     groupAccountActions: "ስጉምትታት ሕሳብ",
     logOut: "ውጻእ",
-    logOutConfirm: "ኣብዚ መሳርሒ ካብ Diasporum ክትወጹ?",
+    logOutConfirm: "ኣብዚ መሳርሒ ካብ Dyaspor ክትወጹ?",
     deleteAccount: "ሕሳብ ደምስስ",
     deleteAccountSubtitle: "መግለጺኹምን ሓበሬታኹምን ንሓዋሩ ኣልግሱ",
     deleteAccountTitle: "ሕሳብኩም ክትድምስሱ?",

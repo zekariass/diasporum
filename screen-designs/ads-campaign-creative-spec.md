@@ -1,7 +1,7 @@
 # Ads — Campaign & Creative Screen Spec
 
 Data spec for designing the **advertiser-facing Ads Manager** screens of the
-Diasporum app (diaspora community social platform, iOS/Android + web, dark-mode
+Dyaspor app (diaspora community social platform, iOS/Android + web, dark-mode
 capable): campaign list, campaign editor, campaign detail, creative editor —
 plus the viewer-facing sponsored slot. Field names match the REST API exactly;
 all screens must be designed around these fields and states only.
@@ -12,7 +12,7 @@ rules** (who sees them), a **pricing** setup, a **schedule**, and holds one or
 more **creatives**. A creative is either a **dedicated** sponsored post/banner
 (its own copy + media) or a **promotion of an existing listing** the advertiser
 owns. Campaigns and creatives go through platform review before serving; payment
-is confirmed manually by the Diasporum team today (no in-app checkout).
+is confirmed manually by the Dyaspor team today (no in-app checkout).
 
 ---
 
@@ -200,7 +200,7 @@ Money handling — important for input design:
 - Formatting uses ISO-4217 exponents (0-decimal currencies like JPY have no decimals).
 
 Payment UX: there is **no in-app payment**. After admin approval the campaign
-moves to PENDING_PAYMENT and the advertiser is told the Diasporum team confirms
+moves to PENDING_PAYMENT and the advertiser is told the Dyaspor team confirms
 payment (manual bank transfer / offline process, recorded by admins as
 deposits). Design the detail screen to explain this state rather than offering
 a checkout.
@@ -240,10 +240,10 @@ Any non-terminal status ──▶ CANCELLED;   ACTIVE/PAUSED/BUDGET_EXHAUSTED �
 | DRAFT | Draft | neutral | "Add at least one creative, then submit for review." |
 | PENDING_REVIEW | In review | info | "Our team is reviewing your campaign. You can withdraw it to make changes." |
 | REJECTED | Rejected | danger | "Edit the campaign or its creatives, then submit again." (+ `rejectionReason`) |
-| PENDING_PAYMENT | Awaiting payment | warning | "Approved. Your campaign starts once your payment is confirmed by the Diasporum team." |
+| PENDING_PAYMENT | Awaiting payment | warning | "Approved. Your campaign starts once your payment is confirmed by the Dyaspor team." |
 | ACTIVE | Active | success | "Your ads are eligible to show in the selected placements." |
 | PAUSED | Paused | neutral | "Your ads are not showing. Resume to continue." |
-| BUDGET_EXHAUSTED | Budget used up | warning | "Your budget has been used up. Contact the Diasporum team to add funds and keep running." |
+| BUDGET_EXHAUSTED | Budget used up | warning | "Your budget has been used up. Contact the Dyaspor team to add funds and keep running." |
 | COMPLETED | Completed | neutral | "This campaign has ended." |
 | CANCELLED | Cancelled | neutral | "This campaign was cancelled. Contact support about any unspent funds." |
 

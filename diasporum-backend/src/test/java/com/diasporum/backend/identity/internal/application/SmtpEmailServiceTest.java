@@ -43,7 +43,7 @@ class SmtpEmailServiceTest {
         verify(f.sender()).send(f.captured());
         var rcpts = f.captured().getRecipients(MimeMessage.RecipientType.TO);
         assertEquals("new@user.test", ((InternetAddress) rcpts[0]).getAddress());
-        assertEquals("Verify your Diasporum email", f.captured().getSubject());
+        assertEquals("Verify your Dyaspor email", f.captured().getSubject());
         String body = (String) f.captured().getContent();
         assertTrue(body.contains(BASE + "/verify-email?token=VERIFY-TOKEN-123"));
     }

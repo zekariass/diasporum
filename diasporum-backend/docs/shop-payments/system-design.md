@@ -59,10 +59,10 @@ erDiagram
 | Table | Purpose |
 |---|---|
 | `currencies` | ISO 4217 codes and minor units. Every capability, route and payout references it. |
-| `payment_providers` (V35, extended) | Shared registry. Adds `adapter_status` (whether Diasporum code implements the provider) and `operational_status` (runtime kill switch: `SUSPENDED` removes every route without a deployment). |
+| `payment_providers` (V35, extended) | Shared registry. Adds `adapter_status` (whether Dyaspor code implements the provider) and `operational_status` (runtime kill switch: `SUSPENDED` removes every route without a deployment). |
 | `payment_provider_capabilities` | One verified fact per row: provider × platform country × country × currency × method × operation. CHECKs: enabled ⇒ `VERIFIED_SUPPORTED`; verified ⇒ source URL and date. |
 | `payment_provider_capability_history` | Append-only trigger log of verification and enablement changes, with the actor. |
-| `payment_provider_accounts` | Diasporum's own merchant accounts. Stores `secret_reference` (a config key name), **never secrets**. ACTIVE requires a compliance approval. |
+| `payment_provider_accounts` | Dyaspor's own merchant accounts. Stores `secret_reference` (a config key name), **never secrets**. ACTIVE requires a compliance approval. |
 | `marketplace_collection_routes` | Buyer methods per market, buyer country, currency and method, with priority, amount limits and an effective window. An activation trigger requires an enabled `COLLECT_PAYMENT` capability. |
 | `marketplace_payout_routes` | Payout destinations per payee country, currency and destination type. An activation trigger requires the matching capabilities. |
 | `marketplace_payment_corridors` | Explicit market → payee-country permission for cross-border sales. Domestic sales need none. ACTIVE requires approval. |
@@ -444,11 +444,11 @@ Every admin mutation writes `audit_logs`.
   - Only provider references (connected account ids, beneficiary ids) and a masked label are
     stored.
   - Bank and wallet details belong in provider-hosted onboarding.
-- **PCI DSS:** card data never touches Diasporum, because collection uses provider-hosted
+- **PCI DSS:** card data never touches Dyaspor, because collection uses provider-hosted
   checkout. This keeps the platform in the reduced-scope (SAQ A-style) model, subject to the QSA's
   confirmation.
 - **KYC/KYB and beneficiary ownership:**
-  - These are the provider's onboarding (Stripe Connect) plus Diasporum seller moderation.
+  - These are the provider's onboarding (Stripe Connect) plus Dyaspor seller moderation.
   - A payout account must be `VERIFIED` to receive money.
   - The owner of a payout account cannot be changed in place (trigger).
   - Every status and details change is recorded with its actor.

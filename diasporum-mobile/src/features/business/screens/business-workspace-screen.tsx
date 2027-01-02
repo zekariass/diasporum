@@ -443,7 +443,7 @@ export default function BusinessWorkspaceScreen() {
             </View>
 
             <PrimaryButton
-              label="Return to Personal Diasporum"
+              label="Return to Personal Dyaspor"
               onPress={() => router.replace("/(app)/(tabs)/profile")}
               variant="ghost"
             />

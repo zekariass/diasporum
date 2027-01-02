@@ -13,7 +13,7 @@ export default function ConsoleLoginPage({ searchParams }: PageProps<"/admin-con
           <LogoMark className="size-11" />
           <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.18em] text-brand-600">Admin console</p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink">Sign in</h1>
-          <p className="mt-1 text-sm text-muted">Use your Diasporum account. Platform admins only.</p>
+          <p className="mt-1 text-sm text-muted">Use your Dyaspor account. Platform admins only.</p>
         </div>
         <div className="rounded-2xl border border-line bg-white p-6 shadow-sm">
           <Suspense fallback={<div className="h-[244px]" aria-hidden="true" />}>

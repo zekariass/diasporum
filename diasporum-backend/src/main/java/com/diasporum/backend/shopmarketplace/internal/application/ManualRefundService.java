@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>Such a refund is booked when it is decided (settlement_mode MANUAL, status PENDING): the
  * seller, commission and tax shares come back exactly as for a provider refund, but the money is
  * owed rather than gone ({@code CR PLATFORM.REFUNDS_PAYABLE} instead of {@code CR PLATFORM.CASH}).
- * Staff send it to the buyer outside Diasporum (the ArifPay dashboard, a bank or mobile-money
+ * Staff send it to the buyer outside Dyaspor (the ArifPay dashboard, a bank or mobile-money
  * transfer) and mark it sent here:
  * <pre>
  *  sent  SUCCEEDED  MANUAL_REFUND_PAID  DR PLATFORM.REFUNDS_PAYABLE  CR PLATFORM.CASH

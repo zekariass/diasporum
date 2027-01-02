@@ -974,7 +974,7 @@ export interface SellerOrderDetail {
   createdAt: string;
   shipBy: string | null;
   refundStatus: RefundStatus;
-  /** Tax collected and kept by Diasporum as the liable party (0 when the seller is; absent on older backends). */
+  /** Tax collected and kept by Dyaspor as the liable party (0 when the seller is; absent on older backends). */
   platformTaxMinor?: number;
 }
 
@@ -1149,7 +1149,7 @@ export interface Earnings {
 
 /**
  * ORDER_PAYOUT: one order's earnings. BALANCE_PAYOUT: the seller's available balance (seller-wide).
- * MANUAL_PAYOUT: paid by Diasporum's finance team to registered bank / mobile money details.
+ * MANUAL_PAYOUT: paid by Dyaspor's finance team to registered bank / mobile money details.
  */
 export type SellerPayoutKind = "ORDER_PAYOUT" | "BALANCE_PAYOUT" | "MANUAL_PAYOUT";
 
@@ -1164,7 +1164,7 @@ export type SellerPayoutStatus = "BLOCKED" | "PENDING" | "PROCESSING" | "AWAITIN
 export interface PayoutBreakdown {
   orderTotal: Money;
   commission: Money;
-  /** Tax collected and kept by Diasporum because it is the liable party (0 when the seller is). */
+  /** Tax collected and kept by Dyaspor because it is the liable party (0 when the seller is). */
   platformTaxMinor: number;
   sellerNet: Money;
   deductions: Money;

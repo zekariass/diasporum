@@ -115,7 +115,7 @@ class StripeStatementAdapterTest {
         assertEquals(ProviderStatementAdapter.REFUND, refund.type());
         assertEquals(-500, refund.amountMinor());
         assertEquals("ch_1", refund.chargeId());
-        assertFalse(refund.marketplace()); // decided from Diasporum's records, not by the adapter
+        assertFalse(refund.marketplace()); // decided from Dyaspor's records, not by the adapter
 
         StatementLine transfer = byId.get("txn_3");
         assertEquals(ProviderStatementAdapter.TRANSFER, transfer.type());

@@ -26,7 +26,7 @@ export function eventShareUrl(eventId: string, siteUrl?: string): string {
   return siteOrApp(`/events/${id}`, `events/${id}`, siteUrl);
 }
 
-/** An invitation, to one community when given, else to Diasporum. */
+/** An invitation, to one community when given, else to Dyaspor. */
 export function inviteShareUrl(communityId?: string | null, siteUrl?: string): string {
   if (!communityId) return siteOrApp("/invite", "", siteUrl);
   const id = encodeURIComponent(communityId);

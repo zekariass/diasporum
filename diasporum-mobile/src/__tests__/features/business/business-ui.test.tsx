@@ -112,7 +112,7 @@ describe("Business Workspace mobile UI", () => {
     ).toBeTruthy();
     expect(screen.getByLabelText("Create Business Account")).toBeTruthy();
     expect(
-      screen.getByText(/without changing your personal Diasporum account/i),
+      screen.getByText(/without changing your personal Dyaspor account/i),
     ).toBeTruthy();
   });
 
@@ -300,7 +300,7 @@ describe("Business Workspace mobile UI", () => {
     );
 
     await fireEvent.press(
-      screen.getByLabelText("Return to Personal Diasporum"),
+      screen.getByLabelText("Return to Personal Dyaspor"),
     );
     expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/(tabs)/profile");
   });

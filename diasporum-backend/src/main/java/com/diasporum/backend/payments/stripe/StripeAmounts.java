@@ -3,7 +3,7 @@ package com.diasporum.backend.payments.stripe;
 import java.util.Set;
 
 /**
- * Converts between Diasporum amounts (ISO 4217 minor units, {@code currencies.minor_unit}) and the
+ * Converts between Dyaspor amounts (ISO 4217 minor units, {@code currencies.minor_unit}) and the
  * integer {@code amount} Stripe expects or returns. Every amount sent to or read from Stripe goes
  * through this class (checkout line items, refunds, transfers, transfer reversals, sweeps, webhook
  * amounts). Source: https://docs.stripe.com/currencies (zero-decimal, three-decimal and special
@@ -11,10 +11,10 @@ import java.util.Set;
  *
  * <ul>
  *   <li>Zero-decimal (Stripe exponent 0): BIF, CLP, DJF, GNF, JPY, KMF, KRW, MGA, PYG, RWF, VND,
- *       VUV, XAF, XOF, XPF. MGA is the one where ISO disagrees (ISO exponent 2): Diasporum's minor
+ *       VUV, XAF, XOF, XPF. MGA is the one where ISO disagrees (ISO exponent 2): Dyaspor's minor
  *       units are divided by 100, so only whole ariary can be sent.</li>
  *   <li>Three-decimal (Stripe exponent 3): BHD, JOD, KWD, OMR, TND. Stripe only accepts amounts whose
- *       last digit is 0, so the smallest step Diasporum can charge, refund or transfer is 10 minor
+ *       last digit is 0, so the smallest step Dyaspor can charge, refund or transfer is 10 minor
  *       units; prices, shipping rates and fixed discounts must be multiples of 10.</li>
  *   <li>ISK and UGX: ISO exponent 0, but Stripe represents them with two decimals that must be 00
  *       ("to charge 5 UGX, provide an amount value of 500"), so whole krónur and shillings are
@@ -22,8 +22,8 @@ import java.util.Set;
  *   <li>Everything else: Stripe exponent 2. A currency whose ISO exponent differs from 2 and is not
  *       listed above is converted by the exponent difference, and refused when that is not exact.</li>
  *   <li>HUF and TWD are two-decimal for charges, but Stripe payouts to a bank must be whole units.
- *       Diasporum never creates Stripe payouts (sellers' Connect accounts pay out on Stripe's own
- *       schedule), so this does not affect any call Diasporum makes.</li>
+ *       Dyaspor never creates Stripe payouts (sellers' Connect accounts pay out on Stripe's own
+ *       schedule), so this does not affect any call Dyaspor makes.</li>
  * </ul>
  */
 public final class StripeAmounts {

@@ -12,7 +12,7 @@ export async function ProfileEditor({ account, stored }: { account: Account; sto
   if (!countryId) {
     return (
       <Card flush>
-        <Empty title="Say where you live first">Businesses are listed by country. Set the country you live in on your profile in the Diasporum app, then come back here.</Empty>
+        <Empty title="Say where you live first">Businesses are listed by country. Set the country you live in on your profile in the Dyaspor app, then come back here.</Empty>
       </Card>
     );
   }

@@ -25,7 +25,7 @@ export async function AdEditor({ account, kind, sourceId, listing, campaign }: {
   if (!rate) {
     return (
       <Card flush>
-        <Empty title="Ads can't be bought in your country yet">Prices follow the country on your profile in the Diasporum app.</Empty>
+        <Empty title="Ads can't be bought in your country yet">Prices follow the country on your profile in the Dyaspor app.</Empty>
       </Card>
     );
   }

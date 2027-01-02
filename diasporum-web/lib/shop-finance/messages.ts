@@ -54,7 +54,7 @@ const MESSAGES: Record<string, Message> = {
   CORRIDOR_NOT_FOUND: "That corridor no longer exists. Reload the list.",
   CK_CORRIDOR_ACTIVE_REQUIRES_APPROVAL: "Approve the corridor with a compliance reference before activating it.",
   CK_CORRIDOR_NO_FX:
-    "A corridor must settle in the same currency as the purchase: Diasporum does no currency conversion.",
+    "A corridor must settle in the same currency as the purchase: Dyaspor does no currency conversion.",
   COMPLIANCE_REFERENCE_REQUIRED: "Enter the compliance reference of the approval (at least 3 characters).",
   CURRENCY_CODE_INVALID: "The currency must be a three-letter code such as GBP.",
   PAYMENT_METHOD_INVALID: "The payment method must be letters, digits and underscores, such as CARD or BANK_TRANSFER.",

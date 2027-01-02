@@ -129,7 +129,7 @@ export function ReturnDetail({ item: r, shopId, orderHref, message, timezone, no
   );
 }
 
-/** One problem a buyer reported. The shop answers once; Diasporum decides. */
+/** One problem a buyer reported. The shop answers once; Dyaspor decides. */
 export function ProblemDetail({ item: p, shopId, orderHref, message, timezone, now }: Shown & { item: BuyerProblem }) {
   const open = needsAnswer(p);
   const late = p.sellerResponseDueAt !== null && new Date(p.sellerResponseDueAt) < now;
@@ -145,8 +145,8 @@ export function ProblemDetail({ item: p, shopId, orderHref, message, timezone, n
       {open && (
         <Notice tone="amber">
           {late || !p.sellerResponseDueAt
-            ? "The time to answer has passed, so Diasporum may decide without you. You can still answer now."
-            : `Answer by ${longDate(new Date(p.sellerResponseDueAt), timezone)}. After that Diasporum may decide without you.`}{" "}
+            ? "The time to answer has passed, so Dyaspor may decide without you. You can still answer now."
+            : `Answer by ${longDate(new Date(p.sellerResponseDueAt), timezone)}. After that Dyaspor may decide without you.`}{" "}
           Your money for this order is on hold until it is decided.
         </Notice>
       )}
@@ -159,11 +159,11 @@ export function ProblemDetail({ item: p, shopId, orderHref, message, timezone, n
         <span className="font-semibold tabular-nums text-ink">{money(p.refunded ?? p.disputedAmount)}</span>
       </p>
       {p.sellerResponse && <Said who="You answered">{p.sellerResponse}</Said>}
-      {p.resolutionNote && <Said who="Diasporum decided">{p.resolutionNote}</Said>}
+      {p.resolutionNote && <Said who="Dyaspor decided">{p.resolutionNote}</Said>}
       {open ? (
         <AnswerProblem shopId={shopId} caseId={p.id} />
       ) : p.status !== "CLOSED" && (
-        <p className="text-sm leading-[22px] text-ink-soft">Diasporum is reading both sides. You hear about the decision here and in the app.</p>
+        <p className="text-sm leading-[22px] text-ink-soft">Dyaspor is reading both sides. You hear about the decision here and in the app.</p>
       )}
     </Frame>
   );

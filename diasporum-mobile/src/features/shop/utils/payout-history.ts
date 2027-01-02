@@ -96,10 +96,10 @@ export function platformTaxMoney(platformTaxMinor: number | null | undefined, li
   return { amountMinor: platformTaxMinor, currencyCode: like.currencyCode, exponent: like.exponent };
 }
 
-export const PLATFORM_TAX_LABEL = "Tax collected and paid by Diasporum";
+export const PLATFORM_TAX_LABEL = "Tax collected and paid by Dyaspor";
 
 /**
- * Order total − commission − tax kept by Diasporum = your net; − deductions = this payout.
+ * Order total − commission − tax kept by Dyaspor = your net; − deductions = this payout.
  * Zero lines (no commission, no platform tax, nothing deducted) are left out.
  */
 export function payoutBreakdownLines(breakdown: PayoutBreakdown, payout: Money): BreakdownLine[] {

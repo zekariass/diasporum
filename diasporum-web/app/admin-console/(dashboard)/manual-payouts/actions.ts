@@ -6,7 +6,7 @@ import { markManualPayoutFailed, markManualPayoutPaid } from "@/lib/shop-finance
 import { checkFailed, checkPaid } from "@/lib/shop-finance/validate";
 
 /**
- * Records that finance staff paid the payout outside Diasporum. Double submits are safe: the
+ * Records that finance staff paid the payout outside Dyaspor. Double submits are safe: the
  * backend locks the row and refuses anything not still awaiting (MANUAL_PAYOUT_NOT_AWAITING).
  */
 export async function markPaid(_prev: FinanceState, formData: FormData): Promise<FinanceState> {

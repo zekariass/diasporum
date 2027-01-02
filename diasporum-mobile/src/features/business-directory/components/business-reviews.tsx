@@ -208,7 +208,7 @@ export function BusinessReviews({
     );
 
   const reviewerName = (review: BusinessReview) =>
-    review.reviewer?.displayName || review.reviewer?.username || "Diasporum member";
+    review.reviewer?.displayName || review.reviewer?.username || "Dyaspor member";
 
   return (
     <View style={styles.root}>

@@ -67,7 +67,7 @@ async function Corridors({ searchParams }: Pick<PageProps<"/admin-console/paymen
       <Notice tone="info">
         <p className="font-semibold">No conversion (no FX)</p>
         <p className="mt-1">
-          Diasporum books no currency conversion. A corridor carries money in one currency from collection to payout, so its
+          Dyaspor books no currency conversion. A corridor carries money in one currency from collection to payout, so its
           settlement currency must equal the purchase currency, and some provider account must settle that currency as it is.
           A corridor that would convert can&apos;t be activated. Corridors can&apos;t be edited: to change one, create a new
           corridor.

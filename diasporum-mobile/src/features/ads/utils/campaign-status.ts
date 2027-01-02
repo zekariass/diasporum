@@ -50,7 +50,7 @@ export const CAMPAIGN_STATUS_HINT: Partial<Record<CampaignStatus, string>> = {
   ACTIVE: "Your ads are eligible to show in the selected placements.",
   PAUSED: "Your ads are not showing. Resume to continue.",
   BUDGET_EXHAUSTED:
-    "Your budget has been used up. Contact the Diasporum team to add funds and keep running.",
+    "Your budget has been used up. Contact the Dyaspor team to add funds and keep running.",
   COMPLETED: "This campaign has ended.",
   CANCELLED: "This campaign was cancelled. Contact support about any unspent funds.",
 };

@@ -443,7 +443,7 @@ public class PaymentsAdminService {
     public Map<String, Object> setCorridorActive(UUID actor, UUID id, boolean active) {
         requireAdmin(actor);
         if (active) {
-            // Diasporum books no FX: a corridor carries money in one currency end to end, and only in a
+            // Dyaspor books no FX: a corridor carries money in one currency end to end, and only in a
             // currency some platform account can settle as it is.
             Map<String, Object> k = rows("SELECT transaction_currency::text AS t,settlement_currency::text AS s "
                     + "FROM marketplace_payment_corridors WHERE id=?", id).stream().findFirst()

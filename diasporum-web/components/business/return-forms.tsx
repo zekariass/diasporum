@@ -116,7 +116,7 @@ export function AnswerProblem({ shopId, caseId }: { shopId: string; caseId: stri
         />
       </label>
       <p className="text-[13px] leading-[18px] text-muted">
-        You can answer once, so include everything, such as the tracking number. Diasporum reads both sides and decides.
+        You can answer once, so include everything, such as the tracking number. Dyaspor reads both sides and decides.
       </p>
       {error && <Notice tone="red" role="alert">{error}</Notice>}
       <button type="submit" disabled={busy} className={`self-start ${PRIMARY}`}>{busy ? "Sending…" : "Send answer"}</button>

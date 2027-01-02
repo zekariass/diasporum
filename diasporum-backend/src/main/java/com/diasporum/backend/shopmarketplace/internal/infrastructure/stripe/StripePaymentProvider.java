@@ -27,7 +27,7 @@ import org.springframework.web.server.ResponseStatusException;
  * separate transfers per seller order, refunds, transfer reversals and signed webhooks.
  * The secret key never leaves the backend.
  *
- * <p>Every amount sent to or read from Stripe is converted between ISO minor units (Diasporum's
+ * <p>Every amount sent to or read from Stripe is converted between ISO minor units (Dyaspor's
  * {@code currencies.minor_unit}) and Stripe's precision by {@link StripeAmounts} (zero-decimal,
  * three-decimal, ISK, UGX, MGA). An amount Stripe cannot represent is never rounded: the call is refused
  * (checkout) or reported as a definite failure AMOUNT_PRECISION_NOT_SUPPORTED (refunds, transfers,
@@ -269,7 +269,7 @@ public class StripePaymentProvider implements PaymentProvider {
         }
     }
 
-    /** Legacy form: {@code amountMinor} is passed through unconverted. Diasporum calls the currency form. */
+    /** Legacy form: {@code amountMinor} is passed through unconverted. Dyaspor calls the currency form. */
     @Override
     public RefundResult refund(String idempotencyKey, String paymentIntentId, long amountMinor, String reason) {
         return sendRefund(idempotencyKey, paymentIntentId, amountMinor, reason);
@@ -305,7 +305,7 @@ public class StripePaymentProvider implements PaymentProvider {
         }
     }
 
-    /** Legacy form: {@code amountMinor} is passed through unconverted. Diasporum calls the currency form. */
+    /** Legacy form: {@code amountMinor} is passed through unconverted. Dyaspor calls the currency form. */
     @Override
     public TransferResult reverseTransfer(String idempotencyKey, String transferId, long amountMinor) {
         return sendReversal(idempotencyKey, transferId, amountMinor);

@@ -8,7 +8,7 @@
 |---|---|---|
 | Bottom tabs | **Home · Rooms*** · **(+) Create** · **Messages** (unread badge) · **Profile**. *Rooms shows only when the `VOICE_ROOMS` module is enabled, and it is a "Coming soon" placeholder. | `app/(app)/(tabs)/_layout.tsx` |
 | Hidden tab routes | `explore`, `communities` (`href: null`). **Explore has no native entry point.** Only the web tab bar (`components/app-tabs.web.tsx`) links it. | same |
-| Home header | ☰ (left drawer) · centred "diasporum" wordmark · 🔔 (notifications, badge) · ⇄ (community drawer) | `feed-header.tsx` |
+| Home header | ☰ (left drawer) · centred "dyaspor" wordmark · 🔔 (notifications, badge) · ⇄ (community drawer) | `feed-header.tsx` |
 | Home sub-navigation | FeatureNav icon strip: Feed · Clips (pushes `/reels`) · Help · Polls | `feature-nav.tsx` |
 | Left drawer (FeatureDrawer) | Profile shortcut; **Posts**; **CONNECT**: People Connect, Dating; **COMMUNITY**: Events, Jobs, *Community Chat* (routes to the **Messages** tab, which is direct messages, so the label is misleading), Voice Rooms; **MARKETPLACE**: Business Directory, Shopping, Service Marketplace, Spare Bag, Properties, Vehicles; a footer to switch community | `core/navigation/feature-drawer.tsx` |
 | Right drawer | Community switching (`CommunityDrawer`) | `features/feed/components/community-drawer.tsx` |
@@ -39,8 +39,8 @@
 ### 2.2 Why not copy X or Threads exactly?
 | Option | Tabs | Verdict |
 |---|---|---|
-| Threads-like | Home · Search · Create · Activity · Profile | Leaves DMs without a tab. DMs are core to Diasporum (people reconnecting across countries); burying them hurts the main retention loop. |
-| X-like | Home · Search · (Grok/Communities) · Notifications · Messages | No Create tab, and profile hidden behind an avatar drawer. Diasporum's Create also launches listings and events, so it deserves a slot. |
+| Threads-like | Home · Search · Create · Activity · Profile | Leaves DMs without a tab. DMs are core to Dyaspor (people reconnecting across countries); burying them hurts the main retention loop. |
+| X-like | Home · Search · (Grok/Communities) · Notifications · Messages | No Create tab, and profile hidden behind an avatar drawer. Dyaspor's Create also launches listings and events, so it deserves a slot. |
 | **Recommended** | Home · Explore · Create · Inbox · Profile | DMs and creation get first-class slots. Activity sits in the Home header, where people look after reading (as Instagram does). |
 | Alternative **[Decision]** | Home · Explore · Create · Activity · Inbox, with Profile reached from the Home header avatar | Choose this if notifications engagement matters more than profile access. Profile then depends on the header, which the drawer already partly duplicates. |
 
@@ -62,7 +62,7 @@
 - The header collapses on scroll ([SOCIAL_FEED_DESIGN.md §2.7](SOCIAL_FEED_DESIGN.md#27-header-behaviour-on-scroll--client-only)).
 
 ## 4. Module drawer (left)  [Restyle]
-Keep the drawer. It is the right container for Diasporum's many non-social modules, and it keeps them out of the tab bar. Reorganise and rename:
+Keep the drawer. It is the right container for Dyaspor's many non-social modules, and it keeps them out of the tab bar. Reorganise and rename:
 
 ```
 (av) Abebe Kebede                       ›   → Profile
@@ -88,7 +88,7 @@ MARKETPLACE
 
 ## 5. Explore tab (IA)
 ```
-[ ⌕ Search Diasporum                 ] 🔔
+[ ⌕ Search Dyaspor                   ] 🔔
 Popular in Ethiopian community in the UK   (5 posts, compact rows)
 Trending                                    [Needs backend]
 People to follow ›                          (carousel)

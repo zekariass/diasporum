@@ -1,10 +1,10 @@
-# Diasporum user manual
+# Dyaspor user manual
 
 Last updated: 1 January 2027
 
 ## About this manual
 
-Diasporum is a community app for people living abroad. Each community pairs a home country with the country its members live in, for example “Ethiopians in the UK”. Members share posts, chat, find events, buy and sell, advertise, and meet people, all within the communities they join.
+Dyaspor is a community app for people living abroad. Each community pairs a home country with the country its members live in, for example “Ethiopians in the UK”. Members share posts, chat, find events, buy and sell, advertise, and meet people, all within the communities they join.
 
 The manual has three parts:
 
@@ -18,7 +18,7 @@ The last section collects common problems and their fixes. Some features depend 
 
 ## Getting started
 
-You need a Diasporum account and one home community. Signing up takes three short steps after you confirm your email.
+You need a Dyaspor account and one home community. Signing up takes three short steps after you confirm your email.
 
 ### Create an account
 
@@ -173,7 +173,7 @@ The subscription card shows your plan, or what Premium adds.
 
 ### Links you share
 
-Shared posts, events and invites open in the Diasporum app when it’s installed. Otherwise they open a web page with a button to open the app and store links. These pages never show the post’s content to people outside the app.
+Shared posts, events and invites open in the Dyaspor app when it’s installed. Otherwise they open a web page with a button to open the app and store links. These pages never show the post’s content to people outside the app.
 
 ## Messages and notifications
 
@@ -266,7 +266,7 @@ After you sign in, the app asks once whether it may send notifications. If you a
 - the same notifications arrive on your phone, and tapping one opens it in the app;
 - signing out stops pushes to that phone.
 
-To turn pushes off later, use your phone’s settings for Diasporum. There are no per-type notification settings in the app yet.
+To turn pushes off later, use your phone’s settings for Dyaspor. There are no per-type notification settings in the app yet.
 
 ## Events and tickets
 
@@ -302,7 +302,7 @@ Under **Orders** you can **Cancel order** or **Request a refund**, following the
 1. Tap **+ Create → Event** (or **Create event** in the events menu).
 2. Choose **Host as**: yourself or a business you manage.
 3. Fill in the title, description, category, topic, **In person** venue or **Online** link, start and end times, timezone, and an optional capacity.
-4. Choose who it’s for: your community, selected communities, all communities from the same origin, or all communities in the same country. Tick **Show on the Diasporum website** to list it publicly.
+4. Choose who it’s for: your community, selected communities, all communities from the same origin, or all communities in the same country. Tick **Show on the Dyaspor website** to list it publicly.
 5. Tap **Publish**, or **Save draft**.
 
 On your event you can **Edit**, set up **Tickets**, see **Sales**, **Check in** guests, **Cancel event** or **Delete** it.
@@ -378,7 +378,7 @@ Your seller dashboard has:
 
 ### Run your shop on the website
 
-Open `/business` on the Diasporum website and sign in with the email and password you use in the app. If you sign in with Google or Apple, choose **Forgot password** on the app’s sign-in screen first to set a password.
+Open `/business` on the Dyaspor website and sign in with the email and password you use in the app. If you sign in with Google or Apple, choose **Forgot password** on the app’s sign-in screen first to set a password.
 
 If you run a business as well as your own shop, switch between them at the top. A business has ten pages; your own account has all of them except Team:
 
@@ -440,9 +440,9 @@ The workspace has:
 | Billing | Your plan, and how much of each limit you have used |
 | Settings | **Close workspace** |
 
-What a workspace can hold depends on its plan. The free plan has room for 3 team members, 1 business profile and 3 locations. Bigger plans allow more and include a monthly number of ad views. They can’t be bought in the app yet: contact Diasporum, and an admin puts your business on the plan. At a limit you keep everything you already have; you just can’t add more.
+What a workspace can hold depends on its plan. The free plan has room for 3 team members, 1 business profile and 3 locations. Bigger plans allow more and include a monthly number of ad views. They can’t be bought in the app yet: contact Dyaspor, and an admin puts your business on the plan. At a limit you keep everything you already have; you just can’t add more.
 
-Tap **Return to Personal Diasporum** to go back to your own account.
+Tap **Return to Personal Dyaspor** to go back to your own account.
 
 ### List your business in the directory
 
@@ -621,7 +621,7 @@ If you see **Subscriptions aren’t available in your country yet.**, plans have
 | --- | --- |
 | App Store / Google Play | Everywhere outside Ethiopia. Pay with your store account. Renews automatically; cancel in your store settings. |
 | ArifPay | In Ethiopia. Opens a secure checkout page; you return to the app when done. |
-| Manual transfer | In Ethiopia. Send the exact amount to one of the accounts shown, choose the account you used, enter the reference from your receipt and tap **Check my transfer**. It is checked with your bank straight away. If the receipt can’t be found yet, the app keeps looking and confirms it later. Anything unclear is checked by the Diasporum team. |
+| Manual transfer | In Ethiopia. Send the exact amount to one of the accounts shown, choose the account you used, enter the reference from your receipt and tap **Check my transfer**. It is checked with your bank straight away. If the receipt can’t be found yet, the app keeps looking and confirms it later. Anything unclear is checked by the Dyaspor team. |
 | Prepaid term | Pay for a fixed term. Tap **Renew for another term** before it ends. |
 
 Which methods you see depends on your country and device. Members in Ethiopia may also be asked to pay through the App Store or Google Play.
@@ -701,7 +701,7 @@ INSERT INTO global_user_roles(user_id, role_key, scope_type)
 VALUES ('<your users.id>', 'PLATFORM_ADMIN', 'GLOBAL');
 ```
 
-3. Open `https://<site>/<slug>/login` and sign in with your Diasporum email and password.
+3. Open `https://<site>/<slug>/login` and sign in with your Dyaspor email and password.
 
 To remove access, set `revoked_at = now()` on that row. Without the role you see a no-access page that shows the email you signed in with. Every admin action is checked again by the server, so the hidden address is not the only protection.
 
@@ -759,7 +759,7 @@ These work through the server’s admin API only:
 
 ## Setup and deployment
 
-Diasporum is three apps in one repository: a Spring Boot server (`diasporum-backend`, Java 21, PostgreSQL with PostGIS), a Next.js website with the admin console (`diasporum-web`), and the Expo mobile app (`diasporum-mobile`). You need Docker, Java 21 and Node.
+Dyaspor is three apps in one repository: a Spring Boot server (`diasporum-backend`, Java 21, PostgreSQL with PostGIS), a Next.js website with the admin console (`diasporum-web`), and the Expo mobile app (`diasporum-mobile`). You need Docker, Java 21 and Node.
 
 ### Run it on your computer
 
@@ -884,7 +884,7 @@ Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clip
 
 **I can’t post to another community.** Posting outside your home community needs Premium. See Subscriptions and billing.
 
-**I don’t get notifications.** Allow notifications for Diasporum in your phone’s settings. Check that you are signed in.
+**I don’t get notifications.** Allow notifications for Dyaspor in your phone’s settings. Check that you are signed in.
 
 **A shared link opens the website instead of the app.** Update the app. If that doesn’t help, the app links have not been set up yet (see below).
 

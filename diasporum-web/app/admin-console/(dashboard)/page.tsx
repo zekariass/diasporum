@@ -10,7 +10,7 @@ import { CONSOLE_SECTIONS, sectionHref } from "@/lib/console/nav";
 export default function ConsoleOverviewPage() {
   return (
     <>
-      <PageHeader title="Overview" description="Platform administration for Diasporum." />
+      <PageHeader title="Overview" description="Platform administration for Dyaspor." />
       <div className="space-y-8 px-5 py-8 sm:px-8">
         <Suspense fallback={<div className="h-40 animate-pulse rounded-2xl bg-white ring-1 ring-line" />}>
           <AdminOnly>

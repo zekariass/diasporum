@@ -4,11 +4,11 @@
 
 ## One sentence
 
-**Diasporum's social experience is a calm, fast, text-first conversation space where people always know which community they are speaking to, and where content, not chrome, does the talking.**
+**Dyaspor's social experience is a calm, fast, text-first conversation space where people always know which community they are speaking to, and where content, not chrome, does the talking.**
 
 ## What we take from each benchmark
 
-| From **X** (function) | From **Threads** (form) | Diasporum's own |
+| From **X** (function) | From **Threads** (form) | Dyaspor's own |
 |---|---|---|
 | Timeline modes (For you / Following) as top tabs | Monochrome UI: black and white with one restrained accent | **Community context** is a first-class header, not a buried setting |
 | Dense, scannable post rows with a full action bar | Generous line height, 15 pt body, light dividers, no cards | **Multilingual by default**: Ethiopic, Arabic and Latin scripts all look intentional |
@@ -24,7 +24,7 @@ We copy **patterns**, never identity. No X or Threads logos, wordmarks, icon set
 The first post should start within the top **~150 pt** of the safe area on the home screen. Every persistent bar needs a reason that holds up on every scroll. Headers collapse on scroll down and return on scroll up.
 
 ### 2. One accent, used for meaning
-Diasporum violet (`#7C3AED` light / `#A78BFA` dark) marks **links, hashtags, the primary call to action, selection and unread state**. It is not decoration. Surfaces are neutral. There are no gradients, no tinted cards and no violet backgrounds behind content.
+Dyaspor violet (`#7C3AED` light / `#A78BFA` dark) marks **links, hashtags, the primary call to action, selection and unread state**. It is not decoration. Surfaces are neutral. There are no gradients, no tinted cards and no violet backgrounds behind content.
 
 ### 3. Rows, not cards
 Lists of social content are full-bleed rows separated by hairline dividers. Cards (rounded, filled or bordered containers) are allowed **only** for embedded objects inside a post: a quoted post, a link preview, a document chip, a poll's option bars. Never for the post itself.

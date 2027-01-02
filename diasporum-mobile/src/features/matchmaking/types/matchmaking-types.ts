@@ -59,7 +59,7 @@ export interface MatchmakingProfile {
   /** The dating nickname. */
   anonymousAlias: string;
   avatarKey: string | null;
-  /** Dating-only bio, separate from the main Diasporum profile. */
+  /** Dating-only bio, separate from the main Dyaspor profile. */
   bio: string | null;
   verificationStatus:
     | "NOT_VERIFIED"

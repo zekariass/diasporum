@@ -1,4 +1,4 @@
-/** The dating bio. It is kept apart from the main Diasporum profile. */
+/** The dating bio. It is kept apart from the main Dyaspor profile. */
 import React from "react";
 import { Pressable, StyleSheet, TextInput, View } from "react-native";
 
@@ -60,11 +60,11 @@ export function DatingBioField({
         <Pressable
           onPress={() => onChange(main.slice(0, BIO_LIMIT))}
           accessibilityRole="button"
-          accessibilityLabel="Start from my Diasporum bio"
+          accessibilityLabel="Start from my Dyaspor bio"
           hitSlop={8}
         >
           <ThemedText style={[TextStyles.labelSmall, { color: theme.brand }]}>
-            Start from my Diasporum bio
+            Start from my Dyaspor bio
           </ThemedText>
         </Pressable>
       ) : null}

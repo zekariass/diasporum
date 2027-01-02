@@ -29,7 +29,7 @@ export function jsonLdString(data: unknown): string {
 export function eventDescription(event: PublicEvent): string {
   if (event.description) return excerpt(event.description, 160);
   const who = event.organizerName ? ` hosted by ${event.organizerName}` : "";
-  return excerpt(`${event.title}${who} — ${whereLabel(event)}. Find out more and get the Diasporum app.`, 160);
+  return excerpt(`${event.title}${who} — ${whereLabel(event)}. Find out more and get the Dyaspor app.`, 160);
 }
 
 type Json = Record<string, unknown>;

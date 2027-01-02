@@ -178,7 +178,7 @@ An embedded card (`radius.md`, hairline `border`, 12 pt padding): a 20 pt avatar
 - **ComposerSubmit:** "Post" pill (`primary`, 32 pt, `buttonSmall`) at the top right of the nav bar. It is disabled (`backgroundSelected` fill, `textTertiary` text) until the post is valid.
 
 ## 15. SearchField  [Client-only]
-36 pt high, `backgroundElement` fill, `radius.full`, 16 pt `search` icon in `textSecondary`, placeholder "Search Diasporum" in `textTertiary`. It gains a "Cancel" text button when focused. Today Explore uses an ad-hoc input.
+36 pt high, `backgroundElement` fill, `radius.full`, 16 pt `search` icon in `textSecondary`, placeholder "Search Dyaspor" in `textTertiary`. It gains a "Cancel" text button when focused. Today Explore uses an ad-hoc input.
 
 ## 16. NotificationRow  [Restyle]
 - A 44 pt **actor avatar** **[Needs backend: actor in NotificationView]** with an 18 pt **type glyph** badge at the bottom right (`background` ring): heart (`like` fill), person-add (`primary`), chatbubble (`primary`), repeat (`repost`).

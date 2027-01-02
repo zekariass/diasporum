@@ -1,4 +1,4 @@
-# Diasporum: history and decisions
+# Dyaspor: history and decisions
 
 Facts and design decisions extracted from the old status reports and design notes before they were deleted (owner decision Q2). Each line names the source file; the source can be recovered from git history (`git log --diff-filter=D -- <file>`).
 
@@ -22,7 +22,7 @@ This is not a spec. The code, `AGENTS.md` files, `DIASPORUM_REVIEW_AND_REFACTOR_
 
 ## 1. Auth and identity
 
-Auth is first-party (Diasporum RS256 JWTs). The Keycloak reports and `LOCAL_KEYCLOAK_SETUP.md` were removed as obsolete; `diasporum-backend/docs/authentication-operations.md` is the living ops doc.
+Auth is first-party (Dyaspor RS256 JWTs). The Keycloak reports and `LOCAL_KEYCLOAK_SETUP.md` were removed as obsolete; `diasporum-backend/docs/authentication-operations.md` is the living ops doc.
 
 - Local dev can run without JWT keys: the local profile generates an ephemeral pair per boot, so all sessions die on restart. Staging and prod must set both keys; the backend fails fast if the pair does not match. (`diasporum-backend/.env.example`)
 - `users` is the permanent account identity; `profiles` is the optional one-to-one extension. Business ownership and staff access reuse `business_accounts` and `business_account_members` with fixed Java role policies; there is no generic roles/permissions table. (`Diasporum_v10_13_Change_and_Decision_Report.md`)

@@ -38,7 +38,7 @@ export function todayItems(data: {
   }
   if (returns && returns.problemsToAnswer > 0) {
     items.push({
-      key: "problems", title: `${plural(returns.problemsToAnswer, "buyer")} reported a problem`, detail: "Answer in time, or Diasporum decides without you",
+      key: "problems", title: `${plural(returns.problemsToAnswer, "buyer")} reported a problem`, detail: "Answer in time, or Dyaspor decides without you",
       action: { label: "Answer", page: "returns", query: { show: "PROBLEMS" } },
     });
   }

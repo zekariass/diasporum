@@ -1,7 +1,7 @@
 # Events — List & Detail Screen Spec
 
 Data spec for designing the **events list** and **event detail** screens of the
-Diasporum mobile app (diaspora community social platform, iOS/Android, dark-mode
+Dyaspor mobile app (diaspora community social platform, iOS/Android, dark-mode
 capable). Field names match the REST API exactly; all screens must be designed
 around these fields and states only.
 

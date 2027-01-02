@@ -1,5 +1,5 @@
 -- ============================================================================
--- Diasporum — Country & business category seed (local development)
+-- Dyaspor — Country & business category seed (local development)
 -- ----------------------------------------------------------------------------
 -- country_categories and business_categories are admin-managed at runtime
 -- (TaxonomyAdminService / BusinessDirectoryAdminService) and intentionally not

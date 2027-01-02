@@ -206,7 +206,7 @@ export function ProfileHeader({
         <View style={styles.identity}>
           <View style={styles.nameRow}>
             <ThemedText style={[TextStyles.title, styles.shrink]} accessibilityRole="header">
-              {displayName ?? "Diasporum member"}
+              {displayName ?? "Dyaspor member"}
             </ThemedText>
             {planName ? (
               <View style={[styles.plan, { backgroundColor: theme.premiumSubtle }]}>

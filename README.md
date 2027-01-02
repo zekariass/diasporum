@@ -1,4 +1,4 @@
-# Diasporum
+# Dyaspor
 
 A community-based social platform for diaspora communities. Users are
 auto-assigned to a community from their origin country and country of

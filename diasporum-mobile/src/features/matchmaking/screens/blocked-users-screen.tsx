@@ -111,7 +111,7 @@ export default function BlockedUsersScreen() {
                 </View>
                 <View style={styles.copy}>
                   <ThemedText style={TextStyles.name}>
-                    {user.displayName ?? "Diasporum member"}
+                    {user.displayName ?? "Dyaspor member"}
                   </ThemedText>
                   {user.username ? (
                     <ThemedText

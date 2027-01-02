@@ -91,7 +91,7 @@ export default function DatingIntroScreen() {
             themeColor="textSecondary"
           >
             Create your Dating profile to discover people, express interest and
-            connect with others in the Diasporum community. Dating is optional,
+            connect with others in the Dyaspor community. Dating is optional,
             and you can pause at any time.
           </ThemedText>
         </View>

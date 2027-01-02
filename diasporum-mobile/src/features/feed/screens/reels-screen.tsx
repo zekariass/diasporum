@@ -290,7 +290,7 @@ export function ReelItem({
     };
   }, [active, feedApi, item.sourceId, updateItem, actionLocks]);
 
-  const authorName = item.author?.displayName ?? "Diasporum member";
+  const authorName = item.author?.displayName ?? "Dyaspor member";
   const authorUsername = item.author?.username ?? "member";
   const caption = [
     item.title,
@@ -385,7 +385,7 @@ export function ReelItem({
     void action("share", async () => {
       const url = postShareUrl(item.sourceId);
       const result = await Share.share({
-        message: `${caption.slice(0, 140) || "Watch this Reel on Diasporum"}\n${url}`,
+        message: `${caption.slice(0, 140) || "Watch this Reel on Dyaspor"}\n${url}`,
       });
       if (result.action !== Share.sharedAction) return;
       try {

@@ -461,8 +461,8 @@ export function EventForm({
       if (!permission.granted) {
         setCoverNote(
           permission.canAskAgain
-            ? "Diasporum needs access to your photos to add a cover. You can still create the event without one."
-            : "Photo access is off for Diasporum. Turn it on in Settings to add a cover, or create the event without one.",
+            ? "Dyaspor needs access to your photos to add a cover. You can still create the event without one."
+            : "Photo access is off for Dyaspor. Turn it on in Settings to add a cover, or create the event without one.",
         );
         return;
       }
@@ -823,16 +823,16 @@ export function EventForm({
               <View style={[s.toggleCard, { backgroundColor: theme.surfaceRaised, borderColor: theme.borderSubtle }]}>
                 <View style={s.publicRow}>
                   <View style={s.publicText}>
-                    <ThemedText style={TextStyles.name}>Show on the Diasporum website</ThemedText>
+                    <ThemedText style={TextStyles.name}>Show on the Dyaspor website</ThemedText>
                     <ThemedText style={s.hint} themeColor="textSecondary">
-                      Anyone can find this event on the Diasporum website without an account. Visitors see the venue
+                      Anyone can find this event on the Dyaspor website without an account. Visitors see the venue
                       name, your organiser name and how many people are going, never who is going.
                     </ThemedText>
                   </View>
                   <Switch
                     value={state.publicListing}
                     onValueChange={(v) => onChange({ publicListing: v })}
-                    accessibilityLabel="Show this event on the Diasporum website"
+                    accessibilityLabel="Show this event on the Dyaspor website"
                     trackColor={{ true: theme.brand, false: theme.borderStrong }}
                     thumbColor={theme.staticWhite}
                   />
@@ -859,7 +859,7 @@ export function EventForm({
               <ThemedText style={s.hint} themeColor="textSecondary">
                 {state.eventMode === "IN_PERSON"
                   ? "People meet at a place you name below."
-                  : "People join through a link you share (Zoom, Meet, YouTube…). Diasporum doesn't host the call."}
+                  : "People join through a link you share (Zoom, Meet, YouTube…). Dyaspor doesn't host the call."}
               </ThemedText>
             </View>
           </FormSection>,

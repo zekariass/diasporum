@@ -103,7 +103,7 @@ export default function TicketingAdminScreen() {
       const forbidden = ApiError.isApiError(err) && err.httpStatus === 403;
       setError({
         forbidden,
-        message: forbidden ? "This area is only for Diasporum admins." : adminErrorMessage(err, "Check your connection and try again."),
+        message: forbidden ? "This area is only for Dyaspor admins." : adminErrorMessage(err, "Check your connection and try again."),
       });
     } finally {
       setLoading(false);

@@ -20,7 +20,7 @@ export async function signIn(_prev: SignInState, formData: FormData): Promise<Si
   if (!email || !password) return { error: "Enter your email and password.", email };
 
   // The backend names the session after these headers in the app's list of signed-in devices.
-  const forwarded: Record<string, string> = { "X-Device-Name": "Diasporum business dashboard (web)" };
+  const forwarded: Record<string, string> = { "X-Device-Name": "Dyaspor business dashboard (web)" };
   const userAgent = (await headers()).get("user-agent");
   if (userAgent) forwarded["User-Agent"] = userAgent;
 
@@ -39,7 +39,7 @@ export async function signIn(_prev: SignInState, formData: FormData): Promise<Si
 function signInMessage(e: ApiError): string {
   if (e.code === "INVALID_CREDENTIALS") return "That email and password don't match.";
   if (e.code === "ACCOUNT_RESTRICTED") return "This account is restricted.";
-  if (e.code === "API_UNREACHABLE") return "Diasporum can't be reached right now. Try again shortly.";
+  if (e.code === "API_UNREACHABLE") return "Dyaspor can't be reached right now. Try again shortly.";
   if (e.status === 400) return "Enter a valid email address and password.";
   if (e.status === 429) return "Too many attempts. Wait a moment and try again.";
   return "Signing in didn't work. Try again shortly.";

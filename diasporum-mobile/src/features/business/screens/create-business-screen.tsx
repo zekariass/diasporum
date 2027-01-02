@@ -98,7 +98,7 @@ export default function CreateBusinessScreen() {
             </ThemedText>
             <ThemedText style={styles.subtitle} themeColor="textSecondary">
               Create a workspace to manage your business activities on
-              Diasporum.
+              Dyaspor.
             </ThemedText>
 
             <View style={styles.form}>

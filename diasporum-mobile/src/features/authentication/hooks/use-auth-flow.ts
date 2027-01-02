@@ -1,6 +1,6 @@
 /**
  * Shared auth-flow hooks — email login, registration, provider sign-in.
- * All call the first-party Diasporum backend via auth-api/auth-service.
+ * All call the first-party Dyaspor backend via auth-api/auth-service.
  */
 
 import { useCallback, useMemo, useState } from 'react';

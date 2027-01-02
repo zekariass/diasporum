@@ -18,7 +18,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Issues and validates Diasporum RS256 JWT access tokens.
+ * Issues and validates Dyaspor RS256 JWT access tokens.
  * Persistent keys: supply PEM via DIASPORUM_JWT_PRIVATE_KEY / DIASPORUM_JWT_PUBLIC_KEY
  * — the pair is validated at startup (a mismatch fails fast). Ephemeral
  * key-pairs are only generated when diasporum.auth.jwt.allow-ephemeral-keys=true

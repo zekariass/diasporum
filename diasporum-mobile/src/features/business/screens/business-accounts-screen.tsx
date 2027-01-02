@@ -277,7 +277,7 @@ export default function BusinessAccountsScreen() {
               </ThemedText>
               <ThemedText style={styles.emptyText} themeColor="textSecondary">
                 Create a workspace to manage business profiles, listings, and
-                your team without changing your personal Diasporum account.
+                your team without changing your personal Dyaspor account.
               </ThemedText>
               <PrimaryButton
                 label="Create Business Account"

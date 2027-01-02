@@ -6,7 +6,7 @@ import { SiteFooter } from "@/components/site/site-footer";
 import { StoreButtons } from "@/components/landing/store-buttons";
 
 const NAV = [
-  { label: "About Diasporum", href: "/" },
+  { label: "About Dyaspor", href: "/" },
   { label: "Events", href: "/events" },
 ];
 
@@ -23,7 +23,7 @@ export function OpenInAppButton({ href }: { href: string }) {
       <a href={href} className={`${OPEN_BUTTON} lg:hidden`}>
         Open in the app
       </a>
-      <p className="hidden text-[15px] font-semibold text-ink-soft lg:block">Open this link on your phone to see it in the Diasporum app.</p>
+      <p className="hidden text-[15px] font-semibold text-ink-soft lg:block">Open this link on your phone to see it in the Dyaspor app.</p>
     </>
   );
 }

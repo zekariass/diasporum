@@ -141,7 +141,7 @@ public class MatchService {
         List<UUID> ids = social.matchmakingBlockedIds(actor);
         var aliases = repository.aliases(ids);
         return ids.stream().map(id -> new BlockedProfileView(handles.toHandle(actor, id), null,
-                aliases.getOrDefault(id, "Diasporum member"))).toList();
+                aliases.getOrDefault(id, "Dyaspor member"))).toList();
     }
 
     /** Blocks a dating candidate; enforced everywhere, hidden from the named social block list. */

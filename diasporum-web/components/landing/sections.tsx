@@ -194,7 +194,7 @@ export function Features() {
         <SectionHeading
           eyebrow="Everything in one app"
           title="All of diaspora life, in one place."
-          intro="Stop juggling a dozen group chats and classifieds sites. Diasporum brings the whole community together — scoped to the people who share your story."
+          intro="Stop juggling a dozen group chats and classifieds sites. Dyaspor brings the whole community together — scoped to the people who share your story."
         />
 
         <div className="mt-12 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
@@ -285,7 +285,7 @@ export function Download({ storeLinks }: { storeLinks: AppStoreLinks }) {
             Your community is already talking.
           </h2>
           <p className="mt-5 text-lg leading-relaxed text-white/80">
-            Download Diasporum, answer two questions, and you&apos;re in. It&apos;s free to join your home community.
+            Download Dyaspor, answer two questions, and you&apos;re in. It&apos;s free to join your home community.
           </p>
           <div className="mt-9">
             <StoreButtons links={storeLinks} tone="light" />

@@ -13,7 +13,7 @@ export default function ManualPayoutsPage() {
     <>
       <PageHeader
         title="Manual payouts"
-        description="Seller payouts on the manual rail, for countries without a payout provider. The money is reserved: pay it outside Diasporum to the seller's registered details, then record the outcome here."
+        description="Seller payouts on the manual rail, for countries without a payout provider. The money is reserved: pay it outside Dyaspor to the seller's registered details, then record the outcome here."
       />
       <div className="space-y-5 px-5 py-8 sm:px-8">
         <Suspense fallback={<SkeletonRows />}>

@@ -242,7 +242,7 @@ describe("ProfileScreen", () => {
 
     await fireEvent.press(screen.getByLabelText("Share profile"));
     expect(share).toHaveBeenCalledWith({
-      message: "Find @amani on Diasporum.\ndiasporummobile://people/user-1",
+      message: "Find @amani on Dyaspor.\ndiasporummobile://people/user-1",
     });
     share.mockRestore();
   });

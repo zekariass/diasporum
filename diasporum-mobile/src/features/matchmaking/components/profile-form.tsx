@@ -336,7 +336,7 @@ export function profileRequestFrom(
     photosPublic: profile?.photosPublic ?? false,
     showRealName: profile?.showRealName ?? false,
     showCity: profile?.showCity ?? true,
-    anonymousAlias: profile?.anonymousAlias ?? "Diasporum member",
+    anonymousAlias: profile?.anonymousAlias ?? "Dyaspor member",
     avatarKey: profile?.avatarKey ?? null,
     bio: profile?.bio ?? null,
     status:

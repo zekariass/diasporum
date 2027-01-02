@@ -45,7 +45,7 @@ class ZeptoMailEmailService implements EmailService {
             @Value("${diasporum.mail.zeptomail.api-url}") String apiUrl,
             @Value("${diasporum.mail.zeptomail.token:}") String token,
             @Value("${diasporum.mail.from:no-reply@diasporum.local}") String from,
-            @Value("${diasporum.mail.from-name:Diasporum}") String fromName,
+            @Value("${diasporum.mail.from-name:Dyaspor}") String fromName,
             @Value("${diasporum.mail.zeptomail.bounce-address:}") String bounceAddress,
             @Value("${diasporum.mail.app-base-url}") String appBaseUrl) {
         if (token == null || token.isBlank()) {
@@ -64,8 +64,8 @@ class ZeptoMailEmailService implements EmailService {
     @Override
     public void sendVerification(String to, String token) {
         String link = appBaseUrl + "/verify-email?token=" + token;
-        send(to, "Verify your Diasporum email",
-                "Welcome to Diasporum. Confirm this email address to activate your account:",
+        send(to, "Verify your Dyaspor email",
+                "Welcome to Dyaspor. Confirm this email address to activate your account:",
                 link, "Verify email",
                 "This link expires in 24 hours. If you did not create an account, ignore this message.");
     }
@@ -73,8 +73,8 @@ class ZeptoMailEmailService implements EmailService {
     @Override
     public void sendPasswordReset(String to, String token) {
         String link = appBaseUrl + "/reset-password?token=" + token;
-        send(to, "Reset your Diasporum password",
-                "A password reset was requested for your Diasporum account.",
+        send(to, "Reset your Dyaspor password",
+                "A password reset was requested for your Dyaspor account.",
                 link, "Set a new password",
                 "This link expires in 1 hour. If you did not request a reset, ignore this message.");
     }

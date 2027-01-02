@@ -21,7 +21,7 @@ import java.util.UUID;
 
 /**
  * External identity verification (Google, Apple) + account linking per v10.12.
- * Verifies provider ID tokens via JWKS, resolves to Diasporum users.id.
+ * Verifies provider ID tokens via JWKS, resolves to Dyaspor users.id.
  */
 @Service
 public class ExternalIdentityService {
@@ -57,7 +57,7 @@ public class ExternalIdentityService {
     public record ExternalLoginResult(UUID userId, String refreshToken, UUID sessionId) {}
 
     /**
-     * Verify provider token and resolve to a Diasporum account.
+     * Verify provider token and resolve to a Dyaspor account.
      * Linking policy: verified email + existing account → link; different email → new account.
      */
     @Transactional

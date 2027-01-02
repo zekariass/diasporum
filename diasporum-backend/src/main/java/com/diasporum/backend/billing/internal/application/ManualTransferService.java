@@ -35,7 +35,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Manual transfer: the member pays into one of Diasporum's accounts and enters the reference from
+ * Manual transfer: the member pays into one of Dyaspor's accounts and enters the reference from
  * the receipt. The receipt is looked up right away (veritas.et) and settles the payment when it
  * matches; otherwise the proof waits in the admin queue, and one that was not found is looked up
  * again a few times. Without a veritas.et key every transfer goes to the queue.

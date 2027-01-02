@@ -1,7 +1,7 @@
-# Diasporum Mobile
+# Dyaspor Mobile
 
 Expo ~58 / React Native 0.88 / React 19 — iOS and Android companion app for the
-Diasporum platform. Communicates with the Spring Boot backend REST API.
+Dyaspor platform. Communicates with the Spring Boot backend REST API.
 
 ## Project structure
 

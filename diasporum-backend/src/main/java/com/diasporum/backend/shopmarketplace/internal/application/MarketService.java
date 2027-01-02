@@ -17,7 +17,7 @@ import org.springframework.stereotype.Service;
 /**
  * Country-aware market readiness. A countries row alone never enables the marketplace:
  * {@code marketplace_country_settings} decides browsing, checkout and seller onboarding.
- * The active Diasporum community is deliberately NOT consulted.
+ * The active Dyaspor community is deliberately NOT consulted.
  */
 @Service
 public class MarketService {

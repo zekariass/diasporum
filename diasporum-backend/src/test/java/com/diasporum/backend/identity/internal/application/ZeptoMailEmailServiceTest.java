@@ -47,7 +47,7 @@ class ZeptoMailEmailServiceTest {
 
     private ZeptoMailEmailService service(String bounce) {
         return new ZeptoMailEmailService("http://127.0.0.1:" + server.getAddress().getPort() + "/v1.1/email",
-                "secret-token", "no-reply@diasporum.app", "Diasporum", bounce, "https://app.diasporum.app/");
+                "secret-token", "no-reply@diasporum.app", "Dyaspor", bounce, "https://app.diasporum.app/");
     }
 
     @Test
@@ -58,7 +58,7 @@ class ZeptoMailEmailServiceTest {
         JsonNode json = JsonMapper.builder().build().readTree(body.get());
         assertEquals("no-reply@diasporum.app", json.get("from").get("address").asString());
         assertEquals("ama@example.org", json.get("to").get(0).get("email_address").get("address").asString());
-        assertEquals("Verify your Diasporum email", json.get("subject").asString());
+        assertEquals("Verify your Dyaspor email", json.get("subject").asString());
         assertEquals("bounce@mail.diasporum.app", json.get("bounce_address").asString());
         assertTrue(json.get("htmlbody").asString().contains("https://app.diasporum.app/verify-email?token=tok123"));
         assertTrue(json.get("textbody").asString().contains("https://app.diasporum.app/verify-email?token=tok123"));
@@ -82,6 +82,6 @@ class ZeptoMailEmailServiceTest {
     @Test
     void startupFailsWithoutAToken() {
         assertThrows(IllegalStateException.class, () -> new ZeptoMailEmailService("http://localhost/v1.1/email",
-                " ", "no-reply@diasporum.app", "Diasporum", null, "https://app.diasporum.app"));
+                " ", "no-reply@diasporum.app", "Dyaspor", null, "https://app.diasporum.app"));
     }
 }

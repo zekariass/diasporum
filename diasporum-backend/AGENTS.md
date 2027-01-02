@@ -1,4 +1,4 @@
-# Diasporum Backend
+# Dyaspor Backend
 
 Spring Boot 4.1.2, Java 21, Maven. Modular monolith with strict module boundaries.
 All persistence is `JdbcTemplate` — **no JPA entities exist and none should be created**.

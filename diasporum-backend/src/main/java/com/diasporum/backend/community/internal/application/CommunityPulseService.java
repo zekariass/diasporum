@@ -44,7 +44,7 @@ public class CommunityPulseService {
         this.social = social;
     }
 
-    /** Preview member shown in the "new to Diasporum" tile. */
+    /** Preview member shown in the "new to Dyaspor" tile. */
     public record PulseMember(UUID userId, String username, String displayName,
             UUID avatarMediaId) {}
 
@@ -83,7 +83,7 @@ public class CommunityPulseService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "NOT_A_MEMBER");
         }
 
-        // Members of this community whose Diasporum account is recent — the
+        // Members of this community whose Dyaspor account is recent — the
         // "new to the platform" tile (viewer excluded, blocks filtered).
         var recent = jdbc.query(
                 "SELECT cm.user_id, u.created_at FROM community_memberships cm"

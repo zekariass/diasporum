@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-/** The Diasporum mark: a rounded "D" with the community dot, in brand violet. */
+/** The Dyaspor mark: a rounded "D" with the community dot, in brand violet. */
 export function LogoMark({ className = "size-8" }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
@@ -27,13 +27,13 @@ export function Logo({
   return (
     <Link
       href={href}
-      aria-label="Diasporum home"
+      aria-label="Dyaspor home"
       className={`inline-flex items-center gap-2 text-[22px] font-bold leading-none tracking-tight ${
         tone === "light" ? "text-white" : "text-ink"
       } ${className}`}
     >
       <LogoMark className="size-7" />
-      diasporum
+      dyaspor
     </Link>
   );
 }

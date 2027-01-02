@@ -1,11 +1,11 @@
 openapi: 3.1.0
 info:
-  title: Diasporum Community Access and Extended Billing API
+  title: Dyaspor Community Access and Extended Billing API
   version: 1.0.0
   description: >-
     Contracts added or extended for Default/Extended Community access, action
     eligibility, audited administration and durable Feed/Help publication replay.
-    The authenticated Diasporum principal is authoritative; client-supplied access
+    The authenticated Dyaspor principal is authoritative; client-supplied access
     types, prices, balances and entitlement decisions are not accepted.
 servers:
   - url: /
@@ -351,7 +351,7 @@ components:
       bearerFormat: JWT
   responses:
     Unauthorized:
-      description: A valid active Diasporum session is required
+      description: A valid active Dyaspor session is required
     BadRequest:
       description: Invalid request or community identifier
     PlatformAdminRequired:

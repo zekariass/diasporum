@@ -21,7 +21,7 @@ export const PRIVACY_COPY = {
   },
   showRealName: {
     label: "Show my real name",
-    on: "Your Diasporum name is shown instead of your nickname.",
+    on: "Your Dyaspor name is shown instead of your nickname.",
     off: "Only your nickname is shown, also to your matches.",
   },
   showCity: {

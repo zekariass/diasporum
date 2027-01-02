@@ -240,7 +240,7 @@ export const so: PartialCatalogue = {
     advertising: "Xayeysiinta",
     groupAccountActions: "FICILLADA AKOONKA",
     logOut: "Ka bax",
-    logOutConfirm: "Ka bax Diasporum qalabkan?",
+    logOutConfirm: "Ka bax Dyaspor qalabkan?",
     deleteAccount: "Tirtir akoonka",
     deleteAccountSubtitle: "Si joogto ah u tirtir boggaaga iyo xogtaada",
     deleteAccountTitle: "Ma tirtiraysaa akoonkaaga?",

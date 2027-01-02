@@ -87,7 +87,7 @@ public class ArifPayPaymentProvider implements PaymentProvider {
         String back = page + (page.contains("?") ? "&" : "?") + "paymentId=" + command.paymentId();
         String name = command.description() != null ? command.description()
                 : command.price() == null || command.price().planDisplayName() == null
-                ? "Diasporum subscription" : "Diasporum " + command.price().planDisplayName();
+                ? "Dyaspor subscription" : "Dyaspor " + command.price().planDisplayName();
         String itemDescription = command.price() == null && command.description() != null
                 ? "One-time payment" : "Prepaid subscription term";
         Session session = client.createSession(new SessionRequest(nonce, back + "&result=success",
