@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { CountChart, MoneyChart } from "@/components/business/series-charts";
-import { Card, Empty, Notice, PageBody, PageHeader, PageSkeleton, RangeHeading, SECONDARY, ShopPicker } from "@/components/business/ui";
+import {
+  Card, DateTile, Empty, Notice, PageBody, PageHeader, PageSkeleton, RangeHeading, SECONDARY, ShareBar, ShopPicker,
+} from "@/components/business/ui";
 import { can, getWorkspace, ifAllowed, pickShop, requireAccount, viewerTimezone } from "@/lib/business/access";
 import * as api from "@/lib/business/api";
 import { count, eventTime, greeting, longDate } from "@/lib/business/format";
@@ -86,7 +88,8 @@ async function Overview({ params, searchParams }: Props) {
         {graphs.length === 0 && !shop ? (
           <Card flush>
             <Empty title={`Nothing in ${account.role ? account.name : "your personal account"} yet`}>
-              Open a shop, create an event, run an ad or list your business in the Diasporum app. It shows up here straight away.
+              <Link href={accountPath(account.id, "events")} className="font-semibold text-brand-700 hover:underline">Create an event</Link> here, or
+              open a shop, run an ad or list your business in the Diasporum app. It shows up here straight away.
             </Empty>
           </Card>
         ) : (
@@ -103,7 +106,7 @@ async function Overview({ params, searchParams }: Props) {
                   </ul>
                 )}
               </Card>
-              {events?.nextEvent && <NextEvent event={events.nextEvent} />}
+              {events?.nextEvent && <NextEvent event={events.nextEvent} href={accountPath(account.id, "events", { event: events.nextEvent.id })} />}
             </div>
             {graphs.length > 0 && (
               <>
@@ -143,18 +146,17 @@ function TodayRow({ item, account, shop }: { item: TodayItem; account: string; s
   );
 }
 
-function NextEvent({ event }: { event: NonNullable<EventDailyReport["nextEvent"]> }) {
-  const starts = new Date(event.startsAt);
+function NextEvent({ event, href }: { event: NonNullable<EventDailyReport["nextEvent"]>; href: string }) {
   const timezone = safeTimezone(event.timezone);
-  const part = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { timeZone: timezone, ...options }).format(starts);
   const share = event.ticketsTotal > 0 ? Math.min(100, Math.round((event.ticketsSold / event.ticketsTotal) * 100)) : 0;
   return (
-    <Card title="Next event" className="flex-[1_1_280px]">
+    <Card
+      title="Next event"
+      aside={<Link href={href} className="text-[13px] font-semibold text-brand-700 hover:underline">See event</Link>}
+      className="flex-[1_1_280px]"
+    >
       <div className="flex items-center gap-3.5">
-        <div className="w-[52px] shrink-0 rounded-xl bg-brand-50 py-2 text-center text-brand-800">
-          <p className="text-xs font-semibold leading-[14px]">{part({ month: "short" })}</p>
-          <p className="text-[22px] font-bold leading-[26px]">{part({ day: "numeric" })}</p>
-        </div>
+        <DateTile startsAt={event.startsAt} timezone={timezone} />
         <div className="min-w-0">
           <p className="text-base font-semibold leading-[22px] text-ink">{event.title}</p>
           <p className="mt-0.5 text-[13px] leading-[18px] text-muted">
@@ -171,9 +173,7 @@ function NextEvent({ event }: { event: NonNullable<EventDailyReport["nextEvent"]
             </span>
             <span className="text-muted">{share}%</span>
           </p>
-          <div aria-hidden="true" className="mt-2 h-2 overflow-hidden rounded-full bg-brand-100">
-            <div className="h-2 rounded-full bg-brand-600" style={{ width: `${share}%` }} />
-          </div>
+          <div className="mt-2"><ShareBar part={event.ticketsSold} whole={event.ticketsTotal} /></div>
         </div>
       )}
     </Card>

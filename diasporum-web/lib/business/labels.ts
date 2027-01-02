@@ -47,6 +47,29 @@ const SHIPMENT: Record<string, StatusLook> = {
   CANCELLED: { label: "Cancelled", tone: "grey" },
 };
 
+/** An event in the organiser's list. `soldOut`: every ticket is gone. */
+export function eventStatus(
+  e: { status: string; cancelledAt: string | null; startsAt: string; endsAt: string | null; onSale: boolean; soldOut: boolean },
+  now: Date,
+): StatusLook {
+  if (e.cancelledAt) return { label: "Cancelled", tone: "red" };
+  if (e.status === "DRAFT") return { label: "Draft", tone: "grey" };
+  if (new Date(e.endsAt ?? e.startsAt) < now) return { label: "Finished", tone: "grey" };
+  if (e.status !== "PUBLISHED") return look({}, e.status);
+  if (e.onSale) return { label: "On sale", tone: "green" };
+  return e.soldOut ? { label: "Sold out", tone: "violet" } : { label: "Published", tone: "green" };
+}
+
+/** Guest list tabs: people with a ticket, and the answers of people without one. */
+export const GUEST_TABS = [
+  { show: "TICKETS", label: "Ticket holders" },
+  { show: "GOING", label: "Going" },
+  { show: "INTERESTED", label: "Interested" },
+  { show: "WAITLISTED", label: "Waiting list" },
+] as const;
+
+export type GuestTab = (typeof GUEST_TABS)[number]["show"];
+
 function look(table: Record<string, StatusLook>, status: string): StatusLook {
   const words = status.toLowerCase().replace(/_/g, " ");
   return table[status] ?? { label: words.charAt(0).toUpperCase() + words.slice(1), tone: "grey" };

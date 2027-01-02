@@ -380,17 +380,18 @@ Your seller dashboard has:
 
 Open `/business` on the Diasporum website and sign in with the email and password you use in the app. If you sign in with Google or Apple, choose **Forgot password** on the app’s sign-in screen first to set a password.
 
-If you run a business as well as your own shop, switch between them at the top. There are three pages:
+If you run a business as well as your own shop, switch between them at the top. There are four pages:
 
 | Page | What you can do |
 | --- | --- |
 | Overview | See what needs you today, your next event, and graphs of shop sales, tickets sold, ad views and directory enquiries |
 | Orders | See graphs of sales and orders, find an order, **Accept order**, **Start getting it ready**, **Mark as sent** with the delivery company and tracking number, or cancel a new order and refund the buyer |
 | Products | See what sells best, add or change products with photos, sizes and prices, set the stock, **Pause** a product or **Put on sale** |
+| Events | See how tickets sell or who is going, and what you will be paid. **Create event**, change it, save it as a draft and **Publish** it. Set up **Ticket types** and search the **Guest list** |
 
 Graphs cover 7 days, 30 days or 12 weeks. **Table** shows the same numbers as a list.
 
-What you see depends on your role in the business: for example, only owners and administrators can change prices. Shipping labels, returns, messages to buyers, payouts and shop settings are in the app, and so are events, ads, the directory and your team.
+What you see depends on your role in the business: for example, only owners and administrators can change prices. Shipping labels, returns, messages to buyers, payouts and shop settings are in the app, and so are ads, the directory and your team. For events, use the app to scan tickets, give refunds, make promo codes, ask for a payout, and cancel or delete an event.
 
 The shop opens country by country. A country’s checkout or seller sign-up can be off until the platform switches it on.
 

@@ -11,7 +11,7 @@ business dashboard for sellers, and a hidden platform-admin console wired to the
 - `/p/[id]`, `/invite` — landing pages for links shared from the app (`components/share/`, `lib/share/`). Fixed copy only: no post content (posts are members-only) and nothing from the URL is rendered; "Open in the app" uses `diasporummobile://posts/<id>` / `community/<c>` (valid UUID `?c=`) / home. Both noindex; robots disallows `/p/`
 - `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json` — app-link verification for `/p/*`, `/events/*`, `/invite`, built per request from `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` (unset → 404); excluded from the proxy matcher
 - Admin console — mounted at `/{ADMIN_CONSOLE_SLUG}/...` (see below); ad review, moderation, billing (read-only) and shop finance (manual payouts, payee accounts, failures, reconciliation, markets, provider accounts), ticketing (organiser payouts, payout accounts, refunds, fee rules), community access (module flags, community activation, country-change waivers) and taxonomy (country categories) are wired end to end
-- Business dashboard — `/business/...` (see below): sign-in, account switcher, Overview, Orders and Products with graphs. Events, ads, directory, team, returns, shipping labels and buyer messages are in the app only
+- Business dashboard — `/business/...` (see below): sign-in, account switcher, Overview, Orders, Products and Events with graphs. Ads, directory, team, returns, shipping labels, buyer messages, ticket refunds, promo codes, check-in and cancelling an event are in the app only
 - `robots.ts` / `sitemap.ts` list public pages only (event URLs come from the public API)
 - Unit tests: `npm test` (Node's built-in runner on `lib/**/*.test.ts`; keep tested modules import-free or use `.ts` extensions)
 
@@ -71,7 +71,11 @@ lib/
 - Ids go into API paths only through `seg()`, which refuses anything but a UUID.
 - Filters, tabs, paging, the open order and the time range are URL params. Days and times use the
   viewer's timezone, from the `dsp_tz` cookie that `TimezoneCookie` sets.
-- Saving a product replaces all of it: `buildProductInput` sends back what the form doesn't show.
+- Saving a product replaces all of it: `buildProductInput` sends back what the form doesn't show. Saving an event is the opposite: `buildEventInput`
+  sends only what changed, and what can't change any more once the event has started stays out.
+- Event pages get their event through `requireEvent()`, which answers 404 unless it belongs to the account in the URL. Event and ticket sale times
+  are typed and shown in the event's own timezone (`lib/business/event-time.ts`), graphs in the viewer's.
+- Ticket amounts are in major units in the API (`priceAmount: 12.5`), shop amounts in minor units: use `ticketMoney` / `ticketPrice` for tickets.
 
 ## Conventions
 

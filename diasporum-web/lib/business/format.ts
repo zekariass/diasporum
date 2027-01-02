@@ -77,6 +77,23 @@ export function eventTime(startsAt: string, endsAt: string | null, timeZone: str
   return `${begins} to ${clock.format(new Date(endsAt))}`;
 }
 
+/**
+ * "Saturday 9 January, 11:00 to 18:00", on the event's own clock. Another day or year is written out:
+ * "Saturday 9 January 2027, 20:00 to Sunday 10 January 2027, 02:00".
+ */
+export function eventWhen(startsAt: string, endsAt: string | null, timeZone: string, now: Date): string {
+  const start = new Date(startsAt);
+  const clock = parts(timeZone, { hour: "2-digit", minute: "2-digit" });
+  const day = (date: Date) => {
+    const year = dayKey(date, timeZone).slice(0, 4);
+    return `${longDate(date, timeZone)}${year === dayKey(now, timeZone).slice(0, 4) ? "" : ` ${year}`}`;
+  };
+  const begins = `${day(start)}, ${clock.format(start)}`;
+  if (!endsAt) return begins;
+  const end = new Date(endsAt);
+  return `${begins} to ${dayKey(end, timeZone) === dayKey(start, timeZone) ? "" : `${day(end)}, `}${clock.format(end)}`;
+}
+
 export function initials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
   const letters = words.length > 1 ? [words[0], words[words.length - 1]].map((w) => [...w][0]) : [...(words[0] ?? "?")].slice(0, 2);

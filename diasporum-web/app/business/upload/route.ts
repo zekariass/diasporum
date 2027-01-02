@@ -5,10 +5,11 @@ import { seg } from "@/lib/business/access";
 import { problemText } from "@/lib/business/messages";
 
 /**
- * Product photos. The browser sends the (already shrunk) picture here and gets its media id back;
+ * Photos for products and events (`?for=`). The browser sends the (already shrunk) picture here and gets its media id back;
  * the access token and the storage address stay on the server.
  */
 
+const PURPOSES = new Map([["product", "PRODUCT"], ["event", "EVENT"]]);
 const TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_BYTES = 8 * 1024 * 1024;
 const UPLOAD_TIMEOUT_MS = 60_000;
@@ -26,6 +27,8 @@ function fromThisSite(request: NextRequest): boolean {
 
 export async function POST(request: NextRequest): Promise<Response> {
   if (!fromThisSite(request)) return problem(403, "Photos can only be added from the dashboard.");
+  const purpose = PURPOSES.get(request.nextUrl.searchParams.get("for") ?? "");
+  if (!purpose) return problem(400, "The photo couldn't be saved. Reload the page and try again.");
   const mimeType = request.headers.get("content-type") ?? "";
   if (!TYPES.has(mimeType)) return problem(415, "Use a JPEG, PNG or WebP photo.");
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BYTES) return problem(413, "This photo is too large.");
@@ -35,7 +38,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   try {
     const { assetId, uploadUrl } = await apiFetch<{ assetId: string; uploadUrl: string }>("/media/uploads", {
       method: "POST",
-      body: { purpose: "PRODUCT", mimeType, declaredSizeBytes: photo.byteLength },
+      body: { purpose, mimeType, declaredSizeBytes: photo.byteLength },
     });
     const stored = await fetch(uploadUrl, {
       method: "PUT",
@@ -51,7 +54,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       if (e.status === 401) return problem(401, "Your session ended. Sign in again in another tab, then try once more.");
       return problem(e.status, problemText(e));
     }
-    console.error("Product photo upload failed:", e instanceof Error ? e.message : "unknown error");
+    console.error("Photo upload failed:", e instanceof Error ? e.message : "unknown error");
     return problem(502, "The photo couldn't be saved. Try again.");
   }
 }

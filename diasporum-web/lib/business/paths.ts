@@ -46,6 +46,11 @@ export function param(value: string | string[] | undefined): string {
   return (Array.isArray(value) ? value[0] : value) ?? "";
 }
 
+/** A page number from the address, counted from 0; anything odd is the first page. */
+export function parsePage(value: string): number {
+  return /^\d{1,4}$/.test(value) ? Number(value) : 0;
+}
+
 /** Where to go after signing in: only pages of the dashboard itself. */
 export function safeBusinessRedirect(next: unknown): string | null {
   if (typeof next !== "string" || next.includes("\\")) return null;

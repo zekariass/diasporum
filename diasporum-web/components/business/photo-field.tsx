@@ -2,7 +2,6 @@
 
 import Image from "next/image";
 import { useId, useState } from "react";
-import { MAX_PHOTOS } from "@/lib/business/product-input";
 import { Notice } from "./ui";
 
 const LONGEST_SIDE = 2048;
@@ -24,7 +23,9 @@ async function shrink(file: File): Promise<Blob> {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("No picture"))), "image/jpeg", 0.85));
 }
 
-async function upload(file: File): Promise<{ mediaId: string; preview: string } | { error: string }> {
+type Purpose = "product" | "event";
+
+async function upload(file: File, purpose: Purpose): Promise<{ mediaId: string; preview: string } | { error: string }> {
   let photo: Blob;
   try {
     photo = await shrink(file);
@@ -32,7 +33,7 @@ async function upload(file: File): Promise<{ mediaId: string; preview: string } 
     return { error: `${file.name} can't be read as a photo. Use a JPEG, PNG or WebP picture.` };
   }
   try {
-    const response = await fetch("/business/upload", { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: photo });
+    const response = await fetch(`/business/upload?for=${purpose}`, { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: photo });
     const body = (await response.json()) as { mediaId?: string; error?: string };
     if (response.ok && body.mediaId) return { mediaId: body.mediaId, preview: URL.createObjectURL(photo) };
     return { error: body.error ?? "The photo couldn't be saved. Try again." };
@@ -41,11 +42,13 @@ async function upload(file: File): Promise<{ mediaId: string; preview: string } 
   }
 }
 
-/** Photos in the order buyers see them; the first one is used in lists. */
-export function PhotoField({ photos, urls, disabled, onChange, onBusy }: {
+/** Photos in the order people see them; the first one is used in lists. */
+export function PhotoField({ photos, urls, max, purpose, disabled, onChange, onBusy }: {
   photos: string[];
   /** Addresses of the photos that are saved already. */
   urls: Record<string, string>;
+  max: number;
+  purpose: Purpose;
   disabled: boolean;
   onChange: (change: (photos: string[]) => string[]) => void;
   onBusy: (busy: boolean) => void;
@@ -56,12 +59,12 @@ export function PhotoField({ photos, urls, disabled, onChange, onBusy }: {
   const [error, setError] = useState<string | null>(null);
 
   async function add(files: File[]) {
-    const room = MAX_PHOTOS - photos.length;
-    setError(files.length > room ? `Only ${MAX_PHOTOS} photos fit. The rest were left out.` : null);
+    const room = max - photos.length;
+    setError(files.length > room ? `Only ${max === 1 ? "one photo fits" : `${max} photos fit`}. The rest were left out.` : null);
     setBusy(true);
     onBusy(true);
     for (const file of files.slice(0, room)) {
-      const result = await upload(file);
+      const result = await upload(file, purpose);
       if ("error" in result) {
         setError(result.error);
         break;
@@ -88,23 +91,27 @@ export function PhotoField({ photos, urls, disabled, onChange, onBusy }: {
             <li key={id} className="flex w-[120px] flex-col gap-1.5">
               <div className="relative size-[120px] overflow-hidden rounded-xl border border-line bg-brand-50">
                 {url && <Image src={url} alt={`Photo ${i + 1}`} fill unoptimized sizes="120px" className="object-cover" />}
-                {i === 0 && <span className="absolute left-1.5 top-1.5 rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-ink">Main</span>}
+                {i === 0 && max > 1 && <span className="absolute left-1.5 top-1.5 rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-ink">Main</span>}
               </div>
               <div className="flex justify-between">
-                <PhotoButton label={`Move photo ${i + 1} earlier`} disabled={disabled || busy || i === 0} onClick={() => move(i, -1)} d="M14 6l-6 6 6 6" />
-                <PhotoButton label={`Move photo ${i + 1} later`} disabled={disabled || busy || i === photos.length - 1} onClick={() => move(i, 1)} d="M10 6l6 6-6 6" />
+                {max > 1 && (
+                  <>
+                    <PhotoButton label={`Move photo ${i + 1} earlier`} disabled={disabled || busy || i === 0} onClick={() => move(i, -1)} d="M14 6l-6 6 6 6" />
+                    <PhotoButton label={`Move photo ${i + 1} later`} disabled={disabled || busy || i === photos.length - 1} onClick={() => move(i, 1)} d="M10 6l6 6-6 6" />
+                  </>
+                )}
                 <PhotoButton label={`Remove photo ${i + 1}`} disabled={disabled || busy} onClick={() => onChange((all) => all.filter((p) => p !== id))} d="M6 6l12 12M18 6 6 18" />
               </div>
             </li>
           );
         })}
-        {photos.length < MAX_PHOTOS && (
+        {photos.length < max && (
           <li>
             <input
               id={inputId}
               type="file"
               accept="image/jpeg,image/png,image/webp"
-              multiple
+              multiple={max > 1}
               disabled={disabled || busy}
               className="peer sr-only"
               onChange={(e) => {
@@ -117,7 +124,7 @@ export function PhotoField({ photos, urls, disabled, onChange, onBusy }: {
               htmlFor={inputId}
               className="grid size-[120px] cursor-pointer place-items-center rounded-xl border border-dashed border-[#d3cfc8] px-2 text-center text-sm font-semibold text-brand-700 hover:bg-background peer-focus-visible:ring-4 peer-focus-visible:ring-brand-500/15 peer-disabled:cursor-not-allowed peer-disabled:text-muted"
             >
-              {busy ? "Adding…" : "Add photos"}
+              {busy ? "Adding…" : max > 1 ? "Add photos" : "Add photo"}
             </label>
           </li>
         )}
