@@ -6,7 +6,7 @@ import java.util.UUID;
 /**
  * Public API of the social module: follow/friendship/block/mute relationships
  * and interaction policy queries. Other modules consume this interface only —
- * never {@code social.internal.*}. All IDs are internal Diasporum profile UUIDs.
+ * never {@code social.internal.*}. All IDs are internal Dyaspor profile UUIDs.
  */
 public interface SocialApi {
 

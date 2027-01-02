@@ -36,7 +36,7 @@ public class ProfileService {
             java.util.regex.Pattern.compile("^[a-z0-9_]{3,20}$");
 
     private static final Set<String> RESERVED_USERNAMES = Set.of(
-            "admin", "administrator", "root", "system", "diasporum", "support",
+            "admin", "administrator", "root", "system", "dyaspor", "diasporum", "support",
             "help", "moderator", "mod", "official", "api", "www", "mail",
             "null", "undefined", "security", "abuse", "noreply", "team", "staff",
             "community", "announcements", "news");

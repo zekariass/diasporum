@@ -23,7 +23,7 @@ spring:
   # profile's dev shortcuts. DevShortcutGuard also refuses to start if any of
   # those shortcuts is enabled outside the local profile.
   security:
-    # First-party authentication — Diasporum issues and validates its own RS256 JWTs.
+    # First-party authentication — Dyaspor issues and validates its own RS256 JWTs.
     # Google and Apple are external identity-verification providers only.
   mail:
     host: ${DIASPORUM_SMTP_HOST:}
@@ -82,7 +82,7 @@ diasporum:
     # verification/reset links in production.
     provider: ${DIASPORUM_MAIL_PROVIDER:}
     from: ${DIASPORUM_MAIL_FROM:no-reply@diasporum.local}
-    from-name: ${DIASPORUM_MAIL_FROM_NAME:Diasporum}
+    from-name: ${DIASPORUM_MAIL_FROM_NAME:Dyaspor}
     # Provider "zeptomail": Zoho ZeptoMail HTTP send API. The token is the mail agent's
     # Send Mail token (without the "Zoho-enczapikey" prefix). The bounce address must be
     # a verified Return-Path address of the agent's domain (optional).
@@ -267,7 +267,7 @@ diasporum:
       # AES-256-GCM key (base64, 32 bytes) for organiser payout account details.
       # Blank = payout account writes fail closed (503 PAYOUT_ENCRYPTION_UNAVAILABLE).
       payout-data-key: ${PAYOUT_DATA_ENCRYPTION_KEY:}
-      # Platform Stripe account (buyers pay Diasporum; organisers are paid out
+      # Platform Stripe account (buyers pay Dyaspor; organisers are paid out
       # manually from the ledger — no Connect). Blank secret = paid checkout
       # fails closed (503 PAYMENT_PROVIDER_UNAVAILABLE); free tickets still work.
       # The webhook secret belongs to the /api/v1/webhooks/ticket-payments endpoint.

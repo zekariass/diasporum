@@ -311,7 +311,7 @@ export interface ConversationReport {
   mailboxes: { mailbox: string; count: number }[];
 }
 
-/** A problem a buyer reported about an order; Diasporum decides it after the seller's one answer. */
+/** A problem a buyer reported about an order; Dyaspor decides it after the seller's one answer. */
 export interface BuyerProblem {
   id: string;
   sellerOrderId: string;
@@ -509,7 +509,7 @@ export interface MyCommunity {
 export interface TicketSettings {
   ticketed: boolean;
   currencyCode: string | null;
-  /** Null while the event follows Diasporum's default. */
+  /** Null while the event follows Dyaspor's default. */
   feeModel: string | null;
   effectiveFeeModel: string;
   refundPolicy: string;

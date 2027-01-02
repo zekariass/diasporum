@@ -6,7 +6,7 @@ import type { Metadata } from "next";
  * never in the sitemap or robots.txt.
  */
 export const metadata: Metadata = {
-  title: { default: "Admin console", template: "%s · Diasporum admin" },
+  title: { default: "Admin console", template: "%s · Dyaspor admin" },
   robots: { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false } },
   // Signed media URLs and outbound links must not learn the console path.
   referrer: "no-referrer",

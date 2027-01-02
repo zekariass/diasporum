@@ -1,13 +1,13 @@
 openapi: 3.0.3
 info:
-  title: Diasporum Authentication API
+  title: Dyaspor Authentication API
   version: "1.0"
   description: |
-    First-party authentication endpoints for the Diasporum backend (v10.12).
+    First-party authentication endpoints for the Dyaspor backend (v10.12).
     Verified against `diasporum_dev_v10_12` during Phase 1 validation.
 
     Authentication model:
-    - Access tokens: Diasporum-issued RS256 JWT (15 min TTL). Claims:
+    - Access tokens: Dyaspor-issued RS256 JWT (15 min TTL). Claims:
       `sub` = users.id, `sid` = user_sessions.id, `iss`, `aud`, `exp`, `kid`.
     - Refresh tokens: opaque 32-byte values, stored as SHA-256 digests,
       single-use with rotation and replay/family-revocation detection (30 d TTL).
@@ -36,7 +36,7 @@ paths:
   /.well-known/jwks.json:
     get:
       tags: [discovery]
-      summary: RSA public keys used to verify Diasporum access tokens
+      summary: RSA public keys used to verify Dyaspor access tokens
       security: []
       responses:
         "200":
@@ -341,7 +341,7 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      bearerFormat: JWT (RS256, Diasporum-issued)
+      bearerFormat: JWT (RS256, Dyaspor-issued)
 
   schemas:
     RegisterRequest:

@@ -116,7 +116,7 @@ describe("sales helpers", () => {
 
   it("describes each payout state in plain English", () => {
     const p = (status: string, over: Record<string, unknown> = {}) => ({ status, ...over }) as never;
-    expect(payoutStatusDetail(p("PENDING"))).toMatch(/waiting for diasporum/i);
+    expect(payoutStatusDetail(p("PENDING"))).toMatch(/waiting for dyaspor/i);
     expect(payoutStatusDetail(p("PROCESSING"))).toMatch(/being sent/i);
     expect(payoutStatusDetail(p("COMPLETED", { completedAt: "2026-06-09T10:00:00Z", transferReference: "TR-1" }))).toMatch(/Paid on .*TR-1/);
     expect(payoutStatusDetail(p("FAILED"))).toMatch(/back in your balance/i);

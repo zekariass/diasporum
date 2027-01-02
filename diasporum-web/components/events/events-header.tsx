@@ -3,7 +3,7 @@ import { SearchIcon } from "./icons";
 
 const EVENTS_NAV = [
   { label: "Find events", href: "/events" },
-  { label: "About Diasporum", href: "/" },
+  { label: "About Dyaspor", href: "/" },
 ];
 
 function SearchForm({ query, compact }: { query: string; compact?: boolean }) {

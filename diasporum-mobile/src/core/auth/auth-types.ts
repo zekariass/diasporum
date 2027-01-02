@@ -1,9 +1,9 @@
 /**
- * Authentication domain types — mirror the Diasporum backend auth DTOs
+ * Authentication domain types — mirror the Dyaspor backend auth DTOs
  * (AuthController). The backend is the authority; never trust decoded tokens.
  */
 
-/** Stored Diasporum tokens. expiresAt is an absolute Unix timestamp in ms. */
+/** Stored Dyaspor tokens. expiresAt is an absolute Unix timestamp in ms. */
 export interface AuthTokens {
   readonly accessToken: string;
   readonly refreshToken: string;

@@ -9,7 +9,7 @@
 >
 > **Implementation status per provider** (in this codebase, not at the provider):
 >
-> | Provider | Adapter in Diasporum | What the adapter does | Status |
+> | Provider | Adapter in Dyaspor | What the adapter does | Status |
 > |---|---|---|---|
 > | Stripe / Stripe Connect | `shopmarketplace/.../stripe/StripePaymentProvider` (+ `StripeStatementAdapter`) | Hosted Checkout, Connect Express onboarding, transfers (`source_transaction`), refunds, transfer reversals, webhooks; balance transactions for statement reconciliation | Implemented for GB/US routes; **not tested against Stripe test mode in this change** |
 > | Stripe Global Payouts | none | — | `NOT_IMPLEMENTED`; `REQUIRES_PROVIDER_CONFIRMATION` (Treasury + licensing) |

@@ -125,7 +125,7 @@ export default function SellerOrderDetailScreen() {
   const canShip = allowed.has("CREATE_SHIPMENT") && remaining.length > 0;
   const reshipping = canShip && order.shipments.some((s) => isFailedShipment(s.status));
   const waitingForBuyer = awaitsBuyerConfirmation(order.status, order.shipments);
-  // Tax Diasporum collected and pays as the liable party: it is not part of the seller's net.
+  // Tax Dyaspor collected and pays as the liable party: it is not part of the seller's net.
   const platformTax = platformTaxMoney(order.platformTaxMinor, order.tax);
   const inputStyle = {
     borderWidth: 1, borderColor: theme.border, borderRadius: 10,

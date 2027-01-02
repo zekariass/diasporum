@@ -136,7 +136,7 @@ export function SponsoredPostActions({
     void Share.share({
       message: post.body
         ? `${post.body.slice(0, 140)}\n${link}`
-        : `Check this out on Diasporum\n${link}`,
+        : `Check this out on Dyaspor\n${link}`,
     });
   };
 

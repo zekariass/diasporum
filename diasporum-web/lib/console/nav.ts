@@ -67,7 +67,7 @@ export const CONSOLE_SECTIONS: ConsoleSection[] = [
     icon: "payments",
     ready: true,
     api: "/admin/shop/finance/manual-payouts",
-    description: "Seller payouts paid outside Diasporum in countries without a payout provider: reveal details, mark paid or failed.",
+    description: "Seller payouts paid outside Dyaspor in countries without a payout provider: reveal details, mark paid or failed.",
   },
   {
     segment: "payee-accounts",

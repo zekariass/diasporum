@@ -161,7 +161,7 @@ class StripeBillingPaymentProviderTest {
         assertEquals("999", sent.get("line_items[0][price_data][unit_amount]"));
         assertEquals("gbp", sent.get("line_items[0][price_data][currency]"));
         assertEquals("1", sent.get("line_items[0][quantity]"));
-        assertEquals("Diasporum Silver", sent.get("line_items[0][price_data][product_data][name]"));
+        assertEquals("Dyaspor Silver", sent.get("line_items[0][price_data][product_data][name]"));
         assertEquals(Long.toString(expires), sent.get("expires_at"));
         assertEquals("buyer@example.test", sent.get("customer_email"));
         assertEquals("BILLING_SUBSCRIPTION", sent.get("metadata[purpose]"));
@@ -177,11 +177,11 @@ class StripeBillingPaymentProviderTest {
         String site = "https://diasporum.test/business/paid";
         var initiation = provider().initiate(new CheckoutCommand(UUID.randomUUID(), UUID.randomUUID(), "GB", null,
                 "STRIPE", "CARD", UUID.randomUUID(), paymentId, new BigDecimal("40.00"), "GBP", Map.of(), null, null,
-                "Diasporum ad budget", site));
+                "Dyaspor ad budget", site));
 
         assertEquals(site, initiation.details().get(PaymentProvider.RETURN_URL_PREFIX));
         Map<String, String> sent = form(requests.getFirst()[3]);
-        assertEquals("Diasporum ad budget", sent.get("line_items[0][price_data][product_data][name]"));
+        assertEquals("Dyaspor ad budget", sent.get("line_items[0][price_data][product_data][name]"));
         assertEquals("4000", sent.get("line_items[0][price_data][unit_amount]"));
         assertEquals(site + "?paymentId=" + paymentId + "&result=success", sent.get("success_url"));
         assertEquals(site + "?paymentId=" + paymentId + "&result=cancelled", sent.get("cancel_url"));

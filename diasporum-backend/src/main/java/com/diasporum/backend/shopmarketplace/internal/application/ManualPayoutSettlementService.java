@@ -19,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
  * Finance-staff settlement of payouts on the manual payout rail (PLATFORM_ADMIN only, audited).
  *
  * <p>A payout waits as AWAITING_MANUAL_PAYMENT with its money reserved (SELLER.RESERVED). Finance
- * staff pay it outside Diasporum to the seller's registered details (shown in clear only by the
+ * staff pay it outside Dyaspor to the seller's registered details (shown in clear only by the
  * audited payments endpoint) and then mark it:
  * <pre>
  *  paid    SUCCEEDED  PAYOUT_COMPLETED            DR SELLER.RESERVED  CR PLATFORM.CASH
@@ -133,7 +133,7 @@ public class ManualPayoutSettlementService {
     }
 
     /**
-     * Records that finance staff paid the payout outside Diasporum. Repeating the call with the same
+     * Records that finance staff paid the payout outside Dyaspor. Repeating the call with the same
      * reference after success is a no-op; anything but an awaiting payout is refused with
      * MANUAL_PAYOUT_NOT_AWAITING.
      *

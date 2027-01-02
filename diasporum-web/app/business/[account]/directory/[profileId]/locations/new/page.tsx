@@ -35,7 +35,7 @@ async function NewLocation({ params }: Props) {
       <PageBody>
         {full ? (
           <Card flush>
-            <Empty title="Your plan has no room for another location">Hide a location you no longer use, or contact Diasporum for a bigger plan.</Empty>
+            <Empty title="Your plan has no room for another location">Hide a location you no longer use, or contact Dyaspor for a bigger plan.</Empty>
           </Card>
         ) : <LocationForm account={account.id} profileId={business.id} locationId={null} start={start} zones={timezones(start.timezone, viewer)} />}
       </PageBody>

@@ -32,7 +32,7 @@ async function NewProfile({ params }: Props) {
       <PageBody>
         {full ? (
           <Card flush>
-            <Empty title="Your plan has no room for another profile">Contact Diasporum for a bigger plan. What you have stays as it is.</Empty>
+            <Empty title="Your plan has no room for another profile">Contact Dyaspor for a bigger plan. What you have stays as it is.</Empty>
           </Card>
         ) : <ProfileEditor account={account} stored={null} />}
       </PageBody>

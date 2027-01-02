@@ -138,7 +138,7 @@ export function corridorWarnings(c: Corridor): string[] {
   if (c.transactionCurrency !== c.settlementCurrency) {
     warnings.push(
       `This corridor settles ${c.settlementCurrency} for ${c.transactionCurrency} purchases, which would need currency conversion. ` +
-        `Diasporum books no conversion, so it can't be activated. Create a corridor with the same currency instead.`,
+        `Dyaspor books no conversion, so it can't be activated. Create a corridor with the same currency instead.`,
     );
   }
   if (!c.complianceApprovedAt && !c.isActive) warnings.push("Not yet approved by compliance: record the approval reference before activating.");

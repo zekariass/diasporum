@@ -16,7 +16,7 @@ export type ApiErrorCode =
   | 'TIMEOUT'
   | 'UNKNOWN';
 
-/** Shape returned by the Diasporum Spring Boot backend for error responses. */
+/** Shape returned by the Dyaspor Spring Boot backend for error responses. */
 export interface BackendErrorBody {
   code?: string;
   message?: string;

@@ -2,7 +2,7 @@
 
 > Status tags: see [README › Status legend](README.md#status-legend-used-in-every-document).
 
-Diasporum differs from X and Threads in one structural way: **every user lives in a community defined by where they are from and where they live now.** Content is community-scoped by default and can reach further on purpose. The UI must make that context obvious without turning every post into a label.
+Dyaspor differs from X and Threads in one structural way: **every user lives in a community defined by where they are from and where they live now.** Content is community-scoped by default and can reach further on purpose. The UI must make that context obvious without turning every post into a label.
 
 ---
 

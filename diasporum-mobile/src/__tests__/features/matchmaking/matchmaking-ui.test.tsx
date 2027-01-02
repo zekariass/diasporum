@@ -909,7 +909,7 @@ describe("Setup wizard — step-by-step profile creation", () => {
     ).toBeTruthy();
     // The dating bio starts empty; the main bio is copied only when asked.
     expect(screen.getByLabelText("Dating bio").props.value).toBe("");
-    await fireEvent.press(screen.getByLabelText("Start from my Diasporum bio"));
+    await fireEvent.press(screen.getByLabelText("Start from my Dyaspor bio"));
     expect(screen.getByLabelText("Dating bio").props.value).toBe(
       "Existing story",
     );
@@ -951,7 +951,7 @@ describe("Setup wizard — step-by-step profile creation", () => {
         { authenticated: true },
       ),
     );
-    // The main Diasporum bio is left alone.
+    // The main Dyaspor bio is left alone.
     expect(mockUpdateProfile).toHaveBeenCalledWith({
       city: "Porto",
       currentCountryId: "c1",

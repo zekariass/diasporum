@@ -38,7 +38,7 @@ async function Frame({ children, params }: Pick<LayoutProps<"/business/[account]
         <div className="flex items-center gap-2.5 px-1">
           <LogoMark className="size-7" />
           <p className="flex flex-col">
-            <span className="text-[15px] font-bold leading-[18px] text-ink">diasporum</span>
+            <span className="text-[15px] font-bold leading-[18px] text-ink">dyaspor</span>
             <span className="text-xs font-semibold text-brand-700">Business</span>
           </p>
         </div>

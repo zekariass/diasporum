@@ -1,4 +1,4 @@
-# Diasporum Authentication — Operations Guide
+# Dyaspor Authentication — Operations Guide
 
 Phase 1.2 production-readiness configuration for the first-party
 authentication stack. Audience: developers and deployers of the backend.
@@ -120,7 +120,7 @@ opaque DB rows, not JWTs):
 
 ## 6. Google and Apple Configuration
 
-Both providers are **verification only** — they never issue Diasporum tokens.
+Both providers are **verification only** — they never issue Dyaspor tokens.
 
 | Provider | Required config | Verified in token |
 |---|---|---|
@@ -146,7 +146,7 @@ Both providers are **verification only** — they never issue Diasporum tokens.
 2. Sign in on a real client (Expo app or Google token playground /
    `appleid.apple.com` test) to obtain a provider ID token.
 3. `POST /api/v1/auth/google` (or `/apple`) with `{ "idToken": "<token>" }` →
-   expect `200` with a Diasporum token pair.
+   expect `200` with a Dyaspor token pair.
 4. Negative checks: expired token → 401; token for a different client ID →
    401; tampered signature → 401.
 5. The automated suite covers all of this against a controlled JWKS fixture

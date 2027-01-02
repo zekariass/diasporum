@@ -95,7 +95,7 @@ function Saved({ saved, product }: { saved: string; product: SellerProduct }) {
   }
   if (saved !== "yes" && saved !== "published") return null;
   const then = product.status === "PENDING_REVIEW"
-    ? " It goes on sale once Diasporum has checked it."
+    ? " It goes on sale once Dyaspor has checked it."
     : saved === "published" && product.status === "PUBLISHED"
       ? " It is on sale now."
       : saved === "published" && product.status === "OUT_OF_STOCK"

@@ -52,7 +52,7 @@ describe("payout history wording", () => {
     expect(payoutStatusDetail(item({}), formatMoney)).toBeNull();
   });
 
-  it("breaks an order payout down with the tax Diasporum collected and pays", () => {
+  it("breaks an order payout down with the tax Dyaspor collected and pays", () => {
     const lines = payoutBreakdownLines({
       orderTotal: usd(4950), commission: usd(450), platformTaxMinor: 450, sellerNet: usd(4050), deductions: usd(0),
     }, usd(4050));
@@ -62,7 +62,7 @@ describe("payout history wording", () => {
       [PLATFORM_TAX_LABEL, 450, true],
       ["This payout", 4050, false],
     ]);
-    expect(PLATFORM_TAX_LABEL).toBe("Tax collected and paid by Diasporum");
+    expect(PLATFORM_TAX_LABEL).toBe("Tax collected and paid by Dyaspor");
   });
 
   it("shows deductions and the net only when something was deducted, and no tax line when the seller owes it", () => {

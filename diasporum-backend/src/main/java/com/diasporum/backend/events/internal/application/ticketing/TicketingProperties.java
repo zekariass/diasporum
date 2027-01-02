@@ -10,7 +10,7 @@ import org.springframework.context.annotation.Configuration;
 
 /**
  * Event ticketing configuration ({@code diasporum.events.ticketing.*}). Stripe
- * credentials are the platform account's — buyers pay Diasporum, organisers are
+ * credentials are the platform account's — buyers pay Dyaspor, organisers are
  * paid out manually from the ledger, so no Connect account is involved. Every
  * secret is env-only (see application.yaml); blank values make the payment
  * gateway and the payout cipher fail closed.
@@ -21,7 +21,7 @@ public record TicketingProperties(Duration reservationTtl, Duration paymentTtl,
 
     /**
      * Currencies tickets can be sold in until a deployment says otherwise: the standard two-decimal
-     * currencies of the markets Diasporum launches in, on the well-trodden Stripe path. Currencies
+     * currencies of the markets Dyaspor launches in, on the well-trodden Stripe path. Currencies
      * that need special handling (ISK, UGX, ETB via ArifPay, ...) are added only after the live
      * checks in docs/events/ticketing-live-verification.md have passed.
      */

@@ -12,7 +12,7 @@ export default function BusinessLoginPage({ searchParams }: PageProps<"/business
         <div className="mb-8 flex flex-col items-center text-center">
           <Logo />
           <h1 className="mt-6 text-2xl font-bold tracking-tight text-ink">Sign in to your business</h1>
-          <p className="mt-1 text-sm text-muted">Use the same email and password as in the Diasporum app.</p>
+          <p className="mt-1 text-sm text-muted">Use the same email and password as in the Dyaspor app.</p>
         </div>
         <div className="rounded-2xl border border-line bg-white p-6">
           <Suspense fallback={<div className="h-[244px]" aria-hidden="true" />}>

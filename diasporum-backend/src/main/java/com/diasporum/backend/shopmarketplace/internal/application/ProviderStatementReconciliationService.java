@@ -32,7 +32,7 @@ import org.springframework.web.server.ResponseStatusException;
  *
  * <p>Outcomes per item: MATCHED; AMOUNT_MISMATCH; CURRENCY_MISMATCH; MISSING_AT_PROVIDER (a settled
  * record the statement does not show); MISSING_IN_RECORDS (marketplace money on the statement that
- * Diasporum has no settled record of).
+ * Dyaspor has no settled record of).
  *
  * <ul>
  *   <li>Records are taken from the window by their own timestamps; statement lines are read with a
@@ -114,7 +114,7 @@ public class ProviderStatementReconciliationService {
 
     // ------------------------------------------------------------------ one provider
 
-    /** A Diasporum record that should appear on the statement. */
+    /** A Dyaspor record that should appear on the statement. */
     record Expected(String itemType, String lineType, UUID id, String reference, String paymentIntentId,
             String currency, long amountMinor) {
     }
@@ -243,7 +243,7 @@ public class ProviderStatementReconciliationService {
                 skippedCurrency++;
                 continue;
             }
-            // Unknown to Diasporum, or known but not settled (amountMinor < 0 marks an unsettled record).
+            // Unknown to Dyaspor, or known but not settled (amountMinor < 0 marks an unsettled record).
             items.add(new Item(itemType(line.type()), record == null ? null : record.id(), line.sourceId(),
                     line.providerTransactionId(), line.currency(), null, Math.abs(line.amountMinor()),
                     "MISSING_IN_RECORDS"));

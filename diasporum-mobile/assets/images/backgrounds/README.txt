@@ -1,4 +1,4 @@
-Diasporum onboarding backgrounds – 9:16 mobile portrait
+Dyaspor onboarding backgrounds – 9:16 mobile portrait
 
 Canvas size: 1080 x 1920 pixels (exact 9:16 ratio)
 Format: PNG

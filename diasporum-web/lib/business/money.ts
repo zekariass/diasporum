@@ -74,8 +74,8 @@ export function breakdownLines({ breakdown, amount }: ShopPayout): Line[] {
   const line = (label: string, a: Money, less = false): Line => ({ label, amount: a, less });
   return [
     line("The buyer paid", breakdown.orderTotal),
-    line("Diasporum's fee", breakdown.commission, true),
-    line("Tax paid by Diasporum", { ...breakdown.orderTotal, amountMinor: breakdown.platformTaxMinor }, true),
+    line("Dyaspor's fee", breakdown.commission, true),
+    line("Tax paid by Dyaspor", { ...breakdown.orderTotal, amountMinor: breakdown.platformTaxMinor }, true),
     line("Refunds and other changes", breakdown.deductions, true),
     line("This payout", amount),
   ].filter((l) => !l.less || l.amount.amountMinor > 0);

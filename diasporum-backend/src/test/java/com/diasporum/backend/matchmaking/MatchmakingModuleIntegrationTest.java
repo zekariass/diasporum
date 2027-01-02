@@ -1447,7 +1447,7 @@ class MatchmakingModuleIntegrationTest {
         // Sensitive attributes are gone from the tombstone.
         assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT height_cm IS NULL AND smoking IS NULL"
                 + " AND wants_children IS NULL AND has_children IS NULL AND activity_level IS NULL"
-                + " AND religion_importance IS NULL AND anonymous_alias='Diasporum member'"
+                + " AND religion_importance IS NULL AND anonymous_alias='Dyaspor member'"
                 + " AND bio IS NULL AND NOT photos_public AND NOT show_real_name AND NOT show_city"
                 + " FROM matchmaking_profiles WHERE user_id=?", Boolean.class, u1));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM matchmaking_profile_photos WHERE user_id=?", Integer.class, u1));

@@ -69,7 +69,7 @@ export async function payWithPaymentSheet(clientSecret: string): Promise<Payment
     }
     const init = await stripe.initPaymentSheet({
       paymentIntentClientSecret: clientSecret,
-      merchantDisplayName: "Diasporum",
+      merchantDisplayName: "Dyaspor",
       returnURL: Linking.createURL("stripe-redirect"),
     });
     if (init.error) {

@@ -1,5 +1,5 @@
 /**
- * Manual transfer: the member pays one of Diasporum's accounts and enters the reference from
+ * Manual transfer: the member pays one of Dyaspor's accounts and enters the reference from
  * the receipt. The backend looks the receipt up and decides; nothing here says it was paid.
  */
 import type { TransferAccount, TransferView } from "../types/billing-types";

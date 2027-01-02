@@ -1,4 +1,4 @@
-# Diasporum
+# Dyaspor
 
 See `AGENTS.md` for project-wide instructions.
 

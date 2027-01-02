@@ -57,10 +57,10 @@ test("a refund is never more than the return is worth, and never nothing by mist
   for (const text of ["", "0", "abc", "-5", "30.01", "1.234"]) assert.ok("error" in refundAmount(false, text, pounds(3000)), text);
 });
 
-test("a problem needs one answer, until Diasporum decides", () => {
+test("a problem needs one answer, until Dyaspor decides", () => {
   assert.equal(needsAnswer(problem({})), true);
   assert.equal(needsAnswer(problem({ sellerResponse: "Sent on Monday" })), false);
-  assert.equal(problemStatus(problem({ status: "UNDER_REVIEW" })).label, "Diasporum is checking");
+  assert.equal(problemStatus(problem({ status: "UNDER_REVIEW" })).label, "Dyaspor is checking");
   assert.equal(problemStatus(problem({ status: "CLOSED", resolution: "DECLINED" })).label, "Closed, no refund");
   assert.equal(problemStatus(problem({ status: "CLOSED", resolution: "SOMETHING_NEW" })).label, "Closed");
 });

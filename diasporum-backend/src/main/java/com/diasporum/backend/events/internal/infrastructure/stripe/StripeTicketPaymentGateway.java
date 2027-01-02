@@ -22,7 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Stripe PaymentIntents on the platform account for ticket orders: the buyer
- * pays Diasporum, the organiser ledger is credited, payouts are manual. No
+ * pays Dyaspor, the organiser ledger is credited, payouts are manual. No
  * Connect, no transfer_data, no application fees. The secret key never leaves
  * the backend; the mobile client only receives the intent's client_secret.
  */

@@ -69,7 +69,7 @@ async function Team({ params }: Props) {
             <InviteForm
               account={account.id}
               roles={canGive}
-              note={`They accept it in the Diasporum app, under Settings, Business workspace, within 14 days.${places}`}
+              note={`They accept it in the Dyaspor app, under Settings, Business workspace, within 14 days.${places}`}
             />
           </div>
           {plan && <PlanUse plan={plan} />}
@@ -108,7 +108,7 @@ function PlanUse({ plan }: { plan: BusinessPlan }) {
           </li>
         ))}
       </ul>
-      {limits.some(isFull) && <p className="mt-4 text-[13px] leading-[18px] text-muted">Contact Diasporum for a bigger plan. What you have stays as it is.</p>}
+      {limits.some(isFull) && <p className="mt-4 text-[13px] leading-[18px] text-muted">Contact Dyaspor for a bigger plan. What you have stays as it is.</p>}
     </Card>
   );
 }

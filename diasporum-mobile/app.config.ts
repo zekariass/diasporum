@@ -63,12 +63,12 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           iosAppId: admobAppId(process.env.ADMOB_IOS_APP_ID, ADMOB_SAMPLE_APP_IDS.ios),
           delayAppMeasurementInit: true,
           userTrackingUsageDescription:
-            "Diasporum uses this to show you ads that are more relevant to you. Members' own posts and ads are not affected.",
+            "Dyaspor uses this to show you ads that are more relevant to you. Members' own posts and ads are not affected.",
         },
       ],
       ...(uploadsSourceMaps ? ["@sentry/react-native"] : []),
     ],
-    name: config.name ?? "diasporum-mobile",
+    name: config.name ?? "Dyaspor",
     slug: config.slug ?? "diasporum-mobile",
     ios: {
       ...config.ios,

@@ -142,7 +142,7 @@ async function Returns({ params, searchParams }: Props) {
               {cursor
                 ? <Link href={href({})} className="font-semibold text-brand-700 hover:underline">Show the newest</Link>
                 : tab === "PROBLEMS"
-                  ? "Buyers can report one when an order never arrives or isn't right. Diasporum then decides after hearing you both."
+                  ? "Buyers can report one when an order never arrives or isn't right. Dyaspor then decides after hearing you both."
                   : tab === "TO_ANSWER" && "New ones show up here as soon as a buyer asks."}
             </Empty>
           </Card>

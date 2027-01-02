@@ -1,6 +1,6 @@
 # Centrifugo (self-hosted realtime)
 
-Diasporum's realtime transport is a self-hosted [Centrifugo](https://centrifugal.dev)
+Dyaspor's realtime transport is a self-hosted [Centrifugo](https://centrifugal.dev)
 v6 server (pinned: `centrifugo/centrifugo:v6.11.0`). It replaced Ably on
 2026-12-31 (see `docs/HISTORY_AND_DECISIONS.md`).
 

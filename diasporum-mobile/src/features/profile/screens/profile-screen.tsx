@@ -224,8 +224,8 @@ export default function ProfileScreen() {
   const invite = () => {
     void Share.share({
       message: activeCommunity
-        ? `Join me in ${activeCommunity.communityName} on Diasporum.\n${inviteShareUrl(activeCommunity.communityId)}`
-        : `Join me on Diasporum.\n${inviteShareUrl()}`,
+        ? `Join me in ${activeCommunity.communityName} on Dyaspor.\n${inviteShareUrl(activeCommunity.communityId)}`
+        : `Join me on Dyaspor.\n${inviteShareUrl()}`,
     }).catch(() => {});
   };
 
@@ -233,7 +233,7 @@ export default function ProfileScreen() {
     if (!session?.me) return;
     const who = profile?.username ? `@${profile.username}` : (profile?.displayName ?? "me");
     void Share.share({
-      message: `Find ${who} on Diasporum.\ndiasporummobile://people/${session.me.id}`,
+      message: `Find ${who} on Dyaspor.\ndiasporummobile://people/${session.me.id}`,
     }).catch(() => {});
   };
 

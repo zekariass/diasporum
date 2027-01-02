@@ -62,7 +62,7 @@ export function releasePayout(id: string): Promise<OrganiserPayout> {
   return apiFetch<OrganiserPayout>(`${BASE}/payouts/${enc(id)}/release`, { method: "POST" });
 }
 
-/** PROCESSING → COMPLETED with the reference of the transfer made outside Diasporum; debits the organiser ledger. */
+/** PROCESSING → COMPLETED with the reference of the transfer made outside Dyaspor; debits the organiser ledger. */
 export function completePayout(id: string, transferReference: string): Promise<OrganiserPayout> {
   return apiFetch<OrganiserPayout>(`${BASE}/payouts/${enc(id)}/complete`, { method: "POST", body: { transferReference } });
 }

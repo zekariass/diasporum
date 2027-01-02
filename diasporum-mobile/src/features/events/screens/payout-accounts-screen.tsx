@@ -143,7 +143,7 @@ export default function PayoutAccountsScreen() {
         ListHeaderComponent={
           accounts.length ? (
             <ThemedText style={styles.intro} themeColor="textSecondary">
-              Diasporum pays ticket money into the default account once it&apos;s verified. To change
+              Dyaspor pays ticket money into the default account once it&apos;s verified. To change
               details, add a new account and delete the old one.
             </ThemedText>
           ) : undefined
@@ -468,7 +468,7 @@ function AddAccountSheet({
         onChange={(makeDefault) => set({ makeDefault })}
       />
       <ThemedText style={styles.note} themeColor="textSecondary">
-        Your details are encrypted and only shown masked, even to you. Diasporum verifies new accounts before sending money.
+        Your details are encrypted and only shown masked, even to you. Dyaspor verifies new accounts before sending money.
       </ThemedText>
     </Sheet>
   );

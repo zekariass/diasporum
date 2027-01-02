@@ -1,7 +1,7 @@
 /** What to say for the API's error codes on the business dashboard. */
 const MESSAGES: Readonly<Record<string, string>> = {
   SELLER_PERMISSION_REQUIRED: "Your role in this business doesn't allow this. Ask an owner or administrator.",
-  ACTIVE_PROFILE_REQUIRED: "Finish your profile in the Diasporum app first, then come back here.",
+  ACTIVE_PROFILE_REQUIRED: "Finish your profile in the Dyaspor app first, then come back here.",
   SHOP_NOT_FOUND: "You no longer have access to this shop.",
   SELLER_ORDER_NOT_FOUND: "This order could not be found.",
   SELLER_ORDER_NOT_ACCEPTABLE: "This order was already accepted or cancelled.",
@@ -26,7 +26,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   BUSINESS_ROLE_NO_MESSAGING: "Your role in this business doesn't include messages. Ask an owner or administrator.",
   RECIPIENT_NOT_ACTIVE: "This person's account isn't active any more.",
   BLOCKED: "You can't write to this person.",
-  DIRECT_MESSAGES_MUTED: "You can't send messages right now. Contact Diasporum if you think this is a mistake.",
+  DIRECT_MESSAGES_MUTED: "You can't send messages right now. Contact Dyaspor if you think this is a mistake.",
   INVALID_MESSAGE_BODY: "Write a message of up to 10,000 characters.",
   CONVERSATION_NOT_ACCEPTED: "This person has to accept your first message before you can write more.",
   CONVERSATION_NOT_SENDABLE: "This conversation is closed.",
@@ -45,7 +45,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   MARKET_NOT_AVAILABLE: "The shop's country isn't open for selling yet.",
   PRODUCT_NOT_PUBLISHABLE: "Something is still missing before this can go on sale.",
   PRODUCT_NOT_PAUSABLE: "This product isn't on sale, so it can't be paused.",
-  PRODUCT_REMOVED: "This product was removed by Diasporum and can't be changed.",
+  PRODUCT_REMOVED: "This product was removed by Dyaspor and can't be changed.",
   PRODUCT_NOT_FOUND: "This product could not be found.",
   STOCK_BELOW_RESERVED: "Some of this stock is set aside for orders, so it can't go that low.",
   INVENTORY_LOCATION_REQUIRED: "Your shop has no stock location yet. Add one in the app.",
@@ -72,7 +72,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   PAYOUT_ACCOUNT_NOT_FOUND: "This payout account no longer exists. Choose another.",
   PAYOUT_NOT_YET_ELIGIBLE: "It is too early to ask for this payout.",
   PAYOUT_BELOW_MINIMUM: "There isn't enough left to pay out. The page now shows how it stands.",
-  PAYOUT_BLOCKED_OPEN_DISPUTE: "A buyer disputes a payment. Payouts go on once Diasporum has settled it.",
+  PAYOUT_BLOCKED_OPEN_DISPUTE: "A buyer disputes a payment. Payouts go on once Dyaspor has settled it.",
   PAYOUT_BLOCKED_EVENT_CANCELLED: "The event is cancelled, so nothing is paid out while buyers get their money back.",
   EVENT_NOT_FOUND: "This event could not be found.",
   EVENT_CANCELLED: "This event is cancelled, so it can't be changed.",
@@ -108,8 +108,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   TICKETING_CONSTRAINT_VIOLATION: "This doesn't fit with tickets that are sold already. Reload the page and try again.",
   BUSINESS_NOT_FOUND: "This profile no longer exists.",
   NOT_BUSINESS_MANAGER: "Your role in this business doesn't include the directory. Ask an owner or administrator.",
-  BUSINESS_PROFILE_LIMIT: "Your plan has no room for another profile. Contact Diasporum for a bigger plan.",
-  BUSINESS_LOCATION_LIMIT: "Your plan has no room for another location. Hide one, or contact Diasporum for a bigger plan.",
+  BUSINESS_PROFILE_LIMIT: "Your plan has no room for another profile. Contact Dyaspor for a bigger plan.",
+  BUSINESS_LOCATION_LIMIT: "Your plan has no room for another location. Hide one, or contact Dyaspor for a bigger plan.",
   BRANCH_LIMIT_REACHED: "A profile can show 50 locations. Hide one to add another.",
   BRANCH_NOT_FOUND: "This location no longer exists.",
   BUSINESS_NOT_DRAFT: "This profile is already published.",
@@ -123,7 +123,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   WEBSITE_INVALID: "The website isn't a complete address, such as https://example.com.",
   REVIEW_NOT_FOUND: "This review was taken down.",
   REVIEW_RESPONSE_TOO_LONG: "A reply can have up to 4,000 characters.",
-  BUSINESS_INVITEE_NOT_FOUND: "Nobody on Diasporum has this username. Check the spelling with them.",
+  BUSINESS_INVITEE_NOT_FOUND: "Nobody on Dyaspor has this username. Check the spelling with them.",
   BUSINESS_SELF_INVITE: "That's you. You are on the team already.",
   BUSINESS_ALREADY_MEMBER: "This person is on the team already.",
   BUSINESS_MEMBER_NOT_FOUND: "This person is no longer on the team.",
@@ -169,10 +169,10 @@ const MESSAGES: Readonly<Record<string, string>> = {
   BILLING_CURRENCY_NOT_SUPPORTED: "You can't pay in the currency of this ad where you live now.",
   RATE_LIMITED: "That was a lot of changes at once. Wait a minute and try again.",
   VALIDATION_FAILED: "Some of the details weren't accepted. Check them and try again.",
-  API_UNREACHABLE: "Diasporum can't be reached right now. Try again shortly.",
+  API_UNREACHABLE: "Dyaspor can't be reached right now. Try again shortly.",
 };
 
 /** Words for an API error. The backend's own message is often just the code, so that is never shown alone. */
 export function problemText({ code }: { code: string }): string {
-  return MESSAGES[code] ?? `That didn't work. Try again, and contact Diasporum if it keeps happening (${code}).`;
+  return MESSAGES[code] ?? `That didn't work. Try again, and contact Dyaspor if it keeps happening (${code}).`;
 }

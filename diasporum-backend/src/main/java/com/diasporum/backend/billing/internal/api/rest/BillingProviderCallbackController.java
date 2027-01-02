@@ -83,17 +83,17 @@ public class BillingProviderCallbackController {
     public ResponseEntity<String> checkoutReturn(@RequestParam(required = false) UUID paymentId,
             @RequestParam(defaultValue = "success") String result) {
         String message = switch (result.toLowerCase(java.util.Locale.ROOT)) {
-            case "cancelled" -> "Payment cancelled. Returning you to Diasporum…";
-            case "error" -> "The payment did not go through. Returning you to Diasporum…";
-            default -> "Checking your payment. Returning you to Diasporum…";
+            case "cancelled" -> "Payment cancelled. Returning you to Dyaspor…";
+            case "error" -> "The payment did not go through. Returning you to Dyaspor…";
+            default -> "Checking your payment. Returning you to Dyaspor…";
         };
         String link = HtmlUtils.htmlEscape(appReturnUrl);
         String html = "<!doctype html><html><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-                + "<meta http-equiv=\"refresh\" content=\"0;url=" + link + "\"><title>Diasporum</title></head>"
+                + "<meta http-equiv=\"refresh\" content=\"0;url=" + link + "\"><title>Dyaspor</title></head>"
                 + "<body style=\"font-family:system-ui,sans-serif;text-align:center;padding:48px 16px\">"
                 + "<p>" + HtmlUtils.htmlEscape(message) + "</p>"
-                + "<p><a href=\"" + link + "\">Open Diasporum</a></p></body></html>";
+                + "<p><a href=\"" + link + "\">Open Dyaspor</a></p></body></html>";
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.TEXT_HTML).body(html);
     }
 }

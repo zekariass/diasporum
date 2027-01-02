@@ -83,7 +83,7 @@ import org.testcontainers.utility.DockerImageName;
 class PaymentsByCountryIntegrationTest {
 
     private static final String ISSUER = "http://localhost:8081/realms/diasporum";
-    private static final String RECEIVER = "Diasporum Trading PLC";
+    private static final String RECEIVER = "Dyaspor Trading PLC";
     private static final String PRODUCT = "boost_1000";
 
     @Container

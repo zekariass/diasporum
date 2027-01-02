@@ -594,7 +594,7 @@ public class OrderLifecycleService {
     /**
      * Resolves the seller's payout for a released seller order. A same-provider connected
      * account becomes a seller transfer, reserved in the ledger. Anything else — no verified
-     * account, no active route, no approved settlement funding route, or a rail Diasporum has no
+     * account, no active route, no approved settlement funding route, or a rail Dyaspor has no
      * adapter for — becomes a visible BLOCKED payout; the money stays available and is retried by
      * {@link #retryBlockedPayouts()} when configuration changes. Funds never move implicitly.
      */

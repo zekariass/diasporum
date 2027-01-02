@@ -7,7 +7,7 @@
 
 ## Context
 
-Diasporum's shop marketplace collects money from buyers and pays it to community sellers in
+Dyaspor's shop marketplace collects money from buyers and pays it to community sellers in
 other countries: the UK first, then African markets.
 
 Before this change:
@@ -97,7 +97,7 @@ provider B. Even within one provider, the collecting and paying products can dif
 - **Sellers in countries without an active payout route:**
   - Their onboarding is refused with `PAYOUT_METHOD_NOT_AVAILABLE`, and buyers cannot purchase
     from them.
-  - This is intentional: Diasporum must not take money it cannot lawfully pass on.
+  - This is intentional: Dyaspor must not take money it cannot lawfully pass on.
 - **Payouts are slower:** delivery plus 7 days by default, configurable per market. Refunds and
   disputes in that window are funded from held earnings instead of reversed transfers.
 - **A new provider means:** writing an adapter, inserting verified capability rows, and admin

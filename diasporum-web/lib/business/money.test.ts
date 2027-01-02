@@ -48,7 +48,7 @@ test("a payout says where it stands and what was taken off", () => {
   assert.equal(payoutReason(null), null);
   assert.equal(shopPayoutStatus("SOMETHING_NEW").label, "In progress");
   const lines = breakdownLines(payout);
-  assert.deepEqual(lines.map((l) => l.label), ["The buyer paid", "Diasporum's fee", "Refunds and other changes", "This payout"]);
+  assert.deepEqual(lines.map((l) => l.label), ["The buyer paid", "Dyaspor's fee", "Refunds and other changes", "This payout"]);
   // The lines always add up to the payout.
   assert.equal(lines.slice(0, -1).reduce((n, l) => n + (l.less ? -1 : 1) * l.amount.amountMinor, 0), 4000);
 });

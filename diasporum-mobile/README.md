@@ -1,4 +1,4 @@
-# Diasporum mobile
+# Dyaspor mobile
 
 Expo / React Native app (Expo Router, TypeScript).
 

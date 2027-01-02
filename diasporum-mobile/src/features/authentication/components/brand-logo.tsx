@@ -1,5 +1,5 @@
 /**
- * Diasporum brand lockup — vector "D" mark (a person: head + body bowl)
+ * Dyaspor brand lockup — vector "D" mark (a person: head + body bowl)
  * plus the lowercase wordmark. Pure SVG + text, so it follows the theme
  * and stays crisp at any size.
  */
@@ -39,10 +39,10 @@ export function BrandLogo({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
       style={styles.row}
       accessible
       accessibilityRole="header"
-      accessibilityLabel="Diasporum">
+      accessibilityLabel="Dyaspor">
       <BrandMark size={mark} />
       <ThemedText style={[styles.word, { fontSize: font, lineHeight: font * 1.2 }]}>
-        diasporum
+        dyaspor
       </ThemedText>
     </View>
   );

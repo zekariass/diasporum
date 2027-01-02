@@ -95,7 +95,7 @@ import org.testcontainers.utility.DockerImageName;
  * corridor/route/provider/verification gating, blocked payouts, database guards, admin access
  * and internal reconciliation.
  *
- * <p>These are state-machine tests of Diasporum's own code; they do not exercise any real
+ * <p>These are state-machine tests of Dyaspor's own code; they do not exercise any real
  * payment provider and must not be reported as provider integration tests.
  */
 @SpringBootTest(properties = {"diasporum.shop.moderation-mode=AUTO_APPROVE",
@@ -1623,7 +1623,7 @@ class ShopPaymentLifecycleIntegrationTest {
                 // Same transfer, other currency.
                 FakeStatementAdapter.line("txn_transfer", "TRANSFER", (String) transfer.get("provider_transfer_id"),
                         -(Long) transfer.get("transfer_amount_minor"), "EUR", now.minusSeconds(10), null, null, true),
-                // Marketplace money Diasporum has no record of.
+                // Marketplace money Dyaspor has no record of.
                 FakeStatementAdapter.line("txn_unknown", "PAYMENT", "ch_unknown", 7000, "USD", now.minusSeconds(5),
                         "ch_unknown", "pi_unknown", true),
                 // A ticket charge on a shared account and the platform's own bank payout: not shop records.

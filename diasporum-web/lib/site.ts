@@ -1,9 +1,9 @@
 /** Public site configuration. Server-side env only — read at build/prerender time. */
 
-export const SITE_NAME = "Diasporum";
+export const SITE_NAME = "Dyaspor";
 
 export const SITE_DESCRIPTION =
-  "Diasporum connects you with your diaspora community — automatically matched by where you're from " +
+  "Dyaspor connects you with your diaspora community — automatically matched by where you're from " +
   "and where you live now. Feed, messaging, marketplace, events, matchmaking, spare-bag travel and business tools in one app.";
 
 export function siteUrl(): URL {

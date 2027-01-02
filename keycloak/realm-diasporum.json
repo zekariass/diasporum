@@ -672,7 +672,7 @@
     {
       "id": "e3dd4a94-1075-4327-9197-234e84b76f59",
       "clientId": "diasporum-mobile",
-      "name": "Diasporum Mobile",
+      "name": "Dyaspor Mobile",
       "surrogateAuthRequired": false,
       "enabled": true,
       "alwaysDisplayInConsole": false,
@@ -718,7 +718,7 @@
     {
       "id": "c6d5b557-9955-4927-b144-40b7caa05051",
       "clientId": "diasporum-web",
-      "name": "Diasporum Web (BFF)",
+      "name": "Dyaspor Web (BFF)",
       "surrogateAuthRequired": false,
       "enabled": true,
       "alwaysDisplayInConsole": false,

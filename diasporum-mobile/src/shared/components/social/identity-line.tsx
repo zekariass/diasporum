@@ -46,7 +46,7 @@ export function displayNameFor(
   displayName?: string | null,
   username?: string | null,
 ): string {
-  return displayName?.trim() || username?.trim() || "Diasporum member";
+  return displayName?.trim() || username?.trim() || "Dyaspor member";
 }
 
 export function IdentityLine({

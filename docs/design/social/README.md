@@ -1,6 +1,6 @@
-# Diasporum Social Design System
+# Dyaspor Social Design System
 
-This folder holds the design direction for Diasporum's social experience: the feed, posts, conversations, profiles, notifications, discovery and community context. It uses **X** as the functional benchmark and **Threads** as the visual benchmark, adapted for diaspora communities and multilingual content.
+This folder holds the design direction for Dyaspor's social experience: the feed, posts, conversations, profiles, notifications, discovery and community context. It uses **X** as the functional benchmark and **Threads** as the visual benchmark, adapted for diaspora communities and multilingual content.
 
 This is documentation only. No application code was changed to produce it.
 
@@ -157,7 +157,7 @@ These need a product owner's call. Each document marks where they apply with **[
 3. **Reels in the home timeline.** The recommendation is to show REEL posts inline as video posts that open the Clips viewer, and to settle on one name ("Clips" is recommended).
 4. **Verification.** Remove the checkmark now. Decide whether user verification will exist, and what qualifies.
 5. **Repost and quote.** Confirm they are wanted. Both need backend work. The UI reserves the slot but must not show a dead button.
-6. **Bookmark placement.** The recommendation is to keep it in the action bar (Diasporum users save practical guides), right-aligned, as X does.
+6. **Bookmark placement.** The recommendation is to keep it in the action bar (Dyaspor users save practical guides), right-aligned, as X does.
 7. **Country flags in community identity.** Flags can be politically sensitive in some diaspora communities (for example, contested flag variants). The recommendation is text-first, with flags opt-in per community via the community settings JSON. **Needs community-team input.**
 8. **Translation.** Choose a provider and decide whether translation is on demand or automatic. The `content_translations` schema already exists.
 9. **Marketplace items on the profile.** The recommendation is to merge them into a single "Listings" tab rather than six tabs.

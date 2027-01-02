@@ -1,6 +1,6 @@
 /**
  * Organiser payout accounts — OrganiserPayoutController (/api/v1). Where
- * ticket money is sent (manual transfers by Diasporum). Sensitive values are
+ * ticket money is sent (manual transfers by Dyaspor). Sensitive values are
  * encrypted server-side and only ever returned masked; any edit resets
  * verification, so the app adds a new account instead of editing one.
  */

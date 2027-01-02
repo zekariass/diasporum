@@ -139,7 +139,7 @@ A model with no row in a market is simply unavailable there — the editor hides
 **Funding.** There are two ways a deposit reaches the ledger:
 
 - *Admin-recorded:* `POST /api/v1/admin/ads/campaigns/{id}/deposits` records a payment confirmed
-  outside Diasporum. The idempotency key is required and is checked against the amount.
+  outside Dyaspor. The idempotency key is required and is checked against the amount.
 - *In-app ("Add funds", V106, V112):* the advertiser pays through the same billing rails as Premium
   checkout. `X-Client-Platform` and `country_billing_settings.local_payment_platforms` decide which:
   the country's own methods (`payWith = LOCAL`: ArifPay, manual transfer) or the app store through

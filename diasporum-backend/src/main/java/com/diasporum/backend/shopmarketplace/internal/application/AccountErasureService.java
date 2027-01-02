@@ -19,7 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * What the shop marketplace does when a Diasporum account is deleted.
+ * What the shop marketplace does when a Dyaspor account is deleted.
  *
  * <h3>Rules</h3>
  * <ol>

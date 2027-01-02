@@ -666,7 +666,7 @@ public class CheckoutService {
         List<CheckoutLine> lines = jdbc.query("SELECT s.name,so.subtotal_amount_minor+so.shipping_amount_minor"
                 + "-so.discount_amount_minor+so.tax_amount_minor FROM seller_orders so JOIN shops s ON s.id=so.shop_id "
                 + "WHERE so.order_id=? ORDER BY so.seller_order_number", (rs, i) -> new CheckoutLine(
-                        "Diasporum order from " + rs.getString(1), rs.getLong(2), 1), orderId);
+                        "Dyaspor order from " + rs.getString(1), rs.getLong(2), 1), orderId);
         // A new key per attempt: an earlier attempt's session (if the provider created it before the
         // answer was lost) was never shown to the buyer and expires on its own.
         String key = "checkout-" + orderId + (attempt > 1 ? "-" + attempt : "");

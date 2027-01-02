@@ -30,8 +30,8 @@ interface Props {
 
 /**
  * "Bank or mobile money payout": registers the seller's bank account or mobile money wallet on the
- * manual payout rail. Diasporum stores the number encrypted and only shows a masked label back, and
- * a person at Diasporum verifies the account before it is paid. The full number lives only in this
+ * manual payout rail. Dyaspor stores the number encrypted and only shows a masked label back, and
+ * a person at Dyaspor verifies the account before it is paid. The full number lives only in this
  * form's state while the seller types and is cleared once the account is saved.
  */
 export function ManualPayoutForm({ methods, shopCurrency, busy, onSubmit }: Props) {

@@ -43,15 +43,15 @@ public class ShopCheckoutReturnController {
             payments.confirmOnReturn(orderId);
         }
         String link = HtmlUtils.htmlEscape(properties.appOrderUrlFor(orderId, outcome));
-        String message = failed ? "The payment did not go through. Returning you to Diasporum…"
-                : "success".equals(outcome) ? "Payment received. Returning you to Diasporum…"
-                : "Payment cancelled. Returning you to Diasporum…";
+        String message = failed ? "The payment did not go through. Returning you to Dyaspor…"
+                : "success".equals(outcome) ? "Payment received. Returning you to Dyaspor…"
+                : "Payment cancelled. Returning you to Dyaspor…";
         String html = "<!doctype html><html><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-                + "<meta http-equiv=\"refresh\" content=\"0;url=" + link + "\"><title>Diasporum</title></head>"
+                + "<meta http-equiv=\"refresh\" content=\"0;url=" + link + "\"><title>Dyaspor</title></head>"
                 + "<body style=\"font-family:system-ui,sans-serif;text-align:center;padding:48px 16px\">"
                 + "<p>" + HtmlUtils.htmlEscape(message) + "</p>"
-                + "<p><a href=\"" + link + "\">Open Diasporum</a></p></body></html>";
+                + "<p><a href=\"" + link + "\">Open Dyaspor</a></p></body></html>";
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.TEXT_HTML).body(html);
     }
 }

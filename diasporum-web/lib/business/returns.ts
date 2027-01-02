@@ -97,5 +97,5 @@ export const needsAnswer = (p: BuyerProblem) => p.status === "NEEDS_RESPONSE" &&
 export function problemStatus(p: BuyerProblem): StatusLook {
   if (needsAnswer(p)) return { label: "To answer", tone: "amber" };
   if (p.status === "CLOSED") return CASE_CLOSED[p.resolution ?? ""] ?? { label: "Closed", tone: "grey" };
-  return { label: "Diasporum is checking", tone: "violet" };
+  return { label: "Dyaspor is checking", tone: "violet" };
 }

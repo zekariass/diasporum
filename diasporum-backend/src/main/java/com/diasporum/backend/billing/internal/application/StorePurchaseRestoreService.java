@@ -22,7 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
  *
  * <p>The app restores with the RevenueCat SDK first, then calls this. Nothing the app says is
  * taken: the backend asks RevenueCat's REST API (server-side secret key) whether the caller —
- * RevenueCat app user id = Diasporum user id — holds an active {@code premium} entitlement, and
+ * RevenueCat app user id = Dyaspor user id — holds an active {@code premium} entitlement, and
  * only then makes the account reflect it:
  * <ol>
  *   <li>a store payment of the caller's still waiting to be confirmed is settled the usual way

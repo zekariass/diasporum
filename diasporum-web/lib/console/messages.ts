@@ -12,7 +12,7 @@ export const COMMON_MESSAGES: MessageTable = {
   PLATFORM_ADMIN_REQUIRED: "Your account no longer has platform-admin access.",
   VALIDATION_FAILED: "Some of the values were not accepted. Check the form and try again.",
   MALFORMED_REQUEST: "The request could not be read. Reload the page and try again.",
-  API_UNREACHABLE: "The Diasporum API could not be reached. Try again shortly.",
+  API_UNREACHABLE: "The Dyaspor API could not be reached. Try again shortly.",
 };
 
 export function describeError(table: MessageTable, code: string, fallbackMessage?: string): string {

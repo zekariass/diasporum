@@ -7,7 +7,7 @@ import { SITE_DESCRIPTION, appStoreLinks } from "@/lib/site";
 
 export const metadata: Metadata = {
   // Root layout supplies the default title; keep it un-templated on the home page.
-  title: { absolute: "Diasporum — Your world. Your people." },
+  title: { absolute: "Dyaspor — Your world. Your people." },
   description: SITE_DESCRIPTION,
   alternates: { canonical: "/" },
 };

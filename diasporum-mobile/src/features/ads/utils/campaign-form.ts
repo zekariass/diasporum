@@ -54,7 +54,7 @@ export const OBJECTIVES: { value: CampaignObjective; label: string }[] = [
 ];
 
 export const CAMPAIGN_KINDS: { value: CampaignKind; label: string; hint: string }[] = [
-  { value: "STANDARD", label: "Standard", hint: "A general Diasporum advertising campaign." },
+  { value: "STANDARD", label: "Standard", hint: "A general Dyaspor advertising campaign." },
   { value: "MARKETPLACE_AD", label: "Marketplace ad", hint: "A campaign intended for marketplace placements." },
 ];
 

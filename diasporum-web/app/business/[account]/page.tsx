@@ -85,14 +85,14 @@ async function Overview({ params, searchParams }: Props) {
       </PageHeader>
       <PageBody>
         {shop && shop.status !== "ACTIVE" && (
-          <Notice tone="amber">{shop.name} isn&apos;t open to buyers right now. Open your shop in the Diasporum app to see why.</Notice>
+          <Notice tone="amber">{shop.name} isn&apos;t open to buyers right now. Open your shop in the Dyaspor app to see why.</Notice>
         )}
         {graphs.length === 0 && !shop ? (
           <Card flush>
             <Empty title={`Nothing in ${account.role ? account.name : "your personal account"} yet`}>
               <Link href={accountPath(account.id, "events")} className="font-semibold text-brand-700 hover:underline">Create an event</Link> or{" "}
               <Link href={accountPath(account.id, "directory")} className="font-semibold text-brand-700 hover:underline">list your business</Link> here, or
-              open a shop in the Diasporum app. It shows up here straight away, and you can advertise it under{" "}
+              open a shop in the Dyaspor app. It shows up here straight away, and you can advertise it under{" "}
               <Link href={accountPath(account.id, "ads")} className="font-semibold text-brand-700 hover:underline">Ads</Link>.
             </Empty>
           </Card>

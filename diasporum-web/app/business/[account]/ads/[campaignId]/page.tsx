@@ -179,7 +179,7 @@ function NextStep({ campaign: c, now }: { campaign: CampaignView; now: Date }) {
     case "DRAFT":
       return <Notice>Only your team sees this draft. Send it for review when it is ready.{editableAd(c) ? "" : " To change it, open it in the app."}</Notice>;
     case "PENDING_REVIEW":
-      return <Notice>Diasporum is checking this ad. You pay once it is approved. Take it back if you want to change something.</Notice>;
+      return <Notice>Dyaspor is checking this ad. You pay once it is approved. Take it back if you want to change something.</Notice>;
     case "REJECTED":
       return <Notice tone="red">{c.rejectionReason ? `Not approved: ${c.rejectionReason}` : "This ad wasn't approved."} {editableAd(c) ? "Change it and send it again." : "Change it in the app and send it again."}</Notice>;
     case "PENDING_PAYMENT":
@@ -191,7 +191,7 @@ function NextStep({ campaign: c, now }: { campaign: CampaignView; now: Date }) {
     case "COMPLETED":
     case "CANCELLED":
       return c.chargeModel !== "FLAT" && left > 0 && c.benefitFeatureKey === null
-        ? <Notice>{adMoney(left, c.currencyCode)} wasn&apos;t spent. Contact Diasporum to get it back.</Notice>
+        ? <Notice>{adMoney(left, c.currencyCode)} wasn&apos;t spent. Contact Dyaspor to get it back.</Notice>
         : null;
     default:
       return null;
@@ -212,7 +212,7 @@ function Ending({ campaign: c, account }: { campaign: CampaignView; account: str
         className="mt-3"
       >
         <p className="text-sm text-ink-soft">
-          This can&apos;t be undone.{draft || c.fundedMinor <= c.totalSpendMinor ? "" : " Money that wasn't spent isn't paid back by itself. Contact Diasporum about it."}
+          This can&apos;t be undone.{draft || c.fundedMinor <= c.totalSpendMinor ? "" : " Money that wasn't spent isn't paid back by itself. Contact Dyaspor about it."}
         </p>
       </ActionForm>
     </details>

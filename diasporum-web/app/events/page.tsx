@@ -18,7 +18,7 @@ import { SiteFooter } from "@/components/site/site-footer";
 
 const TITLE = "Community events";
 const DESCRIPTION =
-  "Public diaspora community events on Diasporum: cultural nights, networking, workshops, family days and more. RSVP and get tickets in the app.";
+  "Public diaspora community events on Dyaspor: cultural nights, networking, workshops, family days and more. RSVP and get tickets in the app.";
 
 export async function generateMetadata({ searchParams }: PageProps<"/events">): Promise<Metadata> {
   const params = parseDiscoveryParams(await searchParams);
@@ -121,7 +121,7 @@ async function Browse({ searchParams }: Pick<PageProps<"/events">, "searchParams
             ) : (
               <StateCard title="Public events are coming soon">
                 <p>
-                  There are no public events to show yet. Community events are shared inside the Diasporum app, and public
+                  There are no public events to show yet. Community events are shared inside the Dyaspor app, and public
                   ones will appear here as organisers publish them.
                 </p>
                 <Link href="/#download" className="mt-4 inline-block font-semibold text-brand-700 hover:underline">
